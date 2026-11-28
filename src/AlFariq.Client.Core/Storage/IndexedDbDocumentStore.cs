@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.JSInterop;
 
 namespace AlFariq.Client.Core.Storage;
@@ -29,6 +30,13 @@ public sealed class IndexedDbDocumentStore : IDocumentStore
     {
         await EnsureOpenAsync();
         await _module.InvokeVoidAsync("put", store, id, json);
+    }
+
+    public async Task ReplaceAllAsync(IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> stores)
+    {
+        await EnsureOpenAsync();
+        // En un seul texte : les noms et les identifiants passent tels quels au module JavaScript.
+        await _module.InvokeVoidAsync("replaceAll", JsonSerializer.Serialize(stores));
     }
 
     private async Task EnsureOpenAsync()

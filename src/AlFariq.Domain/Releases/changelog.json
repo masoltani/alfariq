@@ -1,6 +1,36 @@
 {
   "entries": [
     {
+      "version": "0.16.0",
+      "date": "2026-11-28",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Sauvegarde : exporte toutes tes données dans un fichier, à télécharger ou à partager.",
+            "en": "Backup: export all your data to a file you can download or share.",
+            "ar": "النسخ الاحتياطي: صدّر كل بياناتك إلى ملف يمكنك تنزيله أو مشاركته."
+          }
+        },
+        {
+          "type": "added",
+          "text": {
+            "fr": "Restaure un fichier en fusionnant avec les données de l'appareil ou en les remplaçant, après avoir vu ce qui change.",
+            "en": "Restore a file by merging it with the data on your device or replacing it, after seeing what will change.",
+            "ar": "استرجع ملفًا بدمجه مع بيانات جهازك أو باستبدالها، بعد الاطلاع على ما سيتغير."
+          }
+        },
+        {
+          "type": "added",
+          "text": {
+            "fr": "L'accueil te rappelle de sauvegarder après plusieurs matchs ou quelques semaines.",
+            "en": "The home screen reminds you to back up after several matches or a few weeks.",
+            "ar": "تذكّرك الصفحة الرئيسية بالنسخ الاحتياطي بعد عدة مباريات أو بضعة أسابيع."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.15.0",
       "date": "2026-11-28",
       "changes": [

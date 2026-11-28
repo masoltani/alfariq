@@ -1541,3 +1541,73 @@ h1:focus {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---------- Sauvegarde et restauration (US-015) ---------- */
+
+.backup-note {
+  margin: 0.75rem 0 0;
+}
+
+.field input.backup-file {
+  padding: 0.5rem;
+}
+
+.backup-subtitle {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+}
+
+.backup-owner {
+  min-width: 0;
+  margin: 0.75rem 0;
+  padding: 0;
+  border: 0;
+}
+
+.backup-owner legend {
+  padding: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.backup-check {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 44px;
+  margin: 0.25rem 0;
+}
+
+.backup-check input {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  accent-color: var(--color-primary);
+}
+
+.backup-conflicts {
+  margin: 0 0 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+
+.backup-conflicts li {
+  display: flex;
+  flex-direction: column;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.backup-conflicts__subject {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.field__warning[dir="auto"] {
+  overflow-wrap: anywhere;
+}
+
+ul.field__warning.backup-losses {
+  margin-bottom: 0.75rem;
+  padding-inline-start: 1.75rem;
+}

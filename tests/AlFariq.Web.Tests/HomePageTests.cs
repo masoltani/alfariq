@@ -10,6 +10,7 @@ public class HomePageTests
     [InlineData("joueurs", "Players.razor")]
     [InlineData("profil", "MyProfile.razor")]
     [InlineData("statistiques", "StatsOverview.razor")]
+    [InlineData("sauvegarde", "BackupPage.razor")]
     public void Home_links_to_a_page_that_exists(string link, string pageFile)
     {
         Assert.Contains($"href=\"{link}\"", Page("Home.razor"));

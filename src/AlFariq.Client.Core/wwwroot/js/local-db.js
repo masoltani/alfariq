@@ -101,6 +101,40 @@ export async function put(store, id, json) {
   await run(store, "readwrite", s => s.put(JSON.parse(json), id));
 }
 
+/**
+ * Remplace le contenu de plusieurs magasins en une seule transaction : tout est écrit, ou rien ne change (US-015).
+ * `storesJson` : { "magasin": { "identifiant": "document JSON", ... }, ... }.
+ */
+export async function replaceAll(storesJson) {
+  if (!dbPromise) {
+    throw new Error("La base locale n'est pas ouverte.");
+  }
+  // Tout est préparé avant d'ouvrir la transaction : un document illisible n'efface rien.
+  const stores = Object.entries(JSON.parse(storesJson)).map(([name, documents]) =>
+    [name, Object.entries(documents).map(([id, json]) => [id, JSON.parse(json)])]);
+  const db = await dbPromise;
+
+  await new Promise((resolve, reject) => {
+    const transaction = db.transaction(stores.map(([name]) => name), "readwrite");
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error("Transaction annulée."));
+    try {
+      for (const [name, documents] of stores) {
+        const store = transaction.objectStore(name);
+        store.clear();
+        for (const [id, value] of documents) {
+          store.put(value, id);
+        }
+      }
+    } catch (error) {
+      // Sans cet abandon, les effacements déjà demandés seraient validés.
+      transaction.abort();
+      reject(error);
+    }
+  });
+}
+
 // ---------- Stockage persistant ----------
 
 /** Renvoie « granted », « denied » ou « unsupported ». */

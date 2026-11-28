@@ -17,7 +17,10 @@
             <div class="card">
                 <h2>@L["Home_ProfileTitle"]</h2>
                 <p>@L["Home_ProfileHint"]</p>
-                <a class="button button--small button--ghost" href="profil">@L["Profile_Create"]</a>
+                <div class="actions">
+                    <a class="button button--small button--ghost" href="profil">@L["Profile_Create"]</a>
+                    <a class="button button--small button--ghost" href="sauvegarde">@L["Home_Restore"]</a>
+                </div>
             </div>
         }
 
@@ -38,6 +41,8 @@
                 <p class="hint">@L["Home_EmptyHint"]</p>
             </div>
         }
+
+        <BackupReminderCard />
     }
 
     <div class="actions">

@@ -1,0 +1,57 @@
+@using AlFariq.Application
+@inject IStringLocalizer<Strings> L
+@inject BackupService Backups
+
+@* L'invitation à sauvegarder (US-015) ; rien à afficher tant qu'elle n'est pas due. *@
+@if (_reminder is not null)
+{
+    <div class="card backup-reminder">
+        <h2>@L["Backup_ReminderTitle"]</h2>
+        <p>@Message(_reminder)</p>
+        <p>@L["Backup_ReminderRisk"]</p>
+        <div class="actions">
+            <a class="button button--small" href="sauvegarde">@L["Backup_ReminderSave"]</a>
+            <button type="button" class="button button--small button--ghost" @onclick="LaterAsync">
+                @L["Backup_ReminderLater"]
+            </button>
+        </div>
+    </div>
+}
+
+@code {
+    private BackupReminder? _reminder;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _reminder = await Backups.GetReminderAsync();
+        }
+        catch (Exception exception)
+        {
+            // L'écran qui l'accueille reste utilisable sans ce rappel.
+            Console.Error.WriteLine(exception);
+        }
+    }
+
+    private string Message(BackupReminder reminder) => (reminder.Reason, reminder.NeverSaved) switch
+    {
+        (ReminderReason.Matches, true) => L["Backup_ReminderMatchesNever", reminder.Count],
+        (ReminderReason.Matches, false) => L["Backup_ReminderMatches", reminder.Count],
+        (_, true) => L["Backup_ReminderDaysNever", reminder.Count],
+        _ => L["Backup_ReminderDays", reminder.Count],
+    };
+
+    private async Task LaterAsync()
+    {
+        _reminder = null;
+        try
+        {
+            await Backups.SnoozeReminderAsync();
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+        }
+    }
+}

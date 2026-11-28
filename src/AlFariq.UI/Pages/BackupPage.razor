@@ -1,0 +1,361 @@
+@page "/sauvegarde"
+@using AlFariq.Application
+@using Microsoft.AspNetCore.Components.Forms
+@implements IAsyncDisposable
+@inject IStringLocalizer<Strings> L
+@inject BackupService Backups
+@inject IShareService Share
+@inject IStoragePersistence StoragePersistence
+@inject TimeProvider Clock
+
+<PageTitle>@L["Backup_Title"] · @L["App_Name"]</PageTitle>
+
+<section class="page">
+    <h1>@L["Backup_Title"]</h1>
+    <p class="lead">@L["Backup_Why"]</p>
+
+    <div class="card">
+        <h2>@L["Backup_ExportTitle"]</h2>
+        @if (_exportFailed)
+        {
+            <p class="field__error" role="alert">@L["Backup_ExportFailed"]</p>
+        }
+        else if (_export is not null && _download is not null)
+        {
+            <p>@(_lastBackup is { } last ? L["Backup_Last", Date(last), Time(last)] : L["Backup_Never"])</p>
+            <p class="hint">@L["Backup_Content", _export.Matches, _export.Players]</p>
+            <div class="actions">
+                <a class="button" href="@_download.Url" download="@_download.FileName" @onclick="DownloadedAsync">
+                    @L["Backup_Download"]
+                </a>
+                @if (_shared?.CanShare == true)
+                {
+                    <button type="button" class="button button--ghost" @onclick="ShareAsync">@L["Backup_Share"]</button>
+                }
+            </div>
+            if (_shared?.CanShare == true)
+            {
+                <p class="hint backup-note">@L["Backup_ShareHint"]</p>
+            }
+        }
+        else
+        {
+            <p class="hint" role="status">@L["Backup_Preparing"]</p>
+        }
+        <div role="status">
+            @if (_exportMessage is not null)
+            {
+                <p class="share-message">@_exportMessage</p>
+            }
+        </div>
+        <p class="hint backup-note">@L["Backup_Privacy"]</p>
+    </div>
+
+    @if (_content is not null && _preview is not null)
+    {
+        <ImportPreviewPanel Content="_content" Preview="_preview" SameOwner="_sameOwner" Busy="_importing"
+                            Failed="_failed" SameOwnerChanged="ChangeOwnerAsync" OnImport="ImportAsync"
+                            OnCancel="ClearImport" />
+    }
+    else
+    {
+        <div class="card">
+            <h2>@L["Backup_ImportTitle"]</h2>
+            <div class="field">
+                <label for="backup-file">@L["Backup_File"]</label>
+                @* Sans filtre « accept » : certains téléphones grisent alors la sauvegarde elle-même. *@
+                <InputFile @key="_inputVersion" id="backup-file" class="backup-file" disabled="@_reading"
+                           OnChange="ReadFileAsync" />
+            </div>
+            <div role="status">
+                @if (_reading)
+                {
+                    <p class="hint backup-note">@L["Backup_Reading"]</p>
+                }
+                else if (_done is not null)
+                {
+                    <p class="share-message">@_done</p>
+                }
+            </div>
+            @if (_error is not null)
+            {
+                <div role="alert">
+                    <p class="field__error">@_error</p>
+                    <p>@L["Backup_Unchanged"]</p>
+                </div>
+            }
+            @if (_done is not null)
+            {
+                <div class="actions">
+                    <a class="button button--ghost" href="">@L["NotFound_Back"]</a>
+                </div>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    private BackupFile? _export;
+    private ISharedFile? _download;
+    private ISharedFile? _shared;
+    private DateTimeOffset? _lastBackup;
+    private BackupContent? _content;
+    private ImportPreview? _preview;
+    private string? _exportMessage;
+    private string? _error;
+    private string? _done;
+    private ImportMode? _failed;
+    private bool _exportFailed;
+    private bool _reading;
+    private bool _importing;
+    private bool _sharing;
+    private bool _disposed;
+    // Avec deux profils différents : pas de réponse par défaut, le choix ne se rattrape pas.
+    private bool? _sameOwner;
+    private int _inputVersion;
+    private int _generation;
+
+    protected override Task OnInitializedAsync() => PrepareExportAsync();
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        await ReleaseAsync(_download, _shared);
+    }
+
+    /// <summary>Les fichiers sont prêts d'avance : le navigateur refuse un partage trop éloigné du tap.</summary>
+    private async Task PrepareExportAsync()
+    {
+        var generation = ++_generation;
+        var (oldDownload, oldShared) = (_download, _shared);
+        _export = null;
+        _download = _shared = null;
+        _exportMessage = null;
+        _exportFailed = false;
+        await ReleaseAsync(oldDownload, oldShared);
+
+        try
+        {
+            var export = await Backups.ExportAsync();
+            _lastBackup = (await Backups.GetJournalAsync()).LastBackupAt;
+
+            // Charge aussi le module de partage.
+            var download = await Share.CreateFileAsync(export.FileName, export.Content, "application/json");
+            var shared = await Share.CreateFileAsync(export.ShareFileName, export.Content, "text/plain");
+            if (_disposed || generation != _generation)
+            {
+                await ReleaseAsync(download, shared);
+                return;
+            }
+
+            _export = export;
+            _download = download;
+            _shared = shared;
+            _exportFailed = download is null;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+            _exportFailed = true;
+        }
+    }
+
+    private static async Task ReleaseAsync(params ISharedFile?[] files)
+    {
+        foreach (var file in files)
+        {
+            if (file is not null)
+            {
+                await file.DisposeAsync();
+            }
+        }
+    }
+
+    private Task DownloadedAsync() => SavedAsync(L["Backup_Downloaded"]);
+
+    private async Task ShareAsync()
+    {
+        // Un second tap pendant que le partage est ouvert est ignoré.
+        if (_sharing || _shared is null)
+        {
+            return;
+        }
+
+        _sharing = true;
+        _exportMessage = null;
+        try
+        {
+            // Une annulation n'appelle aucun message.
+            var outcome = await _shared.ShareAsync();
+            if (outcome == ShareOutcome.Shared)
+            {
+                await SavedAsync(L["Backup_Shared"]);
+            }
+            else if (outcome == ShareOutcome.Failed)
+            {
+                _exportMessage = L["Backup_ShareFailed"];
+            }
+        }
+        finally
+        {
+            _sharing = false;
+        }
+    }
+
+    private async Task SavedAsync(string message)
+    {
+        if (_export is not { } export)
+        {
+            return;
+        }
+
+        _exportMessage = message;
+        try
+        {
+            await Backups.MarkSavedAsync(export.ExportedAt);
+            _lastBackup = (await Backups.GetJournalAsync()).LastBackupAt;
+        }
+        catch (Exception exception)
+        {
+            // Le fichier est bien là : seul le rappel reviendra plus tôt.
+            Console.Error.WriteLine(exception);
+        }
+    }
+
+    private async Task ReadFileAsync(InputFileChangeEventArgs args)
+    {
+        if (_reading)
+        {
+            return;
+        }
+
+        ClearImport();
+        _reading = true;
+        try
+        {
+            var file = args.File;
+            if (file.Size > BackupCodec.MaxFileBytes)
+            {
+                _error = L["Backup_TooLarge"];
+                return;
+            }
+
+            await using var stream = file.OpenReadStream(BackupCodec.MaxFileBytes);
+            using var reader = new StreamReader(stream);
+            var result = BackupCodec.Read(await reader.ReadToEndAsync());
+            if (result.Content is null)
+            {
+                _error = Describe(result);
+                return;
+            }
+
+            _preview = await Backups.PreviewAsync(result.Content);
+            _content = result.Content;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+            _error = L["Backup_ReadFailed"];
+        }
+        finally
+        {
+            _reading = false;
+            // Un champ neuf, pour pouvoir rechoisir le même fichier.
+            _inputVersion++;
+        }
+    }
+
+    private void ClearImport()
+    {
+        _content = null;
+        _preview = null;
+        _error = _done = null;
+        _failed = null;
+        _sameOwner = null;
+    }
+
+    private async Task ChangeOwnerAsync(bool sameOwner)
+    {
+        if (_content is null)
+        {
+            return;
+        }
+
+        _sameOwner = sameOwner;
+        try
+        {
+            _preview = await Backups.PreviewAsync(_content, sameOwner);
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+            ClearImport();
+            _error = L["Backup_ReadFailed"];
+        }
+    }
+
+    private async Task ImportAsync(ImportMode mode)
+    {
+        if (_importing || _content is null)
+        {
+            return;
+        }
+
+        _importing = true;
+        _failed = null;
+        try
+        {
+            await Backups.ImportAsync(_content, mode, _sameOwner == true);
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+            _failed = mode;
+            return;
+        }
+        finally
+        {
+            _importing = false;
+        }
+
+        ClearImport();
+        _done = mode == ImportMode.Replace ? L["Backup_Replaced"] : L["Backup_Merged"];
+        await PrepareExportAsync();
+
+        // US-002 : des données viennent d'arriver, on redemande au navigateur de les conserver.
+        try
+        {
+            await StoragePersistence.RequestAsync();
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+        }
+    }
+
+    private string Describe(BackupReadResult result) => result switch
+    {
+        { Error: BackupError.NotABackup } => L["Backup_NotABackup"],
+        { Error: BackupError.NewerVersion } => L["Backup_NewerVersion"],
+        { Section: { } section, ItemNumber: { } number } =>
+            L["Backup_CorruptedItem", SectionName(section), number],
+        { Section: { } section } => L["Backup_CorruptedSection", SectionName(section)],
+        _ => L["Backup_Corrupted"],
+    };
+
+    private string SectionName(BackupSection section) => section switch
+    {
+        BackupSection.Profiles => L["Backup_SectionProfiles"],
+        BackupSection.Players => L["Backup_SectionPlayers"],
+        BackupSection.Matches => L["Backup_SectionMatches"],
+        BackupSection.Participants => L["Backup_SectionParticipants"],
+        BackupSection.Sides => L["Backup_SectionSides"],
+        _ => L["Backup_SectionEvents"],
+    };
+
+    private DateTime Local(DateTimeOffset moment) => MatchSchedule.ToLocal(moment, Clock.LocalTimeZone);
+
+    private string Date(DateTimeOffset moment) => MatchLabels.LongDate(Local(moment));
+
+    private string Time(DateTimeOffset moment) => MatchLabels.Time(Local(moment));
+}

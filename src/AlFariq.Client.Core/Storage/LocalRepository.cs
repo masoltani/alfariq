@@ -1,4 +1,3 @@
-using System.Text.Json;
 using AlFariq.Application;
 using AlFariq.Domain;
 
@@ -10,8 +9,6 @@ namespace AlFariq.Client.Core.Storage;
 /// </summary>
 public sealed class LocalRepository<T> : IRepository<T> where T : Entity
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-
     private readonly IDocumentStore _store;
     private readonly TimeProvider _clock;
     private readonly string _storeName;
@@ -71,7 +68,7 @@ public sealed class LocalRepository<T> : IRepository<T> where T : Entity
 
         var documents = await _store.GetAllAsync(_storeName);
         return documents
-            .Select(Deserialize)
+            .Select(LocalJson.Deserialize<T>)
             .Where(entity => includeDeleted || !entity.IsDeleted)
             .OrderBy(entity => entity.CreatedAt)
             .ThenBy(entity => entity.Id)
@@ -137,18 +134,12 @@ public sealed class LocalRepository<T> : IRepository<T> where T : Entity
         }
     }
 
-    private static string Key(Guid id) => id.ToString("D");
-
-    private static T Deserialize(string json) =>
-        JsonSerializer.Deserialize<T>(json, JsonOptions)
-        ?? throw new InvalidOperationException("Document local illisible.");
-
     private async Task<T?> ReadAsync(Guid id)
     {
-        var json = await _store.GetAsync(_storeName, Key(id));
-        return json is null ? null : Deserialize(json);
+        var json = await _store.GetAsync(_storeName, LocalJson.Key(id));
+        return json is null ? null : LocalJson.Deserialize<T>(json);
     }
 
     private Task WriteAsync(T entity) =>
-        _store.PutAsync(_storeName, Key(entity.Id), JsonSerializer.Serialize(entity, JsonOptions));
+        _store.PutAsync(_storeName, LocalJson.Key(entity.Id), LocalJson.Serialize(entity));
 }

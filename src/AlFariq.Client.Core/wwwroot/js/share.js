@@ -1,5 +1,5 @@
-// Partage d'une composition (US-011) : partage natif, presse-papiers et image. Tout reste sur l'appareil jusqu'à
-// ce que l'utilisateur choisisse une application. Chargé comme module ES par BrowserShareService.
+// Partage (US-011, US-015) : partage natif, presse-papiers, image d'une composition et fichiers. Tout reste sur
+// l'appareil jusqu'à ce que l'utilisateur choisisse une application. Chargé comme module ES par BrowserShareService.
 
 import { renderLineup } from "./lineup-image.js";
 
@@ -53,8 +53,16 @@ function copyFromSelection(text) {
 
 /** Dessine l'image et la garde prête : le partage peut ensuite partir sans délai. */
 export async function createImage(card, fileName) {
-  const blob = await renderLineup(card);
-  const file = new File([blob], fileName, { type: "image/png" });
+  return prepare(await renderLineup(card), fileName, "image/png");
+}
+
+/** Prépare un fichier texte, par exemple une sauvegarde (US-015), à enregistrer ou à partager. */
+export function createFile(content, fileName, type) {
+  return prepare(new Blob([content], { type }), fileName, type);
+}
+
+function prepare(blob, fileName, type) {
+  const file = new File([blob], fileName, { type });
   const url = URL.createObjectURL(blob);
 
   let shareable = false;

@@ -12,10 +12,10 @@ public enum ShareOutcome
     Failed,
 }
 
-/// <summary>L'image d'une composition, prête à être partagée ou enregistrée. À libérer après usage.</summary>
-public interface ILineupImage : IAsyncDisposable
+/// <summary>Un fichier prêt à être partagé ou enregistré. À libérer après usage.</summary>
+public interface ISharedFile : IAsyncDisposable
 {
-    /// <summary>Adresse locale de l'image, pour l'afficher et l'enregistrer.</summary>
+    /// <summary>Adresse locale du fichier, pour l'enregistrer (ou l'afficher).</summary>
     string Url { get; }
 
     string FileName { get; }
@@ -26,6 +26,9 @@ public interface ILineupImage : IAsyncDisposable
     /// <summary>Ouvre le partage de l'appareil. À appeler directement depuis un geste de l'utilisateur.</summary>
     Task<ShareOutcome> ShareAsync();
 }
+
+/// <summary>L'image d'une composition.</summary>
+public interface ILineupImage : ISharedFile;
 
 /// <summary>
 /// Partage d'un contenu avec les autres applications de l'appareil (US-011). Le navigateur en fournit une
@@ -44,4 +47,7 @@ public interface IShareService
 
     /// <summary>Dessine l'image d'une composition, sur l'appareil ; null si elle ne peut pas être créée.</summary>
     Task<ILineupImage?> CreateImageAsync(LineupCard card, string fileName);
+
+    /// <summary>Prépare un fichier texte, sur l'appareil ; null s'il ne peut pas être créé.</summary>
+    Task<ISharedFile?> CreateFileAsync(string fileName, string content, string contentType);
 }

@@ -9,12 +9,13 @@ namespace AlFariq.Client.Core;
 
 public static class DependencyInjection
 {
-    /// <summary>Enregistre les services du client : horloge, stockage IndexedDB, demande de persistance et partage.</summary>
+    /// <summary>Enregistre les services du client : horloge, stockage IndexedDB, sauvegarde et partage.</summary>
     public static IServiceCollection AddAlFariqClientCore(this IServiceCollection services)
     {
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IDocumentStore, IndexedDbDocumentStore>();
         services.TryAddSingleton<IStoragePersistence, StoragePersistence>();
+        services.TryAddSingleton<IBackupStore, LocalBackupStore>();
         services.TryAddSingleton<IShareService, BrowserShareService>();
         return services;
     }

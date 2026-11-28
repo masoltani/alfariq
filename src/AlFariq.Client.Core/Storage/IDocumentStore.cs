@@ -13,4 +13,10 @@ public interface IDocumentStore
 
     /// <summary>Crée ou remplace le document.</summary>
     Task PutAsync(string store, string id, string json);
+
+    /// <summary>
+    /// Vide les magasins cités et y écrit les documents donnés (par identifiant), en une seule opération : tout
+    /// réussit, ou rien ne change. Les autres magasins ne sont pas touchés.
+    /// </summary>
+    Task ReplaceAllAsync(IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> stores);
 }

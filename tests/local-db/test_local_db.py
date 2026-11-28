@@ -1,7 +1,8 @@
 """Test du module local-db.js dans un vrai Chromium (Playwright) : IndexedDB, migrations de schéma, persistance.
 
 Vérifie : création des magasins à la première ouverture, écriture/lecture/liste, migration 1 -> 2 qui AJOUTE un
-magasin sans perdre les données existantes, ordre des migrations, erreur claire hors schéma, demande de persistance.
+magasin sans perdre les données existantes, ordre des migrations, erreur claire hors schéma, remplacement de
+plusieurs magasins en une transaction (tout ou rien), demande de persistance.
 
 Usage : python3 tests/local-db/test_local_db.py   (dépendance : playwright ; chromium installé)
 Il charge le VRAI fichier src/AlFariq.Client.Core/wwwroot/js/local-db.js du dépôt.
@@ -117,6 +118,72 @@ with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
             try { await m.get('meta', 'k'); return 'pas d\\'erreur'; } catch (e) { return 'erreur'; }
         }""")
         check("lire avant open() échoue clairement", r == "erreur", r)
+
+        # --- Remplacement de plusieurs magasins en une fois (US-015) : tout ou rien ---
+        schema = [{"version": 1, "createStores": [
+            {"name": "meta"}, {"name": "matches"},
+            {"name": "players", "indexes": [{"name": "byName", "keyPath": "name", "unique": True}]}]}]
+        r = page.evaluate("""async ([schema]) => {
+            const m = await import('/local-db.js?r');
+            await m.open('t4', 1, JSON.stringify(schema));
+            await m.put('meta', 'backup', JSON.stringify({ journal: 1 }));
+            await m.put('players', 'old', JSON.stringify({ name: 'Ancien' }));
+            await m.put('matches', 'old', JSON.stringify({ n: 1 }));
+            const doc = value => JSON.stringify(value);
+            const read = async () => ({
+              meta: (await m.getAll('meta')).map(JSON.parse),
+              players: (await m.getAll('players')).map(JSON.parse),
+              matches: (await m.getAll('matches')).map(JSON.parse),
+            });
+            const attempt = async payload => {
+              try { await m.replaceAll(payload); return 'ok'; } catch (e) { return 'erreur'; }
+            };
+            const out = { before: await read(), failures: {} };
+
+            // Une écriture refusée par la base (index unique) après des écritures réussies.
+            out.failures.constraint = [await attempt(doc({
+              matches: { a: doc({ n: 2 }) },
+              players: { a: doc({ name: 'X' }), b: doc({ name: 'X' }) },
+            })), await read()];
+            // Une écriture qui lève immédiatement, après les premiers effacements.
+            const put = IDBObjectStore.prototype.put;
+            let calls = 0;
+            IDBObjectStore.prototype.put = function (...args) {
+              if (++calls === 2) throw new DOMException('x', 'DataCloneError');
+              return put.apply(this, args);
+            };
+            out.failures.thrown = [await attempt(doc({
+              matches: { a: doc({ n: 2 }) }, players: { a: doc({ name: 'X' }) },
+            })), await read()];
+            IDBObjectStore.prototype.put = put;
+            out.failures.unreadable = [await attempt(doc({ matches: {}, players: { a: '{pas du json' } })), await read()];
+            out.failures.unknown = [await attempt(doc({ matches: {}, inconnu: {} })), await read()];
+
+            out.status = await attempt(doc({
+              players: { 'p 1': doc({ name: 'Sami' }), p2: doc({ name: 'Zoé ⚽' }) },
+              matches: {},
+            }));
+            out.after = await read();
+            out.byId = JSON.parse(await m.get('players', 'p 1'));
+            return out;
+        }""", [schema])
+        before = r["before"]
+        for case, label in (("constraint", "contrainte refusée"), ("thrown", "exception immédiate"),
+                            ("unreadable", "document illisible"), ("unknown", "magasin inconnu")):
+            status, data = r["failures"][case]
+            check(f"remplacement ({label}) : signalé en échec", status == "erreur", status)
+            check(f"remplacement ({label}) : aucune donnée modifiée", data == before, data)
+        check("remplacement réussi", r["status"] == "ok", r["status"])
+        check("les magasins cités contiennent exactement les nouveaux documents",
+              r["after"]["players"] == [{"name": "Sami"}, {"name": "Zoé ⚽"}] and r["after"]["matches"] == [], r["after"])
+        check("les documents sont rangés sous leur identifiant", r["byId"] == {"name": "Sami"}, r["byId"])
+        check("les autres magasins ne sont pas touchés", r["after"]["meta"] == [{"journal": 1}], r["after"])
+
+        r = page.evaluate("""async () => {
+            const m = await import('/local-db.js?s');
+            try { await m.replaceAll('{}'); return 'pas d\\'erreur'; } catch (e) { return 'erreur'; }
+        }""")
+        check("remplacer avant open() échoue clairement", r == "erreur", r)
 
         # --- Persistance ---
         r = page.evaluate("""async () => {

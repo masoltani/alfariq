@@ -408,4 +408,86 @@
   <data name="Stats_NoScorers" xml:space="preserve"><value>Aucun buteur saisi sur cette période.</value></data>
   <data name="Stats_RowResults" xml:space="preserve"><value>Joués {0} · V {1} · N {2} · D {3}</value></data>
   <data name="Stats_RowEvents" xml:space="preserve"><value>Buts {0} · Passes {1}</value></data>
+
+  <data name="Home_Restore" xml:space="preserve"><value>J'ai déjà une sauvegarde</value></data>
+  <data name="Backup_Title" xml:space="preserve"><value>Sauvegarde</value></data>
+  <data name="Backup_MoreHint" xml:space="preserve"><value>Exporte tes données dans un fichier, ou restaure-les.</value></data>
+  <data name="Backup_Open" xml:space="preserve"><value>Sauvegarder ou restaurer</value></data>
+  <data name="Backup_Why" xml:space="preserve"><value>Tes données restent dans ce navigateur. S'il efface son stockage, ou si tu changes d'appareil, seul un fichier de sauvegarde permet de les retrouver.</value></data>
+  <data name="Backup_ExportTitle" xml:space="preserve"><value>Sauvegarder mes données</value></data>
+  <data name="Backup_Preparing" xml:space="preserve"><value>Préparation du fichier…</value></data>
+  <data name="Backup_ExportFailed" xml:space="preserve"><value>Impossible de préparer le fichier de sauvegarde. Recharge la page et réessaie.</value></data>
+  <data name="Backup_Last" xml:space="preserve"><value>Dernière sauvegarde : le {0} à {1}.</value></data>
+  <data name="Backup_Never" xml:space="preserve"><value>Aucune sauvegarde pour l'instant.</value></data>
+  <data name="Backup_Content" xml:space="preserve"><value>Matchs : {0} · Joueurs : {1}</value></data>
+  <data name="Backup_Download" xml:space="preserve"><value>Télécharger le fichier</value></data>
+  <data name="Backup_Share" xml:space="preserve"><value>Partager le fichier</value></data>
+  <data name="Backup_ShareHint" xml:space="preserve"><value>Le partage envoie le même contenu dans un fichier .txt, accepté par plus d'applications. Il se restaure de la même façon.</value></data>
+  <data name="Backup_Downloaded" xml:space="preserve"><value>Téléchargement lancé. Vérifie que le fichier est bien arrivé, puis garde-en une copie hors de cet appareil.</value></data>
+  <data name="Backup_Shared" xml:space="preserve"><value>Fichier partagé.</value></data>
+  <data name="Backup_ShareFailed" xml:space="preserve"><value>Le partage a échoué. Télécharge le fichier à la place.</value></data>
+  <data name="Backup_Privacy" xml:space="preserve"><value>Le fichier contient les noms de tes joueurs et les détails de tes matchs : ne le confie qu'à des personnes de confiance.</value></data>
+  <data name="Backup_ImportTitle" xml:space="preserve"><value>Restaurer depuis un fichier</value></data>
+  <data name="Backup_File" xml:space="preserve"><value>Fichier de sauvegarde</value></data>
+  <data name="Backup_Reading" xml:space="preserve"><value>Lecture du fichier…</value></data>
+  <data name="Backup_Unchanged" xml:space="preserve"><value>Tes données n'ont pas été modifiées.</value></data>
+  <data name="Backup_NotABackup" xml:space="preserve"><value>Ce fichier n'est pas une sauvegarde AlFariq, ou il est incomplet.</value></data>
+  <data name="Backup_NewerVersion" xml:space="preserve"><value>Cette sauvegarde vient d'une version plus récente d'AlFariq. Mets l'application à jour, puis réessaie.</value></data>
+  <data name="Backup_Corrupted" xml:space="preserve"><value>Cette sauvegarde est abîmée ou incomplète.</value></data>
+  <data name="Backup_CorruptedSection" xml:space="preserve"><value>Cette sauvegarde est abîmée : la liste « {0} » est absente ou illisible.</value></data>
+  <data name="Backup_CorruptedItem" xml:space="preserve"><value>Cette sauvegarde est abîmée : liste « {0} », élément n° {1}.</value></data>
+  <data name="Backup_SectionProfiles" xml:space="preserve"><value>profils</value></data>
+  <data name="Backup_SectionPlayers" xml:space="preserve"><value>joueurs</value></data>
+  <data name="Backup_SectionMatches" xml:space="preserve"><value>matchs</value></data>
+  <data name="Backup_SectionParticipants" xml:space="preserve"><value>inscriptions</value></data>
+  <data name="Backup_SectionSides" xml:space="preserve"><value>équipes</value></data>
+  <data name="Backup_SectionEvents" xml:space="preserve"><value>buts et passes</value></data>
+  <data name="Backup_TooLarge" xml:space="preserve"><value>Ce fichier est trop gros pour être une sauvegarde AlFariq (50 Mo au maximum).</value></data>
+  <data name="Backup_ReadFailed" xml:space="preserve"><value>Impossible de lire ce fichier ou les données de l'appareil. Réessaie.</value></data>
+  <data name="Backup_ImportFailed" xml:space="preserve"><value>L'import a échoué.</value></data>
+  <data name="Backup_Merged" xml:space="preserve"><value>Fusion terminée.</value></data>
+  <data name="Backup_Replaced" xml:space="preserve"><value>Données remplacées par celles du fichier.</value></data>
+  <data name="Backup_FileTitle" xml:space="preserve"><value>Fichier choisi</value></data>
+  <data name="Backup_FileDate" xml:space="preserve"><value>Sauvegarde du {0} à {1}.</value></data>
+  <data name="Backup_Merge" xml:space="preserve"><value>Fusionner</value></data>
+  <data name="Backup_MergeHint" xml:space="preserve"><value>Réunit les données de l'appareil et celles du fichier.</value></data>
+  <data name="Backup_Added" xml:space="preserve"><value>Ajouts du fichier — matchs : {0} · joueurs : {1}</value></data>
+  <data name="Backup_TwoProfiles" xml:space="preserve"><value>L'appareil a le profil « {0} », le fichier le profil « {1} ». Le profil de l'appareil est gardé.</value></data>
+  <data name="Backup_OwnerQuestion" xml:space="preserve"><value>Qui est « {0} », le profil du fichier ?</value></data>
+  <data name="Backup_OwnerMe" xml:space="preserve"><value>C'est moi : rattacher ses matchs à mon joueur.</value></data>
+  <data name="Backup_OwnerOther" xml:space="preserve"><value>Une autre personne : l'ajouter comme joueur.</value></data>
+  <data name="Backup_OwnerHint" xml:space="preserve"><value>Vérifie bien : après la fusion, réimporter le fichier ne corrige pas ce choix.</value></data>
+  <data name="Backup_OwnerNeeded" xml:space="preserve"><value>Réponds à cette question pour voir ce que la fusion changera.</value></data>
+  <data name="Backup_NoConflict" xml:space="preserve"><value>Aucun conflit.</value></data>
+  <data name="Backup_Conflicts" xml:space="preserve"><value>Conflits : {0}</value></data>
+  <data name="Backup_ConflictRule" xml:space="preserve"><value>La version modifiée en dernier est gardée, mais ta fiche de joueur reste la tienne. Un match est gardé en entier, avec ses équipes et son score.</value></data>
+  <data name="Backup_ConflictMatch" xml:space="preserve"><value>Match du {0} à {1}</value></data>
+  <data name="Backup_ConflictPlayer" xml:space="preserve"><value>Joueur « {0} »</value></data>
+  <data name="Backup_ConflictProfile" xml:space="preserve"><value>Profil « {0} »</value></data>
+  <data name="Backup_KeptDevice" xml:space="preserve"><value>Gardé : la version de l'appareil.</value></data>
+  <data name="Backup_KeptFile" xml:space="preserve"><value>Gardé : la version du fichier.</value></data>
+  <data name="Backup_DeletedOnDevice" xml:space="preserve"><value>Supprimé sur l'appareil.</value></data>
+  <data name="Backup_DeletedInFile" xml:space="preserve"><value>Supprimé dans le fichier.</value></data>
+  <data name="Backup_MoreConflicts" xml:space="preserve"><value>Autres conflits non affichés : {0}</value></data>
+  <data name="Backup_SameNames" xml:space="preserve"><value>Joueurs ajoutés qui portent le nom d'un joueur déjà présent : {0}. Ils restent distincts.</value></data>
+  <data name="Backup_Replace" xml:space="preserve"><value>Remplacer</value></data>
+  <data name="Backup_ReplaceHint" xml:space="preserve"><value>Efface les données de l'appareil et les remplace par celles du fichier.</value></data>
+  <data name="Backup_NoLoss" xml:space="preserve"><value>Rien ne sera perdu.</value></data>
+  <data name="Backup_LostMatches" xml:space="preserve"><value>Matchs de l'appareil qui seront perdus : {0}</value></data>
+  <data name="Backup_LostPlayers" xml:space="preserve"><value>Joueurs de l'appareil qui seront perdus : {0}</value></data>
+  <data name="Backup_Overwritten" xml:space="preserve"><value>Éléments de l'appareil remplacés par une version différente : {0}</value></data>
+  <data name="Backup_LostProfile" xml:space="preserve"><value>Ton profil sera effacé : le fichier n'en contient pas.</value></data>
+  <data name="Backup_ProfileReplaced" xml:space="preserve"><value>Ton profil sera remplacé par celui du fichier.</value></data>
+  <data name="Backup_ReplaceConfirm" xml:space="preserve"><value>Remplacer les données de l'appareil ? Cette action ne peut pas être annulée : en cas de doute, sauvegarde d'abord.</value></data>
+  <data name="Backup_ReplaceYes" xml:space="preserve"><value>Oui, remplacer</value></data>
+  <data name="Backup_ReplaceNo" xml:space="preserve"><value>Non, garder mes données</value></data>
+  <data name="Backup_Cancel" xml:space="preserve"><value>Ne rien importer</value></data>
+  <data name="Backup_ReminderTitle" xml:space="preserve"><value>Pense à sauvegarder</value></data>
+  <data name="Backup_ReminderMatches" xml:space="preserve"><value>Matchs saisis depuis ta dernière sauvegarde : {0}.</value></data>
+  <data name="Backup_ReminderMatchesNever" xml:space="preserve"><value>Matchs saisis : {0}, et aucune sauvegarde pour l'instant.</value></data>
+  <data name="Backup_ReminderDays" xml:space="preserve"><value>Dernière sauvegarde il y a {0} jours, et tes données ont changé depuis.</value></data>
+  <data name="Backup_ReminderDaysNever" xml:space="preserve"><value>Aucune sauvegarde, alors que tu utilises AlFariq depuis {0} jours.</value></data>
+  <data name="Backup_ReminderRisk" xml:space="preserve"><value>Si le navigateur efface son stockage, ces données seront perdues.</value></data>
+  <data name="Backup_ReminderSave" xml:space="preserve"><value>Sauvegarder</value></data>
+  <data name="Backup_ReminderLater" xml:space="preserve"><value>Plus tard</value></data>
 </root>

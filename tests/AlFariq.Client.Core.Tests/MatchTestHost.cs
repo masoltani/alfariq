@@ -14,6 +14,7 @@ internal static class MatchTestHost
         services.AddSingleton<IDocumentStore>(new InMemoryDocumentStore());
         services.AddSingleton<TimeProvider>(clock);
         services.AddAlFariqApplication();
+        services.AddSingleton<IBackupStore, LocalBackupStore>();
         services.AddLocalRepository<Profile>(LocalSchema.ProfilesStore);
         services.AddLocalRepository<Player>(LocalSchema.PlayersStore);
         services.AddLocalRepository<Match>(LocalSchema.MatchesStore);

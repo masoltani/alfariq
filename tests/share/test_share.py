@@ -1,7 +1,7 @@
 """Test des modules share.js et lineup-image.js dans un vrai Chromium (Playwright).
 
 Vérifie : image PNG de la composition (listes et terrain, grande composition, noms très longs), partage natif
-(simulé : réussite, annulation, échec, absence), partage d'un fichier, copie du texte et son repli.
+(simulé : réussite, annulation, échec, absence), fichier à enregistrer ou partager, copie du texte et son repli.
 
 Usage : python3 tests/share/test_share.py [dossier_pour_les_images]
 (dépendance : playwright ; chromium installé). Il charge les VRAIS fichiers JavaScript et la feuille de style du dépôt.
@@ -186,6 +186,29 @@ with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
         }""")
         check("un nom composé revient à la ligne après le trait d'union",
               hyphen == [["Jean-", "Christophe"], ["Jean-Christophe"], ["A - B"]], hyphen)
+
+        # --- Fichier de sauvegarde (US-015) ---
+        content = '{"application": "AlFariq", "nom": "Zoé ⚽ محمد"}'
+        r = page.evaluate("""async ([content]) => {
+          const calls = [];
+          Object.defineProperty(navigator, 'share', { configurable: true, value: data => { calls.push(data); return Promise.resolve(); } });
+          Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+          const m = await import('/share.js');
+          const file = m.createFile(content, 'sauvegarde.txt', 'text/plain');
+          const info = file.info();
+          const read = await (await fetch(info.url)).text();
+          const outcome = await file.share();
+          const shared = calls[0].files[0];
+          const result = { read, outcome, shareable: info.canShare, name: shared.name, type: shared.type, text: await shared.text() };
+          file.dispose();
+          result.released = false;
+          try { await fetch(info.url); } catch { result.released = true; }
+          return result;
+        }""", [content])
+        check("fichier : contenu intact (accents, emoji, arabe)", r["read"] == content and r["text"] == content, r)
+        check("fichier : partagé avec son nom et son type",
+              r["outcome"] == "shared" and r["shareable"] and r["name"] == "sauvegarde.txt" and r["type"] == "text/plain", r)
+        check("fichier : mémoire libérée", r["released"])
 
         # --- Partage natif (simulé) ---
         for behaviour, expected in (("ok", "shared"), ("abort", "cancelled"), ("error", "failed")):

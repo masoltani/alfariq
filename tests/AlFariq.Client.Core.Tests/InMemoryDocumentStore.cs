@@ -24,6 +24,25 @@ internal sealed class InMemoryDocumentStore : IDocumentStore
         documents[id] = json;
         return Task.CompletedTask;
     }
+
+    /// <summary>Fait échouer le prochain remplacement, sans rien modifier, comme une transaction annulée.</summary>
+    public bool FailNextReplace { get; set; }
+
+    public Task ReplaceAllAsync(IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> stores)
+    {
+        if (FailNextReplace)
+        {
+            FailNextReplace = false;
+            return Task.FromException(new InvalidOperationException("Écriture refusée."));
+        }
+
+        foreach (var (store, documents) in stores)
+        {
+            _stores[store] = new Dictionary<string, string>(documents);
+        }
+
+        return Task.CompletedTask;
+    }
 }
 
 /// <summary>Horloge réglable.</summary>

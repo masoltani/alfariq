@@ -18,6 +18,7 @@ public static class DependencyInjection
         services.TryAddSingleton<ResultService>();
         services.TryAddSingleton<MatchHistoryService>();
         services.TryAddSingleton<StatisticsService>();
+        services.TryAddSingleton<BackupService>();
         return services;
     }
 }

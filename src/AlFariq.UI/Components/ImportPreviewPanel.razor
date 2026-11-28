@@ -1,0 +1,209 @@
+@using AlFariq.Application
+@inject IStringLocalizer<Strings> L
+@inject TimeProvider Clock
+
+@* Ce que contient le fichier choisi, les conflits, puis le choix : fusionner ou remplacer (US-015). *@
+<div class="card">
+    <h2>@L["Backup_FileTitle"]</h2>
+    <p>@L["Backup_FileDate", Date(Content.ExportedAt), Time(Content.ExportedAt)]</p>
+    <p class="hint">@L["Backup_Content", FileMatches, FilePlayers]</p>
+</div>
+
+<div class="card">
+    <h2>@L["Backup_Merge"]</h2>
+    <p>@L["Backup_MergeHint"]</p>
+
+    @if (Preview.Owner is { } owner)
+    {
+        <p class="field__warning" dir="auto">@L["Backup_TwoProfiles", owner.DeviceNickname, owner.FileNickname]</p>
+        <fieldset class="backup-owner">
+            <legend dir="auto">@L["Backup_OwnerQuestion", owner.FileNickname]</legend>
+            <label class="backup-check">
+                <input type="radio" name="backup-owner" checked="@(SameOwner == true)" disabled="@Busy"
+                       @onchange="() => SameOwnerChanged.InvokeAsync(true)" />
+                <span>@L["Backup_OwnerMe"]</span>
+            </label>
+            <label class="backup-check">
+                <input type="radio" name="backup-owner" checked="@(SameOwner == false)" disabled="@Busy"
+                       @onchange="() => SameOwnerChanged.InvokeAsync(false)" />
+                <span>@L["Backup_OwnerOther"]</span>
+            </label>
+            <p class="hint">@L["Backup_OwnerHint"]</p>
+        </fieldset>
+    }
+
+    @if (OwnerUnknown)
+    {
+        <p class="hint">@L["Backup_OwnerNeeded"]</p>
+    }
+    else
+    {
+        <p>@L["Backup_Added", Report.NewMatches, Report.NewPlayers]</p>
+
+        if (Report.Conflicts.Count == 0)
+        {
+            <p>@L["Backup_NoConflict"]</p>
+        }
+        else
+        {
+            <h3 class="backup-subtitle">@L["Backup_Conflicts", Report.Conflicts.Count]</h3>
+            <p class="hint">@L["Backup_ConflictRule"]</p>
+            <ul class="backup-conflicts">
+                @foreach (var conflict in Report.Conflicts.Take(MaxConflictsShown))
+                {
+                    <li>
+                        <span class="backup-conflicts__subject" dir="auto">@Subject(conflict)</span>
+                        <span class="hint">@Outcome(conflict)</span>
+                    </li>
+                }
+            </ul>
+            if (Report.Conflicts.Count > MaxConflictsShown)
+            {
+                <p class="hint">@L["Backup_MoreConflicts", Report.Conflicts.Count - MaxConflictsShown]</p>
+            }
+        }
+
+        if (Report.SameNamePlayers > 0)
+        {
+            <p class="field__warning">@L["Backup_SameNames", Report.SameNamePlayers]</p>
+        }
+    }
+
+    <div class="actions">
+        <button type="button" class="button" disabled="@(Busy || OwnerUnknown)"
+                @onclick="() => OnImport.InvokeAsync(ImportMode.Merge)">
+            @L["Backup_Merge"]
+        </button>
+    </div>
+    @if (Failed == ImportMode.Merge)
+    {
+        @Failure
+    }
+</div>
+
+<div class="card">
+    <h2>@L["Backup_Replace"]</h2>
+    <p>@L["Backup_ReplaceHint"]</p>
+
+    @if (Losses.IsNone)
+    {
+        <p>@L["Backup_NoLoss"]</p>
+    }
+    else
+    {
+        <ul class="field__warning backup-losses">
+            @if (Losses.Matches > 0)
+            {
+                <li>@L["Backup_LostMatches", Losses.Matches]</li>
+            }
+            @if (Losses.Players > 0)
+            {
+                <li>@L["Backup_LostPlayers", Losses.Players]</li>
+            }
+            @if (Losses.Overwritten > 0)
+            {
+                <li>@L["Backup_Overwritten", Losses.Overwritten]</li>
+            }
+            @if (Losses.Profile)
+            {
+                <li>@(Preview.Owner is null ? L["Backup_LostProfile"] : L["Backup_ProfileReplaced"])</li>
+            }
+        </ul>
+    }
+
+    <div class="actions">
+        @if (!_confirming)
+        {
+            <button type="button" class="button button--ghost button--danger" disabled="@Busy"
+                    @onclick="() => _confirming = true">
+                @L["Backup_Replace"]
+            </button>
+        }
+        else
+        {
+            <p role="alert">@L["Backup_ReplaceConfirm"]</p>
+            <button type="button" class="button button--ghost button--danger" disabled="@Busy"
+                    @onclick="() => OnImport.InvokeAsync(ImportMode.Replace)">
+                @L["Backup_ReplaceYes"]
+            </button>
+            <button type="button" class="button button--ghost" disabled="@Busy" @onclick="() => _confirming = false">
+                @L["Backup_ReplaceNo"]
+            </button>
+        }
+    </div>
+    @if (Failed == ImportMode.Replace)
+    {
+        @Failure
+    }
+</div>
+
+<div class="actions">
+    <button type="button" class="button button--ghost" disabled="@Busy" @onclick="OnCancel">
+        @L["Backup_Cancel"]
+    </button>
+</div>
+
+@code {
+    private const int MaxConflictsShown = 20;
+
+    private bool _confirming;
+
+    [Parameter, EditorRequired] public BackupContent Content { get; set; } = default!;
+
+    [Parameter, EditorRequired] public ImportPreview Preview { get; set; } = default!;
+
+    /// <summary>La réponse à « ce profil, c'est moi ? » ; null tant qu'elle n'est pas donnée.</summary>
+    [Parameter] public bool? SameOwner { get; set; }
+
+    /// <summary>Vrai pendant un import : les choix sont désactivés.</summary>
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>Le choix dont l'import vient d'échouer.</summary>
+    [Parameter] public ImportMode? Failed { get; set; }
+
+    [Parameter] public EventCallback<bool> SameOwnerChanged { get; set; }
+
+    [Parameter] public EventCallback<ImportMode> OnImport { get; set; }
+
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private RenderFragment Failure => @<div role="alert">
+        <p class="field__error">@L["Backup_ImportFailed"]</p>
+        <p>@L["Backup_Unchanged"]</p>
+    </div>;
+
+    private bool OwnerUnknown => Preview.Owner is not null && SameOwner is null;
+
+    private ImportReport Report => Preview.Merge;
+
+    private ReplaceLosses Losses => Preview.Replace;
+
+    private int FileMatches => Content.Data.Matches.Count(match => !match.IsDeleted);
+
+    private int FilePlayers => Content.Data.Players.Count(player => !player.IsDeleted);
+
+    private string Subject(ImportConflict conflict) => conflict.Subject switch
+    {
+        ConflictSubject.Match => L["Backup_ConflictMatch", Date(conflict.MatchStartsAt!.Value),
+            Time(conflict.MatchStartsAt!.Value)],
+        ConflictSubject.Player => L["Backup_ConflictPlayer", conflict.Name!],
+        _ => L["Backup_ConflictProfile", conflict.Name!],
+    };
+
+    private string Outcome(ImportConflict conflict)
+    {
+        string kept = conflict.Kept == DataSource.Device ? L["Backup_KeptDevice"] : L["Backup_KeptFile"];
+        if (conflict.DeletedOnDevice)
+        {
+            return $"{kept} {L["Backup_DeletedOnDevice"]}";
+        }
+
+        return conflict.DeletedInFile ? $"{kept} {L["Backup_DeletedInFile"]}" : kept;
+    }
+
+    private DateTime Local(DateTimeOffset moment) => MatchSchedule.ToLocal(moment, Clock.LocalTimeZone);
+
+    private string Date(DateTimeOffset moment) => MatchLabels.LongDate(Local(moment));
+
+    private string Time(DateTimeOffset moment) => MatchLabels.Time(Local(moment));
+}
