@@ -1,0 +1,23 @@
+@inject CalendarService Calendar
+@inject IStringLocalizer<Strings> L
+
+<fieldset class="segmented">
+    <legend>@L["Calendar_Label"]</legend>
+    @foreach (var (value, labelKey) in Options)
+    {
+        <label class="segmented__option">
+            <input type="radio" name="calendar" checked="@(Calendar.Current == value)"
+                   @onchange="() => Calendar.SetAsync(value)" />
+            <span>@L[labelKey]</span>
+        </label>
+    }
+</fieldset>
+<p class="hint">@L["Calendar_Hint"]</p>
+
+@code {
+    private static readonly (CalendarSystem Value, string LabelKey)[] Options =
+    [
+        (CalendarSystem.Gregorian, "Calendar_Gregorian"),
+        (CalendarSystem.Hijri, "Calendar_Hijri"),
+    ];
+}

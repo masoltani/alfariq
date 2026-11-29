@@ -54,12 +54,12 @@ Les rôles ne sont pas des types de compte fixes mais des **rôles contextuels**
 
 | Release | Thème | Contenu principal | Connexion requise |
 |---|---|---|---|
-| **R0** | MVP hors ligne « Match entre potes » | Joueurs, match, équipes, score, historique, stats simples, partage WhatsApp, sauvegarde | Non |
+| **R0** | MVP hors ligne « Match entre potes » | Joueurs, match, équipes, score, historique, stats simples, partage WhatsApp, sauvegarde, langues (français, anglais, arabe) | Non |
 | **R1** | Comptes et invitations | Compte, synchronisation, équipes, invitations, RSVP, liste d'attente, remplaçants | Oui (avec repli hors ligne) |
 | **R2** | Organisation | Terrains, réservations, matchs privés/publics, rappels | Oui |
 | **R3** | Évaluations et retours | Postes, compétences, notes et commentaires, retours entre joueurs | Oui |
 | **R4** | Entraînements et compétitions | Séances, ligues/coupes, classements, statistiques avancées | Oui |
-| **R5** | Médias, confiance, finition | Photos, validation de profil, notifications push, langues, administration | Oui |
+| **R5** | Médias, confiance, finition | Photos, validation de profil, notifications push, relecture des traductions, administration | Oui |
 | **R6** | Applications natives | Mobile (notifications, localisation), desktop (organisateurs) | Oui |
 
 ---
@@ -246,7 +246,7 @@ Critères d'acceptation :
 
 ### US-017 — Versionnement et journal des changements
 En tant qu'utilisateur, je veux voir la version que j'utilise et lire ce qui a changé depuis ma dernière visite afin de comprendre les nouveautés et de savoir si mon appli est à jour ; en tant que développeur, je veux une source unique pour la version et pour le journal afin de publier sans oubli.
-Priorité : S — Taille : S — Dépend de : US-001 (la sélection de la langue d'affichage viendra avec US-016 puis R5)
+Priorité : S — Taille : S — Dépend de : US-001 (la sélection de la langue d'affichage vient avec US-018)
 Critères d'acceptation :
 - La version suit le **versionnement sémantique** (`MAJEUR.MINEUR.CORRECTIF`, avant 1.0 : chaque lot de fonctionnalités incrémente le numéro mineur) et est définie **en un seul endroit** (`Directory.Build.props`). L'écran « À propos » l'affiche, sans suffixe de build.
 - Le journal des changements est un **fichier unique et versionné** (`changelog.json`), embarqué dans l'appli : il s'affiche **sans réseau**. Chaque entrée porte une version, une date (AAAA-MM-JJ) et des changements classés en *Nouveautés*, *Améliorations* ou *Corrections*.
@@ -258,9 +258,33 @@ Critères d'acceptation :
 **Analyse (US-017)**
 - *Pourquoi maintenant :* R0 sera testé par de vrais utilisateurs ; leur dire ce qui change (et savoir quelle version ils ont quand ils font un retour) vaut mieux que de le découvrir par hasard. Le mécanisme de mise à jour (US-001) existe déjà ; cette US lui donne un sens lisible.
 - *Source unique :* un seul fichier de journal, lu par l'appli et vérifié en test. Un `CHANGELOG.md` séparé divergerait tôt ou tard ; il pourra être généré à partir du JSON si besoin (notes de version GitHub).
-- *Langues :* l'interface reste en français jusqu'à US-016 / R5, mais les données du journal sont prêtes pour l'anglais et l'arabe. Les traductions arabes et anglaises sont à faire relire avant publication (hors R0, le français fait foi).
+- *Langues :* l'interface reste en français jusqu'à US-018, mais les données du journal sont prêtes pour l'anglais et l'arabe. Les traductions arabes et anglaises sont à faire relire avant publication (hors R0, le français fait foi).
 - *Hors périmètre :* notes de version envoyées par notification (R5), journal côté serveur (R1), numéro de build ou identifiant de commit affiché (utile au support, à ajouter si besoin).
 - *Risques :* oublier de mettre à jour le journal (couvert par le contrôle de cohérence) ; bandeau jugé intrusif (limité à une fois par version, fermable) ; stockage du « dernier numéro vu » effacé par le navigateur (le bandeau ne s'affiche alors pas : sans gravité).
+
+### US-018 — Langues (français, anglais, arabe) et calendrier grégorien ou hijri
+En tant qu'utilisateur (testeur de culture ou d'environnement différent), je veux utiliser l'appli en français, en anglais ou en arabe, et voir les dates au format grégorien ou hijri afin de la comprendre et de l'utiliser naturellement.
+Priorité : S — Taille : L (à livrer en deux lots : 1. langues et écriture de droite à gauche, 2. calendrier hijri) — Dépend de : US-016, US-017
+Critères d'acceptation :
+- Une carte « Langue » sur la page « Plus » propose Français, English et العربية (chaque langue est écrite dans sa propre langue). Au premier lancement, l'appli suit la langue de l'appareil si elle est prise en charge, sinon le français ; le choix est modifiable à tout moment et s'applique immédiatement, sans perte de données.
+- Tous les textes de l'interface existent dans les trois langues, y compris les messages d'erreur, les noms de sports, de postes et de formations, le journal des changements et le message de partage de la composition. Un contrôle automatique échoue si une clé française manque en anglais ou en arabe, ou si un texte contient une clé brute.
+- En arabe, l'écran passe de droite à gauche : la page porte `lang` et `dir` (`rtl`), la mise en page utilise des propriétés logiques (début/fin, pas gauche/droite), les icônes directionnelles sont inversées, les éléments qui doivent rester de gauche à droite (scores, numéros, horaires, pseudos latins) ne sont pas déformés. L'écran reste utilisable sur 320 px, sans défilement horizontal ni élément coupé.
+- Un réglage « Calendrier » propose Grégorien (par défaut) ou Hijri. Il change l'affichage de toutes les dates (liste et détail des matchs, filtres de période, statistiques, rappel de sauvegarde, journal des changements, message de partage) ; les noms de mois suivent la langue d'affichage.
+- Le calendrier hijri est le calendrier civil Umm al-Qura. Les dates restent **enregistrées en grégorien (UTC)** : changer de calendrier ou de langue ne modifie aucune donnée, ni le fichier de sauvegarde, ni les statistiques.
+- La saisie d'une date reste grégorienne ; avec le calendrier hijri, la date hijri correspondante s'affiche sous le champ pour confirmer le jour choisi.
+- La langue et le calendrier sont enregistrés sur l'appareil et ne font pas partie du fichier de sauvegarde (comme le thème). Un texte absent d'une langue s'affiche en français (jamais de clé brute), marqué avec sa langue et son sens d'écriture.
+- Le français reste inchangé et sert de référence : les tests existants passent sans modification.
+
+**Note (US-018, lot 1)** : la langue est choisie par `language-boot.js` avant le démarrage de Blazor (choix enregistré, sinon langue de l'appareil, sinon français), qui règle `lang` et `dir` puis donne la culture à `Blazor.start`. Changer de langue enregistre le choix et recharge l'appli (`LanguageService`). Les traductions sont dans `Strings.en.resx` et `Strings.ar.resx` ; un test vérifie que chaque texte français y figure avec les mêmes paramètres. 
+**Note (US-018, lot 2)** : le calendrier d'affichage (`gregorian` par défaut, ou `hijri`) est lu comme la langue, au démarrage, et changer de réglage recharge l'appli. Toute date affichée passe par `DateFormatter` (domaine) : en hijri, il calcule le jour avec `UmAlQuraCalendar`, utilise ses propres noms de mois (fr, en, ar) et ajoute l'ère (H, AH, هـ) ; hors des bornes du calendrier (1900-2077), la date s'affiche en grégorien. `DateEcho` rappelle la date hijri sous les champs de date, qui restent grégoriens.
+
+**Analyse (US-018)**
+- *Pourquoi en R0 :* les testeurs viennent d'environnements et de cultures différents ; un retour fiable suppose qu'ils comprennent l'appli. Cela remplace la partie « anglais et arabe » de US-073 (R5), qui garde la relecture et les autres langues.
+- *Calendrier :* le moteur .NET sait calculer le calendrier Umm al-Qura (`UmAlQuraCalendar`), sans réseau ni bibliothèque. C'est un calendrier calculé : le début d'un mois peut différer d'un jour de l'observation locale de la lune ; l'écran du réglage l'indique. Tout le reste de l'appli (saison de statistiques du 1er juillet au 30 juin, tri, périodes) continue de raisonner en grégorien.
+- *Lots :* le lot 1 (langues, droite à gauche) est le plus gros du travail et la majeure partie du risque visuel ; le lot 2 (hijri) est un affichage seul et peut suivre.
+- *Traductions :* anglais et arabe sont produits par Claude et doivent être relus par des locuteurs natifs avant de s'appuyer dessus ; le français fait foi (cf. US-073).
+- *Hors périmètre :* saisie directe d'une date hijri, correction manuelle de ±1 jour, chiffres arabes-indiens (٠١٢٣, les chiffres latins sont gardés), autres langues, détection de la langue côté serveur.
+- *Risques :* mise en page en arabe (largeur des textes, ordre des éléments, texte mêlé latin/arabe) ; date hijri lue sans le savoir (le calendrier est nommé dans l'affichage) ; décalage d'un jour avec l'observation de la lune (indiqué ; correction manuelle possible plus tard).
 
 **Fin de R0 — point de décision :** avant de lancer R1, analyser l'usage réel (matchs créés, retours des testeurs). Les US de R1 peuvent être réordonnées.
 
@@ -442,7 +466,7 @@ Objectif : donner de la valeur à long terme via les notes, les commentaires et 
 - **US-070 — Photos.** Avatar, photos de match et d'équipe, compression côté appareil, stockage sécurisé, suppression. Priorité : S — Taille : M.
 - **US-071 — Validation de profil.** Niveaux de confiance (e-mail vérifié, téléphone vérifié, validé par un organisateur ou un club) avec badge. Priorité : S — Taille : M.
 - **US-072 — Notifications push.** Abonnement aux notifications web (installation de la PWA requise sur iOS), préférences par type. Priorité : S — Taille : L — Dépend de : US-031.
-- **US-073 — Langues supplémentaires.** Anglais et arabe, avec prise en charge de l'écriture de droite à gauche. Priorité : C — Taille : L.
+- **US-073 — Relecture des traductions et langues supplémentaires.** Anglais et arabe sont livrés en R0 (US-018) ; ici : relecture par des locuteurs natifs et autres langues. Priorité : C — Taille : M — Dépend de : US-018.
 - **US-074 — Administration et modération.** Outil minimal pour traiter les signalements et suspendre un compte. Priorité : S — Taille : M — Dépend de : US-058.
 - **US-075 — Accessibilité et performances.** Audit (lecteur d'écran, contrastes, budget de performance) et correctifs. Priorité : S — Taille : M.
 
@@ -476,4 +500,4 @@ Objectif : donner de la valeur à long terme via les notes, les commentaires et 
 4. **Réservation** : suivi manuel seulement, ou intégration à terme avec des plateformes de réservation de terrains ?
 5. **Paiement** : partage de coûts déclaratif suffisant, ou paiement en ligne à terme ?
 6. **Modèle économique** : gratuit au démarrage, puis offre pour clubs et organisateurs ? Cela peut influencer les US de R4 à R6.
-7. **Langue de départ** : français seul pour R0 et R1 ?
+7. **Langue de départ** : *tranché* — français, anglais et arabe dès R0 (US-018), calendrier grégorien ou hijri.

@@ -5,6 +5,8 @@
   <PropertyGroup>
     <RootNamespace>AlFariq.Web</RootNamespace>
     <ServiceWorkerAssetsManifest>service-worker-assets.js</ServiceWorkerAssetsManifest>
+    <!-- US-018 : les données de dates et de langues arabes ne sont pas dans le lot réduit chargé par défaut. -->
+    <BlazorWebAssemblyLoadAllGlobalizationData>true</BlazorWebAssemblyLoadAllGlobalizationData>
   </PropertyGroup>
 
   <ItemGroup>

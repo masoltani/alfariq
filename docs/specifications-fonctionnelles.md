@@ -38,7 +38,7 @@ AlFariq est une application de gestion de matchs de sport entre amis. Le footbal
 | **R2** | Stades et terrains, réservations, conflits de créneaux, partage de coût, rappels, matchs privés/publics, découverte et demandes de participation. |
 | **R3** | Postes d'un joueur, compétences, notes et commentaires, retours (sur soi, sur les autres, sur le match), synthèses, modération. |
 | **R4** | Séances d'entraînement, compétitions (ligue/coupe), calendrier, classement, statistiques avancées. |
-| **R5** | Photos, validation de profil, notifications push, langues, administration. |
+| **R5** | Photos, validation de profil, notifications push, relecture des traductions, administration. |
 | **R6** | Applications mobile et desktop. |
 
 ### 2.2 Hors périmètre (à ce stade)
@@ -151,7 +151,7 @@ Barre inférieure à 4 entrées : **Accueil**, **Matchs**, **Joueurs** (R0) puis
 | Répertoire de joueurs | Liste, recherche, fiche joueur (matchs, statistiques). | R0 |
 | Statistiques | Classements et filtres par période. | R0 |
 | Sauvegarde / restauration | Export, import, rappel. | R0 |
-| Paramètres | Langue, thème, sport par défaut, à propos. | R0 |
+| Paramètres | Langue (français, anglais, arabe), calendrier (grégorien ou hijri), thème, sport par défaut, à propos. | R0 |
 | Versions et nouveautés | Version affichée, journal des changements multilingue, bandeau après mise à jour. | R0 |
 | Connexion / inscription | E-mail et mot de passe ou lien magique. | R1 |
 | Équipes | Liste, détail, membres, rôles. | R1 |
@@ -356,7 +356,7 @@ Créée → Utilisée / Expirée / Révoquée
 | **Fiabilité des données** | Aucune perte silencieuse : sauvegarde automatique, export/import, journal des conflits de synchronisation. |
 | **Sécurité et vie privée** | Voir spécifications techniques. Minimisation des données, droits RGPD (accès, export, suppression), visibilité réglable. |
 | **Accessibilité** | Cible WCAG 2.1 niveau AA pour les parcours principaux. |
-| **Langues** | Français au départ ; ressources prévues pour l'anglais et l'arabe (avec écriture de droite à gauche). |
+| **Langues** | Français, anglais et arabe dès R0 (US-018), avec écriture de droite à gauche ; dates affichables en grégorien ou en hijri (Umm al-Qura), toujours enregistrées en grégorien. |
 | **Compatibilité** | Navigateurs mobiles récents (Chrome, Safari, Firefox, Edge) ; installation PWA sur Android et iOS. |
 | **Évolutivité** | Le modèle prévoit plusieurs sports, plusieurs langues et des versions natives sans refonte. |
 

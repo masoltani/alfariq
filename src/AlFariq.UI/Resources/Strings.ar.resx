@@ -1,0 +1,479 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+
+  <data name="App_Name" xml:space="preserve"><value>AlFariq</value></data>
+  <data name="App_Tagline" xml:space="preserve"><value>نظّم مبارياتك مع أصدقائك</value></data>
+  <data name="Nav_Home" xml:space="preserve"><value>الرئيسية</value></data>
+  <data name="Nav_Matches" xml:space="preserve"><value>المباريات</value></data>
+  <data name="Nav_Players" xml:space="preserve"><value>اللاعبون</value></data>
+  <data name="Nav_More" xml:space="preserve"><value>المزيد</value></data>
+  <data name="Nav_Label" xml:space="preserve"><value>التنقل الرئيسي</value></data>
+  <data name="Status_Offline" xml:space="preserve"><value>وضع عدم الاتصال: تبقى بياناتك على هذا الجهاز.</value></data>
+  <data name="Update_Message" xml:space="preserve"><value>يتوفر إصدار جديد.</value></data>
+  <data name="Update_Reload" xml:space="preserve"><value>إعادة التحميل</value></data>
+  <data name="Update_Later" xml:space="preserve"><value>لاحقًا</value></data>
+  <data name="Home_Title" xml:space="preserve"><value>الرئيسية</value></data>
+  <data name="Home_Welcome" xml:space="preserve"><value>مرحبًا بك في AlFariq</value></data>
+  <data name="Home_EmptyTitle" xml:space="preserve"><value>لا توجد مباريات مخططة</value></data>
+  <data name="Home_EmptyGuide" xml:space="preserve"><value>مع AlFariq تُجهَّز المباراة في ثلاث خطوات، حتى بدون اتصال:</value></data>
+  <data name="Home_StepPlayers" xml:space="preserve"><value>أضف لاعبيك.</value></data>
+  <data name="Home_StepMatch" xml:space="preserve"><value>أنشئ مباراة: التاريخ والوقت والنظام.</value></data>
+  <data name="Home_StepTeams" xml:space="preserve"><value>كوّن الفريقين وشارك التشكيلة.</value></data>
+  <data name="Home_EmptyHint" xml:space="preserve"><value>مشاركة التشكيلة قادمة في الإصدارات المقبلة.</value></data>
+  <data name="Home_CreateMatch" xml:space="preserve"><value>إنشاء مباراة</value></data>
+  <data name="Home_Players" xml:space="preserve"><value>لاعبيّ</value></data>
+  <data name="Home_NextMatch" xml:space="preserve"><value>المباراة القادمة</value></data>
+  <data name="Home_MatchDate" xml:space="preserve"><value>{0} الساعة {1}</value></data>
+  <data name="Home_MatchFormat" xml:space="preserve"><value>{0} ضد {0}</value></data>
+  <data name="Home_SeeMatch" xml:space="preserve"><value>عرض المباراة</value></data>
+  <data name="Home_Greeting" xml:space="preserve"><value>مرحبًا {0}</value></data>
+  <data name="Home_ProfileTitle" xml:space="preserve"><value>أنشئ ملفك الشخصي</value></data>
+  <data name="Home_ProfileHint" xml:space="preserve"><value>يكفي اسم مستعار، بدون حساب.</value></data>
+  <data name="Profile_Title" xml:space="preserve"><value>ملفي الشخصي</value></data>
+  <data name="Profile_Intro" xml:space="preserve"><value>الاسم المستعار وحده مطلوب. يبقى ملفك على هذا الجهاز.</value></data>
+  <data name="Profile_Nickname" xml:space="preserve"><value>الاسم أو اللقب</value></data>
+  <data name="Profile_NicknameRequired" xml:space="preserve"><value>أدخل اسمك أو لقبًا.</value></data>
+  <data name="Profile_Sport" xml:space="preserve"><value>الرياضة الافتراضية</value></data>
+  <data name="Profile_Position" xml:space="preserve"><value>المركز المفضل (اختياري)</value></data>
+  <data name="Profile_NoPosition" xml:space="preserve"><value>بدون تفضيل</value></data>
+  <data name="Profile_Create" xml:space="preserve"><value>إنشاء ملفي</value></data>
+  <data name="Profile_Save" xml:space="preserve"><value>حفظ</value></data>
+  <data name="Profile_Saved" xml:space="preserve"><value>تم حفظ الملف الشخصي.</value></data>
+  <data name="Profile_SaveFailed" xml:space="preserve"><value>تعذّر حفظ ملفك الشخصي. أعد المحاولة.</value></data>
+  <data name="Profile_MoreHint" xml:space="preserve"><value>لقبك ورياضتك ومركزك المفضل.</value></data>
+  <data name="Profile_Open" xml:space="preserve"><value>فتح ملفي الشخصي</value></data>
+  <data name="Storage_Unavailable" xml:space="preserve"><value>تعذّر الوصول إلى البيانات على هذا الجهاز. تأكد أن المتصفح يسمح بالتخزين ثم أعد تحميل التطبيق.</value></data>
+  <data name="Sport_football" xml:space="preserve"><value>كرة القدم</value></data>
+  <data name="Sport_futsal" xml:space="preserve"><value>كرة الصالات</value></data>
+  <data name="Sport_basketball" xml:space="preserve"><value>كرة السلة</value></data>
+  <data name="Sport_handball" xml:space="preserve"><value>كرة اليد</value></data>
+  <data name="Sport_volleyball" xml:space="preserve"><value>الكرة الطائرة</value></data>
+  <data name="Position_football_goalkeeper" xml:space="preserve"><value>حارس المرمى</value></data>
+  <data name="Position_football_defender" xml:space="preserve"><value>مدافع</value></data>
+  <data name="Position_football_centre_back" xml:space="preserve"><value>قلب دفاع</value></data>
+  <data name="Position_football_left_back" xml:space="preserve"><value>ظهير أيسر</value></data>
+  <data name="Position_football_right_back" xml:space="preserve"><value>ظهير أيمن</value></data>
+  <data name="Position_football_midfielder" xml:space="preserve"><value>لاعب وسط</value></data>
+  <data name="Position_football_defensive_midfielder" xml:space="preserve"><value>وسط مدافع</value></data>
+  <data name="Position_football_central_midfielder" xml:space="preserve"><value>وسط ميدان</value></data>
+  <data name="Position_football_attacking_midfielder" xml:space="preserve"><value>وسط مهاجم</value></data>
+  <data name="Position_football_left_midfielder" xml:space="preserve"><value>وسط أيسر</value></data>
+  <data name="Position_football_right_midfielder" xml:space="preserve"><value>وسط أيمن</value></data>
+  <data name="Position_football_forward" xml:space="preserve"><value>مهاجم</value></data>
+  <data name="Position_football_striker" xml:space="preserve"><value>رأس حربة</value></data>
+  <data name="Position_football_left_winger" xml:space="preserve"><value>جناح أيسر</value></data>
+  <data name="Position_football_right_winger" xml:space="preserve"><value>جناح أيمن</value></data>
+  <data name="Position_futsal_goalkeeper" xml:space="preserve"><value>حارس المرمى</value></data>
+  <data name="Position_futsal_defender" xml:space="preserve"><value>مدافع</value></data>
+  <data name="Position_futsal_winger" xml:space="preserve"><value>جناح</value></data>
+  <data name="Position_futsal_pivot" xml:space="preserve"><value>لاعب ارتكاز</value></data>
+  <data name="Position_basketball_guard" xml:space="preserve"><value>لاعب خلفي</value></data>
+  <data name="Position_basketball_forward" xml:space="preserve"><value>لاعب أمامي</value></data>
+  <data name="Position_basketball_center" xml:space="preserve"><value>لاعب مركز</value></data>
+  <data name="Position_handball_goalkeeper" xml:space="preserve"><value>حارس المرمى</value></data>
+  <data name="Position_handball_winger" xml:space="preserve"><value>جناح</value></data>
+  <data name="Position_handball_back" xml:space="preserve"><value>لاعب خلفي</value></data>
+  <data name="Position_handball_pivot" xml:space="preserve"><value>لاعب ارتكاز</value></data>
+  <data name="Position_volleyball_setter" xml:space="preserve"><value>مُعِدّ</value></data>
+  <data name="Position_volleyball_outside" xml:space="preserve"><value>مهاجم خارجي</value></data>
+  <data name="Position_volleyball_opposite" xml:space="preserve"><value>مهاجم معاكس</value></data>
+  <data name="Position_volleyball_middle" xml:space="preserve"><value>لاعب وسط</value></data>
+  <data name="Position_volleyball_libero" xml:space="preserve"><value>ليبرو</value></data>
+  <data name="PositionShort_football_goalkeeper" xml:space="preserve"><value>GK</value></data>
+  <data name="PositionShort_football_defender" xml:space="preserve"><value>DEF</value></data>
+  <data name="PositionShort_football_centre_back" xml:space="preserve"><value>CB</value></data>
+  <data name="PositionShort_football_left_back" xml:space="preserve"><value>LB</value></data>
+  <data name="PositionShort_football_right_back" xml:space="preserve"><value>RB</value></data>
+  <data name="PositionShort_football_midfielder" xml:space="preserve"><value>MID</value></data>
+  <data name="PositionShort_football_defensive_midfielder" xml:space="preserve"><value>DM</value></data>
+  <data name="PositionShort_football_central_midfielder" xml:space="preserve"><value>CM</value></data>
+  <data name="PositionShort_football_attacking_midfielder" xml:space="preserve"><value>AM</value></data>
+  <data name="PositionShort_football_left_midfielder" xml:space="preserve"><value>LM</value></data>
+  <data name="PositionShort_football_right_midfielder" xml:space="preserve"><value>RM</value></data>
+  <data name="PositionShort_football_forward" xml:space="preserve"><value>FWD</value></data>
+  <data name="PositionShort_football_striker" xml:space="preserve"><value>ST</value></data>
+  <data name="PositionShort_football_left_winger" xml:space="preserve"><value>LW</value></data>
+  <data name="PositionShort_football_right_winger" xml:space="preserve"><value>RW</value></data>
+  <data name="Match_Title" xml:space="preserve"><value>مباراة</value></data>
+  <data name="Match_NewTitle" xml:space="preserve"><value>مباراة جديدة</value></data>
+  <data name="Match_EditTitle" xml:space="preserve"><value>تعديل المباراة</value></data>
+  <data name="Match_DuplicateTitle" xml:space="preserve"><value>نسخ المباراة</value></data>
+  <data name="Match_Date" xml:space="preserve"><value>التاريخ</value></data>
+  <data name="Match_Time" xml:space="preserve"><value>الوقت</value></data>
+  <data name="Match_Sport" xml:space="preserve"><value>الرياضة</value></data>
+  <data name="Match_Format" xml:space="preserve"><value>عدد اللاعبين في كل فريق</value></data>
+  <data name="Match_Duration" xml:space="preserve"><value>المدة (بالدقائق)</value></data>
+  <data name="Match_Location" xml:space="preserve"><value>المكان (اختياري)</value></data>
+  <data name="Match_Notes" xml:space="preserve"><value>ملاحظات (اختياري)</value></data>
+  <data name="Match_LocationLabel" xml:space="preserve"><value>المكان</value></data>
+  <data name="Match_NotesLabel" xml:space="preserve"><value>ملاحظات</value></data>
+  <data name="Match_DateRequired" xml:space="preserve"><value>أدخل تاريخًا صحيحًا.</value></data>
+  <data name="Match_TimeRequired" xml:space="preserve"><value>أدخل الوقت.</value></data>
+  <data name="Match_FormatInvalid" xml:space="preserve"><value>أدخل عدد لاعبين من {0} إلى {1}.</value></data>
+  <data name="Match_DurationInvalid" xml:space="preserve"><value>أدخل مدة من {0} إلى {1} دقيقة.</value></data>
+  <data name="Match_PastDate" xml:space="preserve"><value>هذا التاريخ مضى.</value></data>
+  <data name="Match_Create" xml:space="preserve"><value>إنشاء المباراة</value></data>
+  <data name="Match_SaveFailed" xml:space="preserve"><value>فشل الحفظ. أعد المحاولة.</value></data>
+  <data name="Match_StatusPlanned" xml:space="preserve"><value>مخططة</value></data>
+  <data name="Match_StatusFinished" xml:space="preserve"><value>منتهية</value></data>
+  <data name="Match_StatusCancelled" xml:space="preserve"><value>ملغاة</value></data>
+  <data name="Match_FormatLocked" xml:space="preserve"><value>لا يمكن تغيير الرياضة ونظام المباراة بعد انتهائها.</value></data>
+  <data name="Match_DurationValue" xml:space="preserve"><value>{0} د</value></data>
+  <data name="Match_Edit" xml:space="preserve"><value>تعديل</value></data>
+  <data name="Match_Duplicate" xml:space="preserve"><value>نسخ</value></data>
+  <data name="Match_Delete" xml:space="preserve"><value>حذف</value></data>
+  <data name="Match_DeleteConfirm" xml:space="preserve"><value>حذف هذه المباراة؟ ستختفي من قوائمك.</value></data>
+  <data name="Match_DeleteYes" xml:space="preserve"><value>نعم، احذف</value></data>
+  <data name="Match_Cancel" xml:space="preserve"><value>إلغاء</value></data>
+  <data name="Match_DeleteFailed" xml:space="preserve"><value>فشل الحذف. أعد المحاولة.</value></data>
+  <data name="Match_NotFound" xml:space="preserve"><value>تعذّر العثور على هذه المباراة.</value></data>
+  <data name="Match_Back" xml:space="preserve"><value>العودة إلى المباريات</value></data>
+  <data name="Matches_Title" xml:space="preserve"><value>المباريات</value></data>
+  <data name="Matches_Upcoming" xml:space="preserve"><value>القادمة ({0})</value></data>
+  <data name="Matches_Past" xml:space="preserve"><value>السابقة ({0})</value></data>
+  <data name="Matches_Filter" xml:space="preserve"><value>المباريات المعروضة</value></data>
+  <data name="Matches_Empty" xml:space="preserve"><value>لا توجد مباريات حتى الآن.</value></data>
+  <data name="Matches_NoUpcoming" xml:space="preserve"><value>لا توجد مباريات قادمة.</value></data>
+  <data name="Matches_NoPast" xml:space="preserve"><value>لا توجد مباريات سابقة.</value></data>
+  <data name="Matches_SearchPlayer" xml:space="preserve"><value>اسم لاعب</value></data>
+  <data name="Matches_SearchDate" xml:space="preserve"><value>تاريخ المباراة</value></data>
+  <data name="Matches_ClearSearch" xml:space="preserve"><value>مسح البحث</value></data>
+  <data name="Matches_Found" xml:space="preserve"><value>المباريات الموجودة: {0} قادمة، {1} سابقة.</value></data>
+  <data name="Matches_NoResult" xml:space="preserve"><value>لا توجد مباراة مطابقة في هذا التبويب.</value></data>
+  <data name="Matches_ShowUpcoming" xml:space="preserve"><value>عرض النتائج القادمة ({0})</value></data>
+  <data name="Matches_ShowPast" xml:space="preserve"><value>عرض النتائج السابقة ({0})</value></data>
+  <data name="Matches_StatusFilter" xml:space="preserve"><value>تصفية حسب الحالة</value></data>
+  <data name="Matches_AllStatuses" xml:space="preserve"><value>الكل</value></data>
+  <data name="Matches_WithPlayers" xml:space="preserve"><value>مع: {0}</value></data>
+  <data name="Match_Formation" xml:space="preserve"><value>الخطة: {0}</value></data>
+  <data name="Squad_Title" xml:space="preserve"><value>لاعبو المباراة</value></data>
+  <data name="Squad_Choose" xml:space="preserve"><value>اختيار اللاعبين</value></data>
+  <data name="Squad_Count" xml:space="preserve"><value>{0} لاعبين من أصل {1} متوقعين</value></data>
+  <data name="Squad_CountOne" xml:space="preserve"><value>{0} لاعب من أصل {1} متوقعين</value></data>
+  <data name="Squad_Missing" xml:space="preserve"><value>ينقص {0} لاعبين.</value></data>
+  <data name="Squad_MissingOne" xml:space="preserve"><value>ينقص لاعب واحد.</value></data>
+  <data name="Squad_Extra" xml:space="preserve"><value>{0} لاعبين زيادة عن المتوقع.</value></data>
+  <data name="Squad_ExtraOne" xml:space="preserve"><value>لاعب واحد زيادة عن المتوقع.</value></data>
+  <data name="Squad_Complete" xml:space="preserve"><value>العدد مكتمل.</value></data>
+  <data name="Squad_Search" xml:space="preserve"><value>ابحث عن لاعب أو أضفه</value></data>
+  <data name="Squad_QuickAdd" xml:space="preserve"><value>إضافة «{0}»</value></data>
+  <data name="Squad_Added" xml:space="preserve"><value>تمت إضافة {0} إلى المباراة وإلى قائمة اللاعبين.</value></data>
+  <data name="Squad_Duplicate" xml:space="preserve"><value>يوجد لاعب بهذا الاسم. يمكنك مع ذلك إضافة لاعب آخر.</value></data>
+  <data name="Squad_DuplicateArchived" xml:space="preserve"><value>يوجد لاعب مؤرشف بهذا الاسم. يمكنك إعادة تفعيله من «اللاعبون» أو إضافة لاعب آخر.</value></data>
+  <data name="Squad_Archived" xml:space="preserve"><value>مؤرشف</value></data>
+  <data name="Squad_Empty" xml:space="preserve"><value>قائمة لاعبيك فارغة. اكتب اسمًا أعلاه لإضافة أول لاعب.</value></data>
+  <data name="Squad_AutoSave" xml:space="preserve"><value>يُحفظ الاختيار تلقائيًا.</value></data>
+  <data name="Squad_Done" xml:space="preserve"><value>تم</value></data>
+  <data name="Squad_SaveFailed" xml:space="preserve"><value>فشل الحفظ. أعد المحاولة.</value></data>
+  <data name="Teams_Title" xml:space="preserve"><value>الفريقان</value></data>
+  <data name="Teams_Compose" xml:space="preserve"><value>تكوين الفريقين</value></data>
+  <data name="Teams_DefaultA" xml:space="preserve"><value>الفريق أ</value></data>
+  <data name="Teams_DefaultB" xml:space="preserve"><value>الفريق ب</value></data>
+  <data name="Teams_Count" xml:space="preserve"><value>اللاعبون: {0}</value></data>
+  <data name="Teams_Unassigned" xml:space="preserve"><value>غير موزعين ({0})</value></data>
+  <data name="Teams_UnassignedList" xml:space="preserve"><value>غير موزعين: {0}</value></data>
+  <data name="Teams_AllAssigned" xml:space="preserve"><value>تم توزيع جميع اللاعبين.</value></data>
+  <data name="Teams_Empty" xml:space="preserve"><value>لا يوجد لاعبون في هذا الفريق.</value></data>
+  <data name="Teams_Unbalanced" xml:space="preserve"><value>فرق {0} لاعبين بين الفريقين.</value></data>
+  <data name="Teams_ToggleLabel" xml:space="preserve"><value>{0}: {1}</value></data>
+  <data name="Teams_Moved" xml:space="preserve"><value>{0} في «{1}».</value></data>
+  <data name="Teams_Removed" xml:space="preserve"><value>{0} لم يعد موزعًا.</value></data>
+  <data name="Teams_Settings" xml:space="preserve"><value>الاسم واللون</value></data>
+  <data name="Teams_Name" xml:space="preserve"><value>اسم الفريق</value></data>
+  <data name="Teams_Color" xml:space="preserve"><value>اللون: {0}</value></data>
+  <data name="Teams_NoPlayers" xml:space="preserve"><value>اختر لاعبي المباراة أولًا.</value></data>
+  <data name="Teams_AutoSave" xml:space="preserve"><value>المس أ أو ب لوضع لاعب، والمسه مجددًا لإزالته. يُحفظ كل شيء تلقائيًا.</value></data>
+  <data name="Teams_SaveFailed" xml:space="preserve"><value>فشل الحفظ. أعد المحاولة.</value></data>
+  <data name="Pitch_Title" xml:space="preserve"><value>الملعب</value></data>
+  <data name="Pitch_Open" xml:space="preserve"><value>عرض على الملعب</value></data>
+  <data name="Pitch_Team" xml:space="preserve"><value>الفريق المعروض</value></data>
+  <data name="Pitch_Formation" xml:space="preserve"><value>الخطة</value></data>
+  <data name="Pitch_NoFormation" xml:space="preserve"><value>بدون خطة</value></data>
+  <data name="Pitch_NoKeeper" xml:space="preserve"><value>{0} (بدون حارس)</value></data>
+  <data name="Pitch_NoPresets" xml:space="preserve"><value>لا توجد خطة جاهزة لهذا النظام.</value></data>
+  <data name="Pitch_Tap" xml:space="preserve"><value>المس موضعًا لوضع لاعب أو استبداله.</value></data>
+  <data name="Pitch_Optional" xml:space="preserve"><value>الخطة والمراكز اختيارية. يُحفظ كل شيء تلقائيًا.</value></data>
+  <data name="Pitch_SlotFree" xml:space="preserve"><value>{0}: موضع شاغر</value></data>
+  <data name="Pitch_SlotTaken" xml:space="preserve"><value>{0}: {1}</value></data>
+  <data name="Pitch_Filled" xml:space="preserve"><value>المواضع المشغولة: {0} من {1}</value></data>
+  <data name="Pitch_Choose" xml:space="preserve"><value>اختر: {0}</value></data>
+  <data name="Pitch_Current" xml:space="preserve"><value>حاليًا: {0}</value></data>
+  <data name="Pitch_Remove" xml:space="preserve"><value>إزالة من الملعب</value></data>
+  <data name="Pitch_Bench" xml:space="preserve"><value>خارج الملعب</value></data>
+  <data name="Pitch_BenchCount" xml:space="preserve"><value>خارج الملعب ({0})</value></data>
+  <data name="Pitch_OnPitch" xml:space="preserve"><value>موجود على الملعب</value></data>
+  <data name="Pitch_Unassigned" xml:space="preserve"><value>غير موزعين (سينضمون إلى الفريق)</value></data>
+  <data name="Pitch_NoCandidate" xml:space="preserve"><value>لا يوجد لاعب آخر متاح.</value></data>
+  <data name="Pitch_EveryonePlaced" xml:space="preserve"><value>كل الفريق على الملعب.</value></data>
+  <data name="Pitch_Positions" xml:space="preserve"><value>المراكز</value></data>
+  <data name="Share_Open" xml:space="preserve"><value>مشاركة</value></data>
+  <data name="Share_Title" xml:space="preserve"><value>مشاركة التشكيلة</value></data>
+  <data name="Share_TextTitle" xml:space="preserve"><value>الرسالة</value></data>
+  <data name="Share_ImageTitle" xml:space="preserve"><value>الصورة</value></data>
+  <data name="Share_Text" xml:space="preserve"><value>مشاركة النص</value></data>
+  <data name="Share_Copy" xml:space="preserve"><value>نسخ النص</value></data>
+  <data name="Share_Copied" xml:space="preserve"><value>تم نسخ النص. الصقه في محادثتك.</value></data>
+  <data name="Share_CopyFailed" xml:space="preserve"><value>فشل النسخ. حدّد الرسالة أعلاه لنسخها.</value></data>
+  <data name="Share_TextFailed" xml:space="preserve"><value>فشلت المشاركة. استخدم «نسخ النص».</value></data>
+  <data name="Share_Image" xml:space="preserve"><value>مشاركة الصورة</value></data>
+  <data name="Share_Download" xml:space="preserve"><value>تنزيل الصورة</value></data>
+  <data name="Share_ImagePreparing" xml:space="preserve"><value>جارٍ تجهيز الصورة…</value></data>
+  <data name="Share_ImageFailed" xml:space="preserve"><value>تعذّر إنشاء الصورة. تبقى الرسالة متاحة.</value></data>
+  <data name="Share_ImageShareFailed" xml:space="preserve"><value>فشلت المشاركة. نزّل الصورة ثم أرسلها.</value></data>
+  <data name="Share_ImageAlt" xml:space="preserve"><value>صورة التشكيلة؛ محتواها هو محتوى الرسالة.</value></data>
+  <data name="Share_NotComposed" xml:space="preserve"><value>لم يتم تكوين الفريقين بعد: تظهر قائمة اللاعبين فقط.</value></data>
+  <data name="Share_Privacy" xml:space="preserve"><value>لا تُشارك المستويات والتقييمات أبدًا.</value></data>
+  <data name="Share_Heading" xml:space="preserve"><value>مباراة {0}</value></data>
+  <data name="Share_Details" xml:space="preserve"><value>{0} · {1}</value></data>
+  <data name="Share_Substitutes" xml:space="preserve"><value>الاحتياط:</value></data>
+  <data name="Share_OtherPlayers" xml:space="preserve"><value>وفي الفريق أيضًا:</value></data>
+  <data name="Share_Unassigned" xml:space="preserve"><value>غير موزعين:</value></data>
+  <data name="Share_Players" xml:space="preserve"><value>اللاعبون</value></data>
+  <data name="Color_blue" xml:space="preserve"><value>أزرق</value></data>
+  <data name="Color_red" xml:space="preserve"><value>أحمر</value></data>
+  <data name="Color_green" xml:space="preserve"><value>أخضر</value></data>
+  <data name="Color_yellow" xml:space="preserve"><value>أصفر</value></data>
+  <data name="Color_orange" xml:space="preserve"><value>برتقالي</value></data>
+  <data name="Color_purple" xml:space="preserve"><value>بنفسجي</value></data>
+  <data name="Color_white" xml:space="preserve"><value>أبيض</value></data>
+  <data name="Color_black" xml:space="preserve"><value>أسود</value></data>
+  <data name="Teams_Suggest" xml:space="preserve"><value>اقتراح فريقين متوازنين</value></data>
+  <data name="Suggest_Title" xml:space="preserve"><value>الفريقان المقترحان</value></data>
+  <data name="Suggest_NotSaved" xml:space="preserve"><value>لا يُحفظ شيء حتى تطبّق الاقتراح.</value></data>
+  <data name="Suggest_KeepsCurrent" xml:space="preserve"><value>لا تتغير تشكيلتك الحالية حتى تطبّق الاقتراح.</value></data>
+  <data name="Suggest_NoLevel" xml:space="preserve"><value>المستوى غير محدد، يُحتسب {0} افتراضيًا: {1}.</value></data>
+  <data name="Suggest_LevelDefault" xml:space="preserve"><value>مستوى {0} افتراضيًا</value></data>
+  <data name="Suggest_TeamTotals" xml:space="preserve"><value>اللاعبون: {0} · المستوى: {1}</value></data>
+  <data name="Suggest_Gap" xml:space="preserve"><value>فارق المستوى: {0}، وهو أصغر فارق ممكن.</value></data>
+  <data name="Suggest_Grouped" xml:space="preserve"><value>لاعبو المركز نفسه جميعهم في الفريق نفسه لعدم وجود خيار أفضل: {0}.</value></data>
+  <data name="Suggest_Apply" xml:space="preserve"><value>تطبيق</value></data>
+  <data name="Suggest_Another" xml:space="preserve"><value>اقتراح آخر</value></data>
+  <data name="Suggest_OnlyOne" xml:space="preserve"><value>لا يوجد توزيع آخر مكافئ.</value></data>
+  <data name="Suggest_Recompute" xml:space="preserve"><value>إعادة الحساب</value></data>
+  <data name="Suggest_Stale" xml:space="preserve"><value>تغيّرت القفول: أعد الحساب.</value></data>
+  <data name="Suggest_TooManyLocked" xml:space="preserve"><value>عدد اللاعبين المقفلين في «{0}» كبير جدًا: {1} كحد أقصى. ارفع قفلًا.</value></data>
+  <data name="Suggest_LockHint" xml:space="preserve"><value>لتثبيت فريق لاعب، المس أ أو ب في سطره. المس مجددًا لرفع القفل.</value></data>
+  <data name="Suggest_LockLabel" xml:space="preserve"><value>قفل {0} في «{1}»</value></data>
+  <data name="Suggest_LockedAnnouncement" xml:space="preserve"><value>{0} مقفل في {1}.</value></data>
+  <data name="Suggest_Unlocked" xml:space="preserve"><value>{0} لم يعد مقفلًا.</value></data>
+  <data name="Suggest_NewProposal" xml:space="preserve"><value>اقتراح جديد. فارق المستوى: {0}.</value></data>
+  <data name="Suggest_TooFew" xml:space="preserve"><value>يلزم لاعبان على الأقل لاقتراح فريقين.</value></data>
+  <data name="Suggest_ApplyFailed" xml:space="preserve"><value>فشل التطبيق. تحقق من التشكيلة ثم أعد المحاولة.</value></data>
+  <data name="Suggest_SquadChanged" xml:space="preserve"><value>تغيّر لاعبو المباراة: إليك اقتراح جديد.</value></data>
+  <data name="Players_Title" xml:space="preserve"><value>اللاعبون</value></data>
+  <data name="Players_Empty" xml:space="preserve"><value>قائمة لاعبيك فارغة. يكفي اسم أول أو لقب لإضافة لاعب.</value></data>
+  <data name="Players_Me" xml:space="preserve"><value>أنا</value></data>
+  <data name="Players_Add" xml:space="preserve"><value>إضافة لاعب</value></data>
+  <data name="Players_Search" xml:space="preserve"><value>البحث بالاسم</value></data>
+  <data name="Players_Filter" xml:space="preserve"><value>اللاعبون المعروضون</value></data>
+  <data name="Players_Active" xml:space="preserve"><value>النشطون ({0})</value></data>
+  <data name="Players_Archived" xml:space="preserve"><value>المؤرشفون ({0})</value></data>
+  <data name="Players_Count" xml:space="preserve"><value>اللاعبون المعروضون: {0}</value></data>
+  <data name="Players_NoMatch" xml:space="preserve"><value>لا يوجد لاعب مطابق لهذا البحث.</value></data>
+  <data name="Players_NoneInList" xml:space="preserve"><value>لا يوجد لاعبون في هذه القائمة.</value></data>
+  <data name="Players_LevelShort" xml:space="preserve"><value>مستوى {0}</value></data>
+  <data name="Player_NewTitle" xml:space="preserve"><value>لاعب جديد</value></data>
+  <data name="Player_EditTitle" xml:space="preserve"><value>بطاقة اللاعب</value></data>
+  <data name="Player_Name" xml:space="preserve"><value>الاسم الأول أو اللقب</value></data>
+  <data name="Player_NameRequired" xml:space="preserve"><value>أدخل اسمًا أول أو لقبًا.</value></data>
+  <data name="Player_Duplicate" xml:space="preserve"><value>يوجد لاعب بهذا الاسم. يمكنك مع ذلك حفظه.</value></data>
+  <data name="Player_Position" xml:space="preserve"><value>المركز المفضل ({0}، اختياري)</value></data>
+  <data name="Player_Level" xml:space="preserve"><value>المستوى المقدَّر، من {0} إلى {1} (اختياري)</value></data>
+  <data name="Player_NoLevel" xml:space="preserve"><value>غير محدد</value></data>
+  <data name="Player_LevelHint" xml:space="preserve"><value>1 = مبتدئ، 5 = قوي جدًا.</value></data>
+  <data name="Player_Add" xml:space="preserve"><value>إضافة</value></data>
+  <data name="Player_SaveFailed" xml:space="preserve"><value>فشل الحفظ. أعد المحاولة.</value></data>
+  <data name="Player_Archive" xml:space="preserve"><value>أرشفة هذا اللاعب</value></data>
+  <data name="Player_ArchiveHint" xml:space="preserve"><value>لا يُقترح اللاعب المؤرشف في الاختيارات، لكنه يبقى في السجل.</value></data>
+  <data name="Player_Restore" xml:space="preserve"><value>إعادة تفعيل هذا اللاعب</value></data>
+  <data name="Player_RestoreHint" xml:space="preserve"><value>هذا اللاعب مؤرشف: لم يعد يُقترح في الاختيارات.</value></data>
+  <data name="Player_MeHint" xml:space="preserve"><value>هذا أنت: اسمك ومركزك من ملفك الشخصي.</value></data>
+  <data name="Player_NotFound" xml:space="preserve"><value>تعذّر العثور على هذا اللاعب.</value></data>
+  <data name="Player_Back" xml:space="preserve"><value>العودة إلى اللاعبين</value></data>
+  <data name="More_Title" xml:space="preserve"><value>المزيد</value></data>
+  <data name="Language_Label" xml:space="preserve"><value>اللغة</value></data>
+  <data name="Calendar_Label" xml:space="preserve"><value>التقويم</value></data>
+  <data name="Calendar_Gregorian" xml:space="preserve"><value>ميلادي</value></data>
+  <data name="Calendar_Hijri" xml:space="preserve"><value>هجري</value></data>
+  <data name="Calendar_Hint" xml:space="preserve"><value>التقويم الهجري هو تقويم أم القرى المدني، وهو تقويم محسوب: قد يبدأ الشهر قبل رؤية الهلال بيوم أو بعده. تبقى تواريخك محفوظة بالتقويم الميلادي.</value></data>
+  <data name="Calendar_Echo" xml:space="preserve"><value>التاريخ الهجري: {0}</value></data>
+  <data name="Theme_Label" xml:space="preserve"><value>المظهر</value></data>
+  <data name="Theme_Auto" xml:space="preserve"><value>تلقائي</value></data>
+  <data name="Theme_Light" xml:space="preserve"><value>فاتح</value></data>
+  <data name="Theme_Dark" xml:space="preserve"><value>داكن</value></data>
+  <data name="About_Title" xml:space="preserve"><value>حول التطبيق</value></data>
+  <data name="About_Version" xml:space="preserve"><value>الإصدار</value></data>
+  <data name="About_Storage" xml:space="preserve"><value>تُحفظ بياناتك على هذا الجهاز.</value></data>
+  <data name="WhatsNew_Title" xml:space="preserve"><value>الجديد</value></data>
+  <data name="WhatsNew_Empty" xml:space="preserve"><value>لا يوجد جديد للعرض حاليًا.</value></data>
+  <data name="WhatsNew_Current" xml:space="preserve"><value>الإصدار المثبّت</value></data>
+  <data name="WhatsNew_Banner" xml:space="preserve"><value>تم تحديث AlFariq (الإصدار {0}).</value></data>
+  <data name="WhatsNew_See" xml:space="preserve"><value>عرض الجديد</value></data>
+  <data name="WhatsNew_Dismiss" xml:space="preserve"><value>إغلاق</value></data>
+  <data name="Changelog_Added" xml:space="preserve"><value>جديد</value></data>
+  <data name="Changelog_Changed" xml:space="preserve"><value>تحسينات</value></data>
+  <data name="Changelog_Fixed" xml:space="preserve"><value>إصلاحات</value></data>
+  <data name="NotFound_Title" xml:space="preserve"><value>الصفحة غير موجودة</value></data>
+  <data name="NotFound_Message" xml:space="preserve"><value>هذه الصفحة غير موجودة.</value></data>
+  <data name="NotFound_Back" xml:space="preserve"><value>العودة إلى الرئيسية</value></data>
+  <data name="Loading_Message" xml:space="preserve"><value>جارٍ التحميل...</value></data>
+  <data name="Result_Title" xml:space="preserve"><value>النتيجة</value></data>
+  <data name="Result_Enter" xml:space="preserve"><value>إدخال النتيجة</value></data>
+  <data name="Result_Edit" xml:space="preserve"><value>تعديل النتيجة</value></data>
+  <data name="Result_NotEntered" xml:space="preserve"><value>لم تُدخل النتيجة بعد.</value></data>
+  <data name="Result_Winner" xml:space="preserve"><value>الفوز: {0}</value></data>
+  <data name="Result_Draw" xml:space="preserve"><value>تعادل</value></data>
+  <data name="Result_Updated" xml:space="preserve"><value>آخر تعديل في {0} الساعة {1}.</value></data>
+  <data name="Result_ScorersTitle" xml:space="preserve"><value>المسجلون وصانعو الأهداف</value></data>
+  <data name="Result_GoalsCount" xml:space="preserve"><value>{0} أهداف</value></data>
+  <data name="Result_GoalsCountOne" xml:space="preserve"><value>هدف واحد</value></data>
+  <data name="Result_AssistsCount" xml:space="preserve"><value>{0} تمريرات حاسمة</value></data>
+  <data name="Result_AssistsCountOne" xml:space="preserve"><value>تمريرة حاسمة واحدة</value></data>
+  <data name="Result_ScoreOf" xml:space="preserve"><value>النتيجة: {0}</value></data>
+  <data name="Result_Less" xml:space="preserve"><value>{0}، أقل بواحد</value></data>
+  <data name="Result_More" xml:space="preserve"><value>{0}، أكثر بواحد</value></data>
+  <data name="Result_NotStarted" xml:space="preserve"><value>لم تبدأ هذه المباراة بعد.</value></data>
+  <data name="Result_Scorers" xml:space="preserve"><value>المسجلون وصانعو الأهداف (اختياري)</value></data>
+  <data name="Result_Goals" xml:space="preserve"><value>الأهداف</value></data>
+  <data name="Result_Assists" xml:space="preserve"><value>التمريرات الحاسمة</value></data>
+  <data name="Result_StatOf" xml:space="preserve"><value>{0}: {1}</value></data>
+  <data name="Result_NoTeams" xml:space="preserve"><value>وزّع اللاعبين على الفريقين أولًا لتحديد المسجلين.</value></data>
+  <data name="Result_Unlisted" xml:space="preserve"><value>بدون فريق، لذلك غير مدرجين: {0}</value></data>
+  <data name="Result_Mismatch" xml:space="preserve"><value>{0}: {1} أهداف منسوبة للاعبين مقابل نتيجة {2}.</value></data>
+  <data name="Result_MismatchOne" xml:space="preserve"><value>{0}: هدف واحد منسوب للاعبين مقابل نتيجة {1}.</value></data>
+  <data name="Result_Save" xml:space="preserve"><value>اعتماد النتيجة</value></data>
+  <data name="Result_SaveChanges" xml:space="preserve"><value>حفظ التعديلات</value></data>
+  <data name="Result_SaveHint" xml:space="preserve"><value>لا يُحفظ شيء قبل الاعتماد. تصبح المباراة حينها «منتهية» وتبقى قابلة للتعديل.</value></data>
+  <data name="Result_SaveFailed" xml:space="preserve"><value>فشل الحفظ. أعد المحاولة.</value></data>
+  <data name="Result_Back" xml:space="preserve"><value>العودة إلى المباراة</value></data>
+  <data name="Result_Clear" xml:space="preserve"><value>مسح النتيجة</value></data>
+  <data name="Result_ClearConfirm" xml:space="preserve"><value>مسح النتيجة والمسجلين؟ تعود المباراة «مخططة».</value></data>
+  <data name="Result_ClearYes" xml:space="preserve"><value>نعم، امسح</value></data>
+  <data name="Result_ClearNo" xml:space="preserve"><value>الإبقاء على النتيجة</value></data>
+  <data name="Result_Cancelled" xml:space="preserve"><value>هذه المباراة ملغاة: أعدها لإدخال نتيجة.</value></data>
+  <data name="Cancel_Match" xml:space="preserve"><value>إلغاء المباراة</value></data>
+  <data name="Cancel_Explain" xml:space="preserve"><value>تبقى المباراة في قوائمك وعليها علامة «ملغاة». يمكنك إعادتها.</value></data>
+  <data name="Cancel_Reason" xml:space="preserve"><value>السبب (اختياري)</value></data>
+  <data name="Cancel_ReasonValue" xml:space="preserve"><value>السبب: {0}</value></data>
+  <data name="Cancel_Confirm" xml:space="preserve"><value>تأكيد الإلغاء</value></data>
+  <data name="Cancel_Keep" xml:space="preserve"><value>الإبقاء على المباراة</value></data>
+  <data name="Cancel_Restore" xml:space="preserve"><value>إعادة المباراة</value></data>
+  <data name="Stats_Title" xml:space="preserve"><value>الإحصائيات</value></data>
+  <data name="Stats_PlayerTitle" xml:space="preserve"><value>إحصائيات اللاعب</value></data>
+  <data name="Stats_Empty" xml:space="preserve"><value>تظهر الإحصائيات بمجرد أن تكون لمباراة نتيجة.</value></data>
+  <data name="Stats_SeeMatches" xml:space="preserve"><value>عرض المباريات</value></data>
+  <data name="Stats_SeePlayer" xml:space="preserve"><value>عرض إحصائياته</value></data>
+  <data name="Stats_SeeSheet" xml:space="preserve"><value>عرض بطاقة اللاعب</value></data>
+  <data name="Stats_Back" xml:space="preserve"><value>عرض الترتيب</value></data>
+  <data name="Stats_Period" xml:space="preserve"><value>الفترة</value></data>
+  <data name="Stats_PeriodAll" xml:space="preserve"><value>منذ البداية</value></data>
+  <data name="Stats_PeriodMonth" xml:space="preserve"><value>هذا الشهر</value></data>
+  <data name="Stats_PeriodSeason" xml:space="preserve"><value>هذا الموسم</value></data>
+  <data name="Stats_PeriodCustom" xml:space="preserve"><value>تواريخ مخصصة</value></data>
+  <data name="Stats_From" xml:space="preserve"><value>من</value></data>
+  <data name="Stats_To" xml:space="preserve"><value>إلى</value></data>
+  <data name="Stats_PeriodRange" xml:space="preserve"><value>من {0} إلى {1}.</value></data>
+  <data name="Stats_PeriodReversed" xml:space="preserve"><value>تاريخ البداية بعد تاريخ النهاية.</value></data>
+  <data name="Stats_MatchCount" xml:space="preserve"><value>المباريات المنتهية المحتسبة: {0}</value></data>
+  <data name="Stats_WithoutTeams" xml:space="preserve"><value>مباريات منتهية بدون فريقين وغير محتسبة: {0}. كوّن فريقيها لإدراجها.</value></data>
+  <data name="Stats_Mine" xml:space="preserve"><value>إحصائياتي</value></data>
+  <data name="Stats_NoProfile" xml:space="preserve"><value>أنشئ ملفك الشخصي ثم أضف نفسك إلى مبارياتك لتتابع إحصائياتك.</value></data>
+  <data name="Stats_Played" xml:space="preserve"><value>لعب</value></data>
+  <data name="Stats_Wins" xml:space="preserve"><value>فوز</value></data>
+  <data name="Stats_Draws" xml:space="preserve"><value>تعادل</value></data>
+  <data name="Stats_Losses" xml:space="preserve"><value>خسارة</value></data>
+  <data name="Stats_Goals" xml:space="preserve"><value>أهداف</value></data>
+  <data name="Stats_Assists" xml:space="preserve"><value>تمريرات حاسمة</value></data>
+  <data name="Stats_Attendance" xml:space="preserve"><value>الحضور: {0}% ({1} من {2}).</value></data>
+  <data name="Stats_Ranking" xml:space="preserve"><value>الترتيب</value></data>
+  <data name="Stats_RankBy" xml:space="preserve"><value>الترتيب حسب</value></data>
+  <data name="Stats_NobodyPlayed" xml:space="preserve"><value>لم يلعب أحد مباراة منتهية في هذه الفترة.</value></data>
+  <data name="Stats_NoScorers" xml:space="preserve"><value>لم يُسجَّل أي هدف في هذه الفترة.</value></data>
+  <data name="Stats_RowResults" xml:space="preserve"><value>لعب {0} · فوز {1} · تعادل {2} · خسارة {3}</value></data>
+  <data name="Stats_RowEvents" xml:space="preserve"><value>أهداف {0} · تمريرات {1}</value></data>
+  <data name="Home_Restore" xml:space="preserve"><value>لدي نسخة احتياطية</value></data>
+  <data name="Backup_Title" xml:space="preserve"><value>النسخ الاحتياطي</value></data>
+  <data name="Backup_MoreHint" xml:space="preserve"><value>صدّر بياناتك إلى ملف، أو استعدها.</value></data>
+  <data name="Backup_Open" xml:space="preserve"><value>نسخ احتياطي أو استعادة</value></data>
+  <data name="Backup_Why" xml:space="preserve"><value>تبقى بياناتك في هذا المتصفح. إذا مسح تخزينه، أو إذا غيّرت جهازك، فلا تعيدها إلا نسخة احتياطية في ملف.</value></data>
+  <data name="Backup_ExportTitle" xml:space="preserve"><value>نسخ بياناتي احتياطيًا</value></data>
+  <data name="Backup_Preparing" xml:space="preserve"><value>جارٍ تجهيز الملف…</value></data>
+  <data name="Backup_ExportFailed" xml:space="preserve"><value>تعذّر تجهيز ملف النسخة الاحتياطية. أعد تحميل الصفحة وحاول مجددًا.</value></data>
+  <data name="Backup_Last" xml:space="preserve"><value>آخر نسخة احتياطية: {0} الساعة {1}.</value></data>
+  <data name="Backup_Never" xml:space="preserve"><value>لا توجد نسخة احتياطية حتى الآن.</value></data>
+  <data name="Backup_Content" xml:space="preserve"><value>المباريات: {0} · اللاعبون: {1}</value></data>
+  <data name="Backup_Download" xml:space="preserve"><value>تنزيل الملف</value></data>
+  <data name="Backup_Share" xml:space="preserve"><value>مشاركة الملف</value></data>
+  <data name="Backup_ShareHint" xml:space="preserve"><value>ترسل المشاركة المحتوى نفسه في ملف .txt تقبله تطبيقات أكثر. وتتم استعادته بالطريقة نفسها.</value></data>
+  <data name="Backup_Downloaded" xml:space="preserve"><value>بدأ التنزيل. تأكد من وصول الملف ثم احتفظ بنسخة منه خارج هذا الجهاز.</value></data>
+  <data name="Backup_Shared" xml:space="preserve"><value>تمت مشاركة الملف.</value></data>
+  <data name="Backup_ShareFailed" xml:space="preserve"><value>فشلت المشاركة. نزّل الملف بدلًا من ذلك.</value></data>
+  <data name="Backup_Privacy" xml:space="preserve"><value>يحتوي الملف على أسماء لاعبيك وتفاصيل مبارياتك: لا تسلّمه إلا لأشخاص تثق بهم.</value></data>
+  <data name="Backup_ImportTitle" xml:space="preserve"><value>الاستعادة من ملف</value></data>
+  <data name="Backup_File" xml:space="preserve"><value>ملف النسخة الاحتياطية</value></data>
+  <data name="Backup_Reading" xml:space="preserve"><value>جارٍ قراءة الملف…</value></data>
+  <data name="Backup_Unchanged" xml:space="preserve"><value>لم تتغير بياناتك.</value></data>
+  <data name="Backup_NotABackup" xml:space="preserve"><value>هذا الملف ليس نسخة احتياطية من AlFariq، أو أنه غير مكتمل.</value></data>
+  <data name="Backup_NewerVersion" xml:space="preserve"><value>هذه النسخة الاحتياطية من إصدار أحدث من AlFariq. حدّث التطبيق ثم أعد المحاولة.</value></data>
+  <data name="Backup_Corrupted" xml:space="preserve"><value>هذه النسخة الاحتياطية تالفة أو غير مكتملة.</value></data>
+  <data name="Backup_CorruptedSection" xml:space="preserve"><value>هذه النسخة الاحتياطية تالفة: قائمة «{0}» مفقودة أو غير قابلة للقراءة.</value></data>
+  <data name="Backup_CorruptedItem" xml:space="preserve"><value>هذه النسخة الاحتياطية تالفة: قائمة «{0}»، العنصر رقم {1}.</value></data>
+  <data name="Backup_SectionProfiles" xml:space="preserve"><value>الملفات الشخصية</value></data>
+  <data name="Backup_SectionPlayers" xml:space="preserve"><value>اللاعبون</value></data>
+  <data name="Backup_SectionMatches" xml:space="preserve"><value>المباريات</value></data>
+  <data name="Backup_SectionParticipants" xml:space="preserve"><value>التسجيلات</value></data>
+  <data name="Backup_SectionSides" xml:space="preserve"><value>الفرق</value></data>
+  <data name="Backup_SectionEvents" xml:space="preserve"><value>الأهداف والتمريرات</value></data>
+  <data name="Backup_TooLarge" xml:space="preserve"><value>هذا الملف أكبر من أن يكون نسخة احتياطية من AlFariq (50 ميغابايت كحد أقصى).</value></data>
+  <data name="Backup_ReadFailed" xml:space="preserve"><value>تعذّرت قراءة هذا الملف أو بيانات الجهاز. أعد المحاولة.</value></data>
+  <data name="Backup_ImportFailed" xml:space="preserve"><value>فشل الاستيراد.</value></data>
+  <data name="Backup_Merged" xml:space="preserve"><value>اكتمل الدمج.</value></data>
+  <data name="Backup_Replaced" xml:space="preserve"><value>تم استبدال البيانات ببيانات الملف.</value></data>
+  <data name="Backup_FileTitle" xml:space="preserve"><value>الملف المختار</value></data>
+  <data name="Backup_FileDate" xml:space="preserve"><value>نسخة احتياطية بتاريخ {0} الساعة {1}.</value></data>
+  <data name="Backup_Merge" xml:space="preserve"><value>دمج</value></data>
+  <data name="Backup_MergeHint" xml:space="preserve"><value>يجمع بيانات الجهاز وبيانات الملف.</value></data>
+  <data name="Backup_Added" xml:space="preserve"><value>إضافات الملف — المباريات: {0} · اللاعبون: {1}</value></data>
+  <data name="Backup_TwoProfiles" xml:space="preserve"><value>على الجهاز الملف الشخصي «{0}» وفي الملف الملف الشخصي «{1}». يُحتفظ بملف الجهاز.</value></data>
+  <data name="Backup_OwnerQuestion" xml:space="preserve"><value>من هو «{0}»، صاحب الملف الشخصي في الملف؟</value></data>
+  <data name="Backup_OwnerMe" xml:space="preserve"><value>هو أنا: ربط مبارياته بلاعبي.</value></data>
+  <data name="Backup_OwnerOther" xml:space="preserve"><value>شخص آخر: إضافته كلاعب.</value></data>
+  <data name="Backup_OwnerHint" xml:space="preserve"><value>تحقق جيدًا: بعد الدمج، لا تصحّح إعادة استيراد الملف هذا الاختيار.</value></data>
+  <data name="Backup_OwnerNeeded" xml:space="preserve"><value>أجب عن هذا السؤال لترى ما سيغيّره الدمج.</value></data>
+  <data name="Backup_NoConflict" xml:space="preserve"><value>لا توجد تعارضات.</value></data>
+  <data name="Backup_Conflicts" xml:space="preserve"><value>التعارضات: {0}</value></data>
+  <data name="Backup_ConflictRule" xml:space="preserve"><value>يُحتفظ بالنسخة الأحدث تعديلًا، لكن بطاقة لاعبك الخاصة تبقى لك. وتُحفظ المباراة كاملة مع فريقيها ونتيجتها.</value></data>
+  <data name="Backup_ConflictMatch" xml:space="preserve"><value>مباراة {0} الساعة {1}</value></data>
+  <data name="Backup_ConflictPlayer" xml:space="preserve"><value>اللاعب «{0}»</value></data>
+  <data name="Backup_ConflictProfile" xml:space="preserve"><value>الملف الشخصي «{0}»</value></data>
+  <data name="Backup_KeptDevice" xml:space="preserve"><value>المحفوظ: نسخة الجهاز.</value></data>
+  <data name="Backup_KeptFile" xml:space="preserve"><value>المحفوظ: نسخة الملف.</value></data>
+  <data name="Backup_DeletedOnDevice" xml:space="preserve"><value>محذوف على الجهاز.</value></data>
+  <data name="Backup_DeletedInFile" xml:space="preserve"><value>محذوف في الملف.</value></data>
+  <data name="Backup_MoreConflicts" xml:space="preserve"><value>تعارضات أخرى غير معروضة: {0}</value></data>
+  <data name="Backup_SameNames" xml:space="preserve"><value>لاعبون مضافون يحملون اسم لاعب موجود: {0}. يبقون منفصلين.</value></data>
+  <data name="Backup_Replace" xml:space="preserve"><value>استبدال</value></data>
+  <data name="Backup_ReplaceHint" xml:space="preserve"><value>يمسح بيانات الجهاز ويستبدلها ببيانات الملف.</value></data>
+  <data name="Backup_NoLoss" xml:space="preserve"><value>لن يُفقد شيء.</value></data>
+  <data name="Backup_LostMatches" xml:space="preserve"><value>مباريات الجهاز التي ستُفقد: {0}</value></data>
+  <data name="Backup_LostPlayers" xml:space="preserve"><value>لاعبو الجهاز الذين سيُفقدون: {0}</value></data>
+  <data name="Backup_Overwritten" xml:space="preserve"><value>عناصر الجهاز التي ستُستبدل بنسخة مختلفة: {0}</value></data>
+  <data name="Backup_LostProfile" xml:space="preserve"><value>سيُمسح ملفك الشخصي: الملف لا يحتوي على ملف شخصي.</value></data>
+  <data name="Backup_ProfileReplaced" xml:space="preserve"><value>سيُستبدل ملفك الشخصي بالملف الشخصي الوارد في الملف.</value></data>
+  <data name="Backup_ReplaceConfirm" xml:space="preserve"><value>استبدال بيانات الجهاز؟ لا يمكن التراجع عن هذا الإجراء: عند الشك، انسخ بياناتك احتياطيًا أولًا.</value></data>
+  <data name="Backup_ReplaceYes" xml:space="preserve"><value>نعم، استبدل</value></data>
+  <data name="Backup_ReplaceNo" xml:space="preserve"><value>لا، أبقِ بياناتي</value></data>
+  <data name="Backup_Cancel" xml:space="preserve"><value>عدم استيراد شيء</value></data>
+  <data name="Backup_ReminderTitle" xml:space="preserve"><value>تذكّر النسخ الاحتياطي</value></data>
+  <data name="Backup_ReminderMatches" xml:space="preserve"><value>المباريات المُدخلة منذ آخر نسخة احتياطية: {0}.</value></data>
+  <data name="Backup_ReminderMatchesNever" xml:space="preserve"><value>المباريات المُدخلة: {0}، ولا توجد نسخة احتياطية حتى الآن.</value></data>
+  <data name="Backup_ReminderDays" xml:space="preserve"><value>آخر نسخة احتياطية منذ {0} يومًا، وقد تغيّرت بياناتك منذ ذلك الحين.</value></data>
+  <data name="Backup_ReminderDaysNever" xml:space="preserve"><value>لا توجد نسخة احتياطية رغم أنك تستخدم AlFariq منذ {0} يومًا.</value></data>
+  <data name="Backup_ReminderRisk" xml:space="preserve"><value>إذا مسح المتصفح تخزينه فستضيع هذه البيانات.</value></data>
+  <data name="Backup_ReminderSave" xml:space="preserve"><value>نسخ احتياطي</value></data>
+  <data name="Backup_ReminderLater" xml:space="preserve"><value>لاحقًا</value></data>
+</root>

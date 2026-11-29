@@ -24,4 +24,37 @@ public class LocalizationTests
 
         Assert.Empty(used.Except(defined));
     }
+
+    private static readonly Regex Placeholder = new(@"\{\d+\}", RegexOptions.Compiled);
+
+    public static TheoryData<string> Languages => new() { "en", "ar" };
+
+    [Theory]
+    [MemberData(nameof(Languages))]
+    public void Every_French_text_is_translated_with_the_same_parameters(string language)
+    {
+        var french = Load("Strings.resx");
+        var translated = Load($"Strings.{language}.resx");
+
+        Assert.Empty(french.Keys.Except(translated.Keys));
+        Assert.Empty(translated.Keys.Except(french.Keys));
+        foreach (var (key, text) in french)
+        {
+            var other = translated[key];
+            Assert.False(string.IsNullOrWhiteSpace(other), $"{language} : « {key} » est vide.");
+            Assert.True(
+                Parameters(text).SequenceEqual(Parameters(other)),
+                $"{language} : « {key} » n'a pas les mêmes paramètres que le français.");
+        }
+    }
+
+    private static string[] Parameters(string text) =>
+        Placeholder.Matches(text).Select(match => match.Value).Order(StringComparer.Ordinal).ToArray();
+
+    private static Dictionary<string, string> Load(string fileName) =>
+        XDocument
+            .Load(Path.Combine(RepoPaths.UiRoot, "Resources", fileName))
+            .Root!
+            .Elements("data")
+            .ToDictionary(e => (string)e.Attribute("name")!, e => (string)e.Element("value")!);
 }

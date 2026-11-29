@@ -1,0 +1,648 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 7a09cec..fecf78b 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.17.0</Version>
++    <Version>0.18.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index ef0a0cb..b88c5e4 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -275,7 +275,8 @@ Critères d'acceptation :
+ - La langue et le calendrier sont enregistrés sur l'appareil et ne font pas partie du fichier de sauvegarde (comme le thème). Un texte absent d'une langue s'affiche en français (jamais de clé brute), marqué avec sa langue et son sens d'écriture.
+ - Le français reste inchangé et sert de référence : les tests existants passent sans modification.
+ 
+-**Note (US-018, lot 1)** : la langue est choisie par `language-boot.js` avant le démarrage de Blazor (choix enregistré, sinon langue de l'appareil, sinon français), qui règle `lang` et `dir` puis donne la culture à `Blazor.start`. Changer de langue enregistre le choix et recharge l'appli (`LanguageService`). Les traductions sont dans `Strings.en.resx` et `Strings.ar.resx` ; un test vérifie que chaque texte français y figure avec les mêmes paramètres. Le calendrier hijri (lot 2) n'est pas encore fait : les dates restent grégoriennes dans les trois langues.
++**Note (US-018, lot 1)** : la langue est choisie par `language-boot.js` avant le démarrage de Blazor (choix enregistré, sinon langue de l'appareil, sinon français), qui règle `lang` et `dir` puis donne la culture à `Blazor.start`. Changer de langue enregistre le choix et recharge l'appli (`LanguageService`). Les traductions sont dans `Strings.en.resx` et `Strings.ar.resx` ; un test vérifie que chaque texte français y figure avec les mêmes paramètres. 
++**Note (US-018, lot 2)** : le calendrier d'affichage (`gregorian` par défaut, ou `hijri`) est lu comme la langue, au démarrage, et changer de réglage recharge l'appli. Toute date affichée passe par `DateFormatter` (domaine) : en hijri, il calcule le jour avec `UmAlQuraCalendar`, utilise ses propres noms de mois (fr, en, ar) et ajoute l'ère (H, AH, هـ) ; hors des bornes du calendrier (1900-2077), la date s'affiche en grégorien. `DateEcho` rappelle la date hijri sous les champs de date, qui restent grégoriens.
+ 
+ **Analyse (US-018)**
+ - *Pourquoi en R0 :* les testeurs viennent d'environnements et de cultures différents ; un retour fiable suppose qu'ils comprennent l'appli. Cela remplace la partie « anglais et arabe » de US-073 (R5), qui garde la relecture et les autres langues.
+diff --git a/src/AlFariq.Domain/Languages/DateFormatter.cs b/src/AlFariq.Domain/Languages/DateFormatter.cs
+new file mode 100644
+index 0000000..810d195
+--- /dev/null
++++ b/src/AlFariq.Domain/Languages/DateFormatter.cs
+@@ -0,0 +1,105 @@
++using System.Globalization;
++
++namespace AlFariq.Domain;
++
++/// <summary>Le calendrier d'affichage des dates (US-018). Elles sont toujours enregistrées en grégorien.</summary>
++public enum CalendarSystem
++{
++    Gregorian,
++
++    /// <summary>Calendrier hijri civil Umm al-Qura.</summary>
++    Hijri,
++}
++
++/// <summary>Ce qu'affiche une date.</summary>
++public enum DatePattern
++{
++    /// <summary>« samedi 28 novembre 2026 ».</summary>
++    WeekdayDayMonthYear,
++
++    /// <summary>« samedi 28 novembre ».</summary>
++    WeekdayDayMonth,
++
++    /// <summary>« 28 novembre 2026 ».</summary>
++    DayMonthYear,
++}
++
++/// <summary>
++/// Met les dates en forme dans la langue d'affichage et le calendrier choisi (US-018). Le calendrier hijri est calculé
++/// (Umm al-Qura) : le début d'un mois peut différer d'un jour de l'observation de la lune. Hors de ses bornes
++/// (1900-2077), la date s'affiche en grégorien.
++/// </summary>
++public static class DateFormatter
++{
++    private static readonly UmAlQuraCalendar Hijri = new();
++
++    private static readonly Dictionary<string, string[]> MonthNames = new()
++    {
++        ["fr"] =
++        [
++            "Mouharram", "Safar", "Rabi' al-awwal", "Rabi' ath-thani", "Joumada al-oula", "Joumada ath-thania",
++            "Rajab", "Chaabane", "Ramadan", "Chawwal", "Dhou al-qi'da", "Dhou al-hijja",
++        ],
++        ["en"] =
++        [
++            "Muharram", "Safar", "Rabi' al-awwal", "Rabi' al-thani", "Jumada al-awwal", "Jumada al-thani",
++            "Rajab", "Sha'ban", "Ramadan", "Shawwal", "Dhu al-Qi'dah", "Dhu al-Hijjah",
++        ],
++        ["ar"] =
++        [
++            "محرم", "صفر", "ربيع الأول", "ربيع الآخر", "جمادى الأولى", "جمادى الآخرة",
++            "رجب", "شعبان", "رمضان", "شوال", "ذو القعدة", "ذو الحجة",
++        ],
++    };
++
++    private static readonly Dictionary<string, string> Eras = new() { ["fr"] = "H", ["en"] = "AH", ["ar"] = "هـ" };
++
++    /// <summary>Le calendrier choisi par l'utilisateur, fixé au démarrage de l'appli.</summary>
++    public static CalendarSystem Calendar { get; set; } = CalendarSystem.Gregorian;
++
++    public static string Format(DateTime date, DatePattern pattern) =>
++        Format(date, pattern, CultureInfo.CurrentUICulture, Calendar);
++
++    public static string Format(DateOnly date, DatePattern pattern) =>
++        Format(date.ToDateTime(TimeOnly.MinValue), pattern, CultureInfo.CurrentUICulture, Calendar);
++
++    public static string Format(DateTime date, DatePattern pattern, CultureInfo culture, CalendarSystem calendar)
++    {
++        ArgumentNullException.ThrowIfNull(culture);
++
++        if (calendar == CalendarSystem.Hijri
++            && date >= Hijri.MinSupportedDateTime
++            && date <= Hijri.MaxSupportedDateTime)
++        {
++            var language = ChangelogLanguages.FromCulture(culture.Name);
++            var day = Hijri.GetDayOfMonth(date).ToString(CultureInfo.InvariantCulture);
++            var month = MonthNames[language][Hijri.GetMonth(date) - 1];
++            var year = Hijri.GetYear(date).ToString(CultureInfo.InvariantCulture);
++            var weekday = culture.DateTimeFormat.GetDayName(date.DayOfWeek);
++
++            return pattern switch
++            {
++                DatePattern.WeekdayDayMonthYear => $"{weekday} {day} {month} {year} {Eras[language]}",
++                DatePattern.WeekdayDayMonth => $"{weekday} {day} {month}",
++                _ => $"{day} {month} {year} {Eras[language]}",
++            };
++        }
++
++        return date.ToString(
++            pattern switch
++            {
++                DatePattern.WeekdayDayMonthYear => "dddd d MMMM yyyy",
++                DatePattern.WeekdayDayMonth => "dddd d MMMM",
++                _ => "d MMMM yyyy",
++            },
++            culture);
++    }
++
++    /// <summary>Le calendrier d'une clé enregistrée (« hijri ») ; grégorien si elle est absente ou inconnue.</summary>
++    public static CalendarSystem ParseCalendar(string? key) =>
++        string.Equals(key, "hijri", StringComparison.OrdinalIgnoreCase)
++            ? CalendarSystem.Hijri
++            : CalendarSystem.Gregorian;
++
++    public static string ToKey(CalendarSystem calendar) => calendar == CalendarSystem.Hijri ? "hijri" : "gregorian";
++}
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index b3a2c4c..81de8b6 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.18.0",
++      "date": "2026-11-29",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Calendrier : choisis d'afficher les dates en grégorien ou en hijri dans « Plus ». Tes données ne changent pas, et la date hijri est rappelée sous les champs de date.",
++            "en": "Calendar: choose to show dates in the Gregorian or Hijri calendar in \"More\". Your data doesn't change, and the Hijri date is shown under the date fields.",
++            "ar": "التقويم: اختر عرض التواريخ بالتقويم الميلادي أو الهجري من «المزيد». لا تتغير بياناتك، ويظهر التاريخ الهجري تحت حقول التاريخ."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.17.0",
+       "date": "2026-11-29",
+diff --git a/src/AlFariq.UI/Components/CalendarSelector.razor b/src/AlFariq.UI/Components/CalendarSelector.razor
+new file mode 100644
+index 0000000..9f549a9
+--- /dev/null
++++ b/src/AlFariq.UI/Components/CalendarSelector.razor
+@@ -0,0 +1,23 @@
++@inject CalendarService Calendar
++@inject IStringLocalizer<Strings> L
++
++<fieldset class="segmented">
++    <legend>@L["Calendar_Label"]</legend>
++    @foreach (var (value, labelKey) in Options)
++    {
++        <label class="segmented__option">
++            <input type="radio" name="calendar" checked="@(Calendar.Current == value)"
++                   @onchange="() => Calendar.SetAsync(value)" />
++            <span>@L[labelKey]</span>
++        </label>
++    }
++</fieldset>
++<p class="hint">@L["Calendar_Hint"]</p>
++
++@code {
++    private static readonly (CalendarSystem Value, string LabelKey)[] Options =
++    [
++        (CalendarSystem.Gregorian, "Calendar_Gregorian"),
++        (CalendarSystem.Hijri, "Calendar_Hijri"),
++    ];
++}
+diff --git a/src/AlFariq.UI/Components/DateEcho.razor b/src/AlFariq.UI/Components/DateEcho.razor
+new file mode 100644
+index 0000000..2441861
+--- /dev/null
++++ b/src/AlFariq.UI/Components/DateEcho.razor
+@@ -0,0 +1,11 @@
++@inject IStringLocalizer<Strings> L
++
++@* Avec le calendrier hijri, rappelle sous un champ de date grégorienne le jour choisi, pour le confirmer (US-018). *@
++@if (Value is { } date && DateFormatter.Calendar == CalendarSystem.Hijri)
++{
++    <p class="hint date-echo">@L["Calendar_Echo", DateFormatter.Format(date, DatePattern.WeekdayDayMonthYear)]</p>
++}
++
++@code {
++    [Parameter] public DateOnly? Value { get; set; }
++}
+diff --git a/src/AlFariq.UI/Components/NextMatchCard.razor b/src/AlFariq.UI/Components/NextMatchCard.razor
+index 4426d8e..e7c159b 100644
+--- a/src/AlFariq.UI/Components/NextMatchCard.razor
++++ b/src/AlFariq.UI/Components/NextMatchCard.razor
+@@ -6,7 +6,7 @@
+     <h2>@L["Home_NextMatch"]</h2>
+     <p class="next-match__date">
+         <time datetime="@Start.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">
+-            @L["Home_MatchDate", Start.ToString("dddd d MMMM", CultureInfo.CurrentUICulture), Start.ToString("HH:mm", CultureInfo.CurrentUICulture)]
++            @L["Home_MatchDate", DateFormatter.Format(Start.DateTime, DatePattern.WeekdayDayMonth), Start.ToString("HH:mm", CultureInfo.CurrentUICulture)]
+         </time>
+     </p>
+     <p>@L["Home_MatchFormat", Match.PlayersPerSide]</p>
+diff --git a/src/AlFariq.UI/Components/PeriodFilter.razor b/src/AlFariq.UI/Components/PeriodFilter.razor
+index 28299a5..03e2855 100644
+--- a/src/AlFariq.UI/Components/PeriodFilter.razor
++++ b/src/AlFariq.UI/Components/PeriodFilter.razor
+@@ -20,10 +20,12 @@
+         <div class="field">
+             <label for="stats-from">@L["Stats_From"]</label>
+             <input id="stats-from" type="date" value="@DateInput.Value(State.From)" @onchange="SetFromAsync" />
++            <DateEcho Value="State.From" />
+         </div>
+         <div class="field">
+             <label for="stats-to">@L["Stats_To"]</label>
+             <input id="stats-to" type="date" value="@DateInput.Value(State.To)" @onchange="SetToAsync" />
++            <DateEcho Value="State.To" />
+         </div>
+     </div>
+     if (new StatsPeriod(State.From, State.To).IsReversed)
+@@ -42,7 +44,7 @@ else if (State.Period != PeriodKind.All)
+     /// <summary>La période a changé : l'écran recalcule ses chiffres.</summary>
+     [Parameter] public EventCallback OnChanged { get; set; }
+ 
+-    private static string Day(DateOnly? date) => date?.ToString("d MMMM yyyy", CultureInfo.CurrentUICulture) ?? "";
++    private static string Day(DateOnly? date) => date is { } value ? DateFormatter.Format(value, DatePattern.DayMonthYear) : "";
+ 
+     private Task SetPeriodAsync(ChangeEventArgs e)
+     {
+diff --git a/src/AlFariq.UI/DependencyInjection.cs b/src/AlFariq.UI/DependencyInjection.cs
+index 7591697..1ec05ab 100644
+--- a/src/AlFariq.UI/DependencyInjection.cs
++++ b/src/AlFariq.UI/DependencyInjection.cs
+@@ -6,8 +6,8 @@ namespace AlFariq.UI;
+ public static class DependencyInjection
+ {
+     /// <summary>
+-    /// Enregistre les services de l'interface (traductions, langue, connexion, thème, mises à jour, nouveautés,
+-    /// filtres des matchs et des statistiques).
++    /// Enregistre les services de l'interface (traductions, langue, calendrier, connexion, thème, mises à jour,
++    /// nouveautés, filtres des matchs et des statistiques).
+     /// </summary>
+     public static IServiceCollection AddAlFariqUi(this IServiceCollection services)
+     {
+@@ -16,6 +16,7 @@ public static class DependencyInjection
+         services.AddScoped<ConnectivityService>();
+         services.AddScoped<ThemeService>();
+         services.AddScoped<LanguageService>();
++        services.AddScoped<CalendarService>();
+         services.AddScoped<UpdateService>();
+         services.AddScoped<WhatsNewService>();
+         services.AddScoped<MatchListState>();
+diff --git a/src/AlFariq.UI/Pages/MatchEdit.razor b/src/AlFariq.UI/Pages/MatchEdit.razor
+index d5fb7f2..62c36b4 100644
+--- a/src/AlFariq.UI/Pages/MatchEdit.razor
++++ b/src/AlFariq.UI/Pages/MatchEdit.razor
+@@ -35,6 +35,7 @@
+                 <input id="match-date" type="date" aria-required="true"
+                        aria-invalid="@(_dateError ? "true" : "false")"
+                        value="@_date" @onchange="e => _date = e.Value as string ?? string.Empty" />
++                <DateEcho Value="DateInput.Parse(_date)" />
+                 @if (_dateError)
+                 {
+                     <p class="field__error" role="alert">@L["Match_DateRequired"]</p>
+diff --git a/src/AlFariq.UI/Pages/Matches.razor b/src/AlFariq.UI/Pages/Matches.razor
+index f44a4bb..bdea763 100644
+--- a/src/AlFariq.UI/Pages/Matches.razor
++++ b/src/AlFariq.UI/Pages/Matches.razor
+@@ -53,6 +53,7 @@
+                 <div class="field">
+                     <label for="match-search-date">@L["Matches_SearchDate"]</label>
+                     <input id="match-search-date" type="date" value="@DateInput.Value(State.Date)" @onchange="SetDate" />
++                    <DateEcho Value="State.Date" />
+                 </div>
+             </div>
+             if (!criteria.IsEmpty)
+diff --git a/src/AlFariq.UI/Pages/More.razor b/src/AlFariq.UI/Pages/More.razor
+index c344d3a..88a3a19 100644
+--- a/src/AlFariq.UI/Pages/More.razor
++++ b/src/AlFariq.UI/Pages/More.razor
+@@ -22,6 +22,10 @@
+         <LanguageSelector />
+     </div>
+ 
++    <div class="card">
++        <CalendarSelector />
++    </div>
++
+     <div class="card">
+         <ThemeSelector />
+     </div>
+diff --git a/src/AlFariq.UI/Pages/WhatsNew.razor b/src/AlFariq.UI/Pages/WhatsNew.razor
+index a61e446..f1509af 100644
+--- a/src/AlFariq.UI/Pages/WhatsNew.razor
++++ b/src/AlFariq.UI/Pages/WhatsNew.razor
+@@ -51,7 +51,7 @@
+ 
+     private static string IsoDate(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+ 
+-    private static string LongDate(DateOnly date) => date.ToString("d MMMM yyyy", Culture);
++    private static string LongDate(DateOnly date) => DateFormatter.Format(date, DatePattern.DayMonthYear);
+ 
+     private string Heading(ChangeType type) => type switch
+     {
+diff --git a/src/AlFariq.UI/Resources/MatchLabels.cs b/src/AlFariq.UI/Resources/MatchLabels.cs
+index 6f3d2b8..5481f9c 100644
+--- a/src/AlFariq.UI/Resources/MatchLabels.cs
++++ b/src/AlFariq.UI/Resources/MatchLabels.cs
+@@ -6,7 +6,7 @@ namespace AlFariq.UI.Resources;
+ /// <summary>Mise en forme des dates de match dans la langue d'affichage, et clés de traduction des statuts.</summary>
+ public static class MatchLabels
+ {
+-    public static string LongDate(DateTime local) => local.ToString("dddd d MMMM yyyy", CultureInfo.CurrentUICulture);
++    public static string LongDate(DateTime local) => DateFormatter.Format(local, DatePattern.WeekdayDayMonthYear);
+ 
+     public static string StatusKey(MatchStatus status) => $"Match_Status{status}";
+ 
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index 625c4aa..8ba9177 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -296,6 +296,11 @@
+   <data name="Player_Back" xml:space="preserve"><value>العودة إلى اللاعبين</value></data>
+   <data name="More_Title" xml:space="preserve"><value>المزيد</value></data>
+   <data name="Language_Label" xml:space="preserve"><value>اللغة</value></data>
++  <data name="Calendar_Label" xml:space="preserve"><value>التقويم</value></data>
++  <data name="Calendar_Gregorian" xml:space="preserve"><value>ميلادي</value></data>
++  <data name="Calendar_Hijri" xml:space="preserve"><value>هجري</value></data>
++  <data name="Calendar_Hint" xml:space="preserve"><value>التقويم الهجري هو تقويم أم القرى المدني، وهو تقويم محسوب: قد يبدأ الشهر قبل رؤية الهلال بيوم أو بعده. تبقى تواريخك محفوظة بالتقويم الميلادي.</value></data>
++  <data name="Calendar_Echo" xml:space="preserve"><value>التاريخ الهجري: {0}</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>المظهر</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>تلقائي</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>فاتح</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index 026e5e5..57c3adc 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -296,6 +296,11 @@
+   <data name="Player_Back" xml:space="preserve"><value>Back to players</value></data>
+   <data name="More_Title" xml:space="preserve"><value>More</value></data>
+   <data name="Language_Label" xml:space="preserve"><value>Language</value></data>
++  <data name="Calendar_Label" xml:space="preserve"><value>Calendar</value></data>
++  <data name="Calendar_Gregorian" xml:space="preserve"><value>Gregorian</value></data>
++  <data name="Calendar_Hijri" xml:space="preserve"><value>Hijri</value></data>
++  <data name="Calendar_Hint" xml:space="preserve"><value>The Hijri calendar is the Umm al-Qura civil calendar, calculated: a month can start a day earlier or later than the moon sighting. Your dates are still stored in the Gregorian calendar.</value></data>
++  <data name="Calendar_Echo" xml:space="preserve"><value>Hijri date: {0}</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>Theme</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>Automatic</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>Light</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index 5de75ed..1a7b8f7 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -309,6 +309,11 @@
+   <data name="More_Title" xml:space="preserve"><value>Plus</value></data>
+ 
+   <data name="Language_Label" xml:space="preserve"><value>Langue</value></data>
++  <data name="Calendar_Label" xml:space="preserve"><value>Calendrier</value></data>
++  <data name="Calendar_Gregorian" xml:space="preserve"><value>Grégorien</value></data>
++  <data name="Calendar_Hijri" xml:space="preserve"><value>Hijri</value></data>
++  <data name="Calendar_Hint" xml:space="preserve"><value>Le calendrier hijri est le calendrier civil Umm al-Qura, calculé : un mois peut commencer un jour plus tôt ou plus tard que l'observation de la lune. Tes dates restent enregistrées en grégorien.</value></data>
++  <data name="Calendar_Echo" xml:space="preserve"><value>Date hijri : {0}</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>Thème</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>Automatique</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>Clair</value></data>
+diff --git a/src/AlFariq.UI/Services/CalendarService.cs b/src/AlFariq.UI/Services/CalendarService.cs
+new file mode 100644
+index 0000000..113364e
+--- /dev/null
++++ b/src/AlFariq.UI/Services/CalendarService.cs
+@@ -0,0 +1,33 @@
++using AlFariq.Domain;
++using Microsoft.AspNetCore.Components;
++
++namespace AlFariq.UI.Services;
++
++/// <summary>
++/// Calendrier d'affichage des dates (US-018). Il est lu au démarrage ; le changer l'enregistre puis recharge l'appli.
++/// Les données ne changent pas : les dates restent enregistrées en grégorien.
++/// </summary>
++public sealed class CalendarService
++{
++    private readonly ShellInterop _interop;
++    private readonly NavigationManager _navigation;
++
++    public CalendarService(ShellInterop interop, NavigationManager navigation)
++    {
++        _interop = interop;
++        _navigation = navigation;
++    }
++
++    public CalendarSystem Current => DateFormatter.Calendar;
++
++    public async Task SetAsync(CalendarSystem calendar)
++    {
++        if (calendar == Current)
++        {
++            return;
++        }
++
++        await _interop.InvokeVoidAsync("setCalendar", DateFormatter.ToKey(calendar));
++        _navigation.NavigateTo(_navigation.Uri, forceLoad: true);
++    }
++}
+diff --git a/src/AlFariq.UI/wwwroot/js/alfariq.js b/src/AlFariq.UI/wwwroot/js/alfariq.js
+index 4cb4361..daed40b 100644
+--- a/src/AlFariq.UI/wwwroot/js/alfariq.js
++++ b/src/AlFariq.UI/wwwroot/js/alfariq.js
+@@ -20,6 +20,11 @@ export function setLanguage(code) {
+   window.alfariqLanguage.store(code);
+ }
+ 
++/** Enregistre le calendrier d'affichage des dates ; le rechargement est fait par l'appelant. */
++export function setCalendar(key) {
++  window.alfariqLanguage.storeCalendar(key);
++}
++
+ // ---------- Thème ----------
+ 
+ export function getTheme() {
+diff --git a/src/AlFariq.UI/wwwroot/js/language-boot.js b/src/AlFariq.UI/wwwroot/js/language-boot.js
+index ef9ff95..2a57404 100644
+--- a/src/AlFariq.UI/wwwroot/js/language-boot.js
++++ b/src/AlFariq.UI/wwwroot/js/language-boot.js
+@@ -59,6 +59,17 @@
+     }
+   }
+ 
++  var CALENDAR_KEY = "alfariq.calendar";
++
++  function storedCalendar() {
++    try {
++      return localStorage.getItem(CALENDAR_KEY) === "hijri" ? "hijri" : "gregorian";
++    } catch (e) {
++      return "gregorian";
++    }
++  }
++
++  var calendar = storedCalendar();
+   var current = resolve();
+   apply(current);
+   document.addEventListener("DOMContentLoaded", function () { translateStartup(current); });
+@@ -68,6 +79,16 @@
+     current: function () { return current; },
+     /** Culture .NET à appliquer, pour Blazor.start({ applicationCulture }). */
+     culture: function () { return CULTURES[current]; },
++    /** Calendrier d'affichage des dates : « gregorian » (par défaut) ou « hijri ». */
++    calendar: function () { return calendar; },
++    storeCalendar: function (key) {
++      calendar = key === "hijri" ? "hijri" : "gregorian";
++      try {
++        localStorage.setItem(CALENDAR_KEY, calendar);
++      } catch (e) {
++        // Stockage indisponible : le choix ne vaut que jusqu'au rechargement.
++      }
++    },
+     /** Retient un choix de l'utilisateur et l'applique à la page. */
+     store: function (code) {
+       if (!DIRECTIONS[code]) {
+diff --git a/src/AlFariq.Web/Program.cs b/src/AlFariq.Web/Program.cs
+index 3ddf884..4e57bd0 100644
+--- a/src/AlFariq.Web/Program.cs
++++ b/src/AlFariq.Web/Program.cs
+@@ -27,7 +27,7 @@ builder.Services
+ 
+ var host = builder.Build();
+ 
+-// US-018 : la langue vient de la page (choix enregistré, sinon langue de l'appareil, sinon français).
++// US-018 : langue et calendrier viennent de la page (choix enregistré, sinon langue de l'appareil, sinon français).
+ var language = AppLanguage.Default;
+ try
+ {
+@@ -39,6 +39,16 @@ catch (JSException)
+     // Script de langue absent : français.
+ }
+ 
++try
++{
++    DateFormatter.Calendar = DateFormatter.ParseCalendar(
++        await host.Services.GetRequiredService<IJSRuntime>().InvokeAsync<string>("alfariqLanguage.calendar"));
++}
++catch (JSException)
++{
++    // Calendrier grégorien par défaut.
++}
++
+ var culture = language.CreateCulture();
+ CultureInfo.DefaultThreadCurrentCulture = culture;
+ CultureInfo.DefaultThreadCurrentUICulture = culture;
+diff --git a/tests/AlFariq.Domain.Tests/DateFormatterTests.cs b/tests/AlFariq.Domain.Tests/DateFormatterTests.cs
+new file mode 100644
+index 0000000..d2f3637
+--- /dev/null
++++ b/tests/AlFariq.Domain.Tests/DateFormatterTests.cs
+@@ -0,0 +1,97 @@
++using System.Globalization;
++
++namespace AlFariq.Domain.Tests;
++
++public class DateFormatterTests
++{
++    private static readonly DateTime Saturday = new(2026, 11, 28, 18, 30, 0);
++
++    [Theory]
++    [InlineData("fr-FR", DatePattern.WeekdayDayMonthYear, "samedi 28 novembre 2026")]
++    [InlineData("fr-FR", DatePattern.WeekdayDayMonth, "samedi 28 novembre")]
++    [InlineData("fr-FR", DatePattern.DayMonthYear, "28 novembre 2026")]
++    [InlineData("en-GB", DatePattern.WeekdayDayMonthYear, "Saturday 28 November 2026")]
++    public void Gregorian_dates_follow_the_display_culture(string cultureName, DatePattern pattern, string expected) =>
++        Assert.Equal(
++            expected,
++            DateFormatter.Format(Saturday, pattern, CultureInfo.GetCultureInfo(cultureName), CalendarSystem.Gregorian));
++
++    [Theory]
++    [InlineData("fr-FR", " H")]
++    [InlineData("en-GB", " AH")]
++    [InlineData("ar", " هـ")]
++    public void Hijri_dates_name_their_calendar_with_the_year(string cultureName, string era)
++    {
++        var text = DateFormatter.Format(
++            Saturday, DatePattern.DayMonthYear, CultureInfo.GetCultureInfo(cultureName), CalendarSystem.Hijri);
++
++        Assert.EndsWith(era, text);
++        Assert.Contains("1448", text); // novembre 2026 tombe dans l'année hijri 1448
++        Assert.DoesNotContain("2026", text);
++    }
++
++    [Fact]
++    public void A_hijri_date_without_year_has_no_year_or_era()
++    {
++        var text = DateFormatter.Format(
++            Saturday, DatePattern.WeekdayDayMonth, CultureInfo.GetCultureInfo("fr-FR"), CalendarSystem.Hijri);
++
++        Assert.StartsWith("samedi ", text);
++        Assert.DoesNotContain("1448", text);
++        Assert.DoesNotContain("2026", text);
++    }
++
++    [Theory]
++    [InlineData("fr-FR")]
++    [InlineData("en-GB")]
++    [InlineData("ar")]
++    public void Hijri_days_follow_each_other_over_two_years(string cultureName)
++    {
++        var culture = CultureInfo.GetCultureInfo(cultureName);
++        var previous = 0;
++        var months = new HashSet<string>();
++        for (var date = new DateTime(2026, 1, 1); date < new DateTime(2028, 1, 1); date = date.AddDays(1))
++        {
++            var parts = DateFormatter.Format(date, DatePattern.DayMonthYear, culture, CalendarSystem.Hijri).Split(' ');
++            var day = int.Parse(parts[0], CultureInfo.InvariantCulture);
++
++            Assert.InRange(day, 1, 30);
++            Assert.True(day == previous + 1 || day == 1, $"{date:yyyy-MM-dd} : {day} après {previous}.");
++            previous = day;
++            months.Add(string.Join(' ', parts[1..^2]));
++        }
++
++        // 24 mois grégoriens couvrent les douze mois hijri, chacun avec un nom distinct.
++        Assert.Equal(12, months.Count);
++    }
++
++    [Fact]
++    public void A_date_outside_the_hijri_calendar_range_falls_back_to_Gregorian()
++    {
++        var date = new DateTime(2100, 6, 1);
++        var culture = CultureInfo.GetCultureInfo("fr-FR");
++
++        Assert.Equal(
++            DateFormatter.Format(date, DatePattern.DayMonthYear, culture, CalendarSystem.Gregorian),
++            DateFormatter.Format(date, DatePattern.DayMonthYear, culture, CalendarSystem.Hijri));
++    }
++
++    [Theory]
++    [InlineData("hijri", CalendarSystem.Hijri)]
++    [InlineData("HIJRI", CalendarSystem.Hijri)]
++    [InlineData("gregorian", CalendarSystem.Gregorian)]
++    [InlineData("", CalendarSystem.Gregorian)]
++    [InlineData(null, CalendarSystem.Gregorian)]
++    [InlineData("lunaire", CalendarSystem.Gregorian)]
++    public void A_stored_key_gives_its_calendar_and_Gregorian_when_unknown(string? key, CalendarSystem expected) =>
++        Assert.Equal(expected, DateFormatter.ParseCalendar(key));
++
++    [Fact]
++    public void Calendar_keys_round_trip()
++    {
++        foreach (var calendar in Enum.GetValues<CalendarSystem>())
++        {
++            Assert.Equal(calendar, DateFormatter.ParseCalendar(DateFormatter.ToKey(calendar)));
++        }
++    }
++}
+diff --git a/tests/language/test_language.py b/tests/language/test_language.py
+index 71785f0..45e1531 100644
+--- a/tests/language/test_language.py
++++ b/tests/language/test_language.py
+@@ -118,6 +118,33 @@ with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
+         check("après rechargement, le choix est conservé", page.evaluate(STATE)["current"] == "ar")
+         context.close()
+ 
++        context, page = open_page("fr-FR")
++        check("calendrier : grégorien par défaut", page.evaluate("window.alfariqLanguage.calendar()") == "gregorian")
++        page.evaluate("window.alfariqLanguage.storeCalendar('hijri')")
++        check("calendrier : hijri choisi", page.evaluate("window.alfariqLanguage.calendar()") == "hijri")
++        check("calendrier : choix enregistré", page.evaluate("localStorage.getItem('alfariq.calendar')") == "hijri")
++        page.reload()
++        check("calendrier : conservé après rechargement", page.evaluate("window.alfariqLanguage.calendar()") == "hijri")
++        page.evaluate("window.alfariqLanguage.storeCalendar('lunaire')")
++        check("calendrier : valeur inconnue = grégorien", page.evaluate("window.alfariqLanguage.calendar()") == "gregorian")
++        context.close()
++
++        context, page = open_page("fr-FR")
++        page.evaluate("localStorage.setItem('alfariq.calendar', 'n importe quoi')")
++        page.reload()
++        check("calendrier : valeur enregistrée inconnue = grégorien",
++              page.evaluate("window.alfariqLanguage.calendar()") == "gregorian")
++        page.evaluate("window.alfariqLanguage.store('ar')")
++        check("calendrier : indépendant de la langue", page.evaluate("window.alfariqLanguage.calendar()") == "gregorian")
++        context.close()
++
++        context, page = open_page("en-US", block_storage=True)
++        check("stockage indisponible : calendrier grégorien", page.evaluate("window.alfariqLanguage.calendar()") == "gregorian")
++        page.evaluate("window.alfariqLanguage.storeCalendar('hijri')")
++        check("stockage indisponible : le calendrier vaut pour la session",
++              page.evaluate("window.alfariqLanguage.calendar()") == "hijri")
++        context.close()
++
+         context, page = open_page("en-US", block_storage=True)
+         check("stockage indisponible : langue de l'appareil, sans erreur", page.evaluate(STATE)["current"] == "en")
+         page.evaluate("window.alfariqLanguage.store('ar')")

@@ -35,6 +35,7 @@
                 <input id="match-date" type="date" aria-required="true"
                        aria-invalid="@(_dateError ? "true" : "false")"
                        value="@_date" @onchange="e => _date = e.Value as string ?? string.Empty" />
+                <DateEcho Value="DateInput.Parse(_date)" />
                 @if (_dateError)
                 {
                     <p class="field__error" role="alert">@L["Match_DateRequired"]</p>

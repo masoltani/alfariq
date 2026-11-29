@@ -20,10 +20,12 @@
         <div class="field">
             <label for="stats-from">@L["Stats_From"]</label>
             <input id="stats-from" type="date" value="@DateInput.Value(State.From)" @onchange="SetFromAsync" />
+            <DateEcho Value="State.From" />
         </div>
         <div class="field">
             <label for="stats-to">@L["Stats_To"]</label>
             <input id="stats-to" type="date" value="@DateInput.Value(State.To)" @onchange="SetToAsync" />
+            <DateEcho Value="State.To" />
         </div>
     </div>
     if (new StatsPeriod(State.From, State.To).IsReversed)
@@ -42,7 +44,7 @@ else if (State.Period != PeriodKind.All)
     /// <summary>La période a changé : l'écran recalcule ses chiffres.</summary>
     [Parameter] public EventCallback OnChanged { get; set; }
 
-    private static string Day(DateOnly? date) => date?.ToString("d MMMM yyyy", CultureInfo.CurrentUICulture) ?? "";
+    private static string Day(DateOnly? date) => date is { } value ? DateFormatter.Format(value, DatePattern.DayMonthYear) : "";
 
     private Task SetPeriodAsync(ChangeEventArgs e)
     {

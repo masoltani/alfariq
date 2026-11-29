@@ -308,6 +308,12 @@
   <data name="Player_Back" xml:space="preserve"><value>Retour aux joueurs</value></data>
   <data name="More_Title" xml:space="preserve"><value>Plus</value></data>
 
+  <data name="Language_Label" xml:space="preserve"><value>Langue</value></data>
+  <data name="Calendar_Label" xml:space="preserve"><value>Calendrier</value></data>
+  <data name="Calendar_Gregorian" xml:space="preserve"><value>Grégorien</value></data>
+  <data name="Calendar_Hijri" xml:space="preserve"><value>Hijri</value></data>
+  <data name="Calendar_Hint" xml:space="preserve"><value>Le calendrier hijri est le calendrier civil Umm al-Qura, calculé : un mois peut commencer un jour plus tôt ou plus tard que l'observation de la lune. Tes dates restent enregistrées en grégorien.</value></data>
+  <data name="Calendar_Echo" xml:space="preserve"><value>Date hijri : {0}</value></data>
   <data name="Theme_Label" xml:space="preserve"><value>Thème</value></data>
   <data name="Theme_Auto" xml:space="preserve"><value>Automatique</value></data>
   <data name="Theme_Light" xml:space="preserve"><value>Clair</value></data>

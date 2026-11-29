@@ -1,0 +1,24 @@
+diff --git a/tests/AlFariq.Domain.Tests/DateFormatterTests.cs b/tests/AlFariq.Domain.Tests/DateFormatterTests.cs
+index d2f3637..75f2bda 100644
+--- a/tests/AlFariq.Domain.Tests/DateFormatterTests.cs
++++ b/tests/AlFariq.Domain.Tests/DateFormatterTests.cs
+@@ -48,7 +48,7 @@ public class DateFormatterTests
+     public void Hijri_days_follow_each_other_over_two_years(string cultureName)
+     {
+         var culture = CultureInfo.GetCultureInfo(cultureName);
+-        var previous = 0;
++        int? previous = null;
+         var months = new HashSet<string>();
+         for (var date = new DateTime(2026, 1, 1); date < new DateTime(2028, 1, 1); date = date.AddDays(1))
+         {
+@@ -56,7 +56,9 @@ public class DateFormatterTests
+             var day = int.Parse(parts[0], CultureInfo.InvariantCulture);
+ 
+             Assert.InRange(day, 1, 30);
+-            Assert.True(day == previous + 1 || day == 1, $"{date:yyyy-MM-dd} : {day} après {previous}.");
++            Assert.True(
++                previous is null || day == previous + 1 || day == 1,
++                $"{date:yyyy-MM-dd} : {day} après {previous}.");
+             previous = day;
+             months.Add(string.Join(' ', parts[1..^2]));
+         }

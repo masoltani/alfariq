@@ -13,6 +13,18 @@ export function initConnectivity(dotnetRef) {
   return navigator.onLine;
 }
 
+// ---------- Langue (US-018) ----------
+
+/** Enregistre la langue choisie et l'applique à la page ; le rechargement est fait par l'appelant. */
+export function setLanguage(code) {
+  window.alfariqLanguage.store(code);
+}
+
+/** Enregistre le calendrier d'affichage des dates ; le rechargement est fait par l'appelant. */
+export function setCalendar(key) {
+  window.alfariqLanguage.storeCalendar(key);
+}
+
 // ---------- Thème ----------
 
 export function getTheme() {

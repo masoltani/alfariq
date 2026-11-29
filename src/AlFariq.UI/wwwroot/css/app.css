@@ -1531,7 +1531,7 @@ h1:focus {
 }
 
 #blazor-error-ui .dismiss {
-  float: right;
+  float: inline-end;
   cursor: pointer;
 }
 

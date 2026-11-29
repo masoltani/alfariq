@@ -51,7 +51,7 @@
 
     private static string IsoDate(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-    private static string LongDate(DateOnly date) => date.ToString("d MMMM yyyy", Culture);
+    private static string LongDate(DateOnly date) => DateFormatter.Format(date, DatePattern.DayMonthYear);
 
     private string Heading(ChangeType type) => type switch
     {

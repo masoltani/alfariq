@@ -53,6 +53,7 @@
                 <div class="field">
                     <label for="match-search-date">@L["Matches_SearchDate"]</label>
                     <input id="match-search-date" type="date" value="@DateInput.Value(State.Date)" @onchange="SetDate" />
+                    <DateEcho Value="State.Date" />
                 </div>
             </div>
             if (!criteria.IsEmpty)

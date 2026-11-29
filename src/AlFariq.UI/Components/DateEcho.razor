@@ -1,0 +1,11 @@
+@inject IStringLocalizer<Strings> L
+
+@* Avec le calendrier hijri, rappelle sous un champ de date grégorienne le jour choisi, pour le confirmer (US-018). *@
+@if (Value is { } date && DateFormatter.Calendar == CalendarSystem.Hijri)
+{
+    <p class="hint date-echo">@L["Calendar_Echo", DateFormatter.Format(date, DatePattern.WeekdayDayMonthYear)]</p>
+}
+
+@code {
+    [Parameter] public DateOnly? Value { get; set; }
+}

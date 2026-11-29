@@ -16,6 +16,7 @@
   <link rel="icon" type="image/png" href="icons/favicon.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="_content/AlFariq.UI/css/app.css" />
+  <script src="_content/AlFariq.UI/js/language-boot.js"></script>
   <script>
     // Applique le thème choisi avant le premier affichage, pour éviter un flash de la mauvaise couleur.
     try {
@@ -29,17 +30,21 @@
   <div id="app">
     <div class="splash" role="status" aria-live="polite">
       <div class="splash__mark" aria-hidden="true"></div>
-      <span class="sr-only">Chargement...</span>
+      <span class="sr-only" data-startup="loading">Chargement...</span>
     </div>
   </div>
 
   <div id="blazor-error-ui">
-    Une erreur est survenue.
-    <a href="." class="reload">Recharger</a>
-    <span class="dismiss" role="button" aria-label="Fermer">&#x2715;</span>
+    <span data-startup="error">Une erreur est survenue.</span>
+    <a href="." class="reload" data-startup="reload">Recharger</a>
+    <span class="dismiss" role="button" aria-label="Fermer" data-startup="close">&#x2715;</span>
   </div>
 
-  <script src="_framework/blazor.webassembly.js"></script>
+  <script src="_framework/blazor.webassembly.js" autostart="false"></script>
+  <script>
+    // La culture est choisie ici pour que les ressources de la langue (traductions, dates) soient chargées.
+    Blazor.start({ applicationCulture: window.alfariqLanguage.culture() });
+  </script>
   <script>
     // Enregistrement du service worker : la promesse est partagée avec l'interface pour détecter les mises à jour.
     if ("serviceWorker" in navigator) {

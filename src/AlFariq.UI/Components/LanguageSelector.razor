@@ -1,0 +1,14 @@
+@inject LanguageService Language
+@inject IStringLocalizer<Strings> L
+
+<fieldset class="segmented">
+    <legend>@L["Language_Label"]</legend>
+    @foreach (var language in AppLanguage.All)
+    {
+        <label class="segmented__option">
+            <input type="radio" name="language" checked="@(Language.Current.Code == language.Code)"
+                   @onchange="() => Language.SetAsync(language)" />
+            <span lang="@language.Code" dir="@language.Direction">@language.NativeName</span>
+        </label>
+    }
+</fieldset>

@@ -6,7 +6,7 @@
     <h2>@L["Home_NextMatch"]</h2>
     <p class="next-match__date">
         <time datetime="@Start.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">
-            @L["Home_MatchDate", Start.ToString("dddd d MMMM", CultureInfo.CurrentUICulture), Start.ToString("HH:mm", CultureInfo.CurrentUICulture)]
+            @L["Home_MatchDate", DateFormatter.Format(Start.DateTime, DatePattern.WeekdayDayMonth), Start.ToString("HH:mm", CultureInfo.CurrentUICulture)]
         </time>
     </p>
     <p>@L["Home_MatchFormat", Match.PlayersPerSide]</p>

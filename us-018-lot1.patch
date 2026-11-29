@@ -1,0 +1,1634 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 6b0e96a..7a09cec 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.16.0</Version>
++    <Version>0.17.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 752785f..ef0a0cb 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -275,6 +275,8 @@ Critères d'acceptation :
+ - La langue et le calendrier sont enregistrés sur l'appareil et ne font pas partie du fichier de sauvegarde (comme le thème). Un texte absent d'une langue s'affiche en français (jamais de clé brute), marqué avec sa langue et son sens d'écriture.
+ - Le français reste inchangé et sert de référence : les tests existants passent sans modification.
+ 
++**Note (US-018, lot 1)** : la langue est choisie par `language-boot.js` avant le démarrage de Blazor (choix enregistré, sinon langue de l'appareil, sinon français), qui règle `lang` et `dir` puis donne la culture à `Blazor.start`. Changer de langue enregistre le choix et recharge l'appli (`LanguageService`). Les traductions sont dans `Strings.en.resx` et `Strings.ar.resx` ; un test vérifie que chaque texte français y figure avec les mêmes paramètres. Le calendrier hijri (lot 2) n'est pas encore fait : les dates restent grégoriennes dans les trois langues.
++
+ **Analyse (US-018)**
+ - *Pourquoi en R0 :* les testeurs viennent d'environnements et de cultures différents ; un retour fiable suppose qu'ils comprennent l'appli. Cela remplace la partie « anglais et arabe » de US-073 (R5), qui garde la relecture et les autres langues.
+ - *Calendrier :* le moteur .NET sait calculer le calendrier Umm al-Qura (`UmAlQuraCalendar`), sans réseau ni bibliothèque. C'est un calendrier calculé : le début d'un mois peut différer d'un jour de l'observation locale de la lune ; l'écran du réglage l'indique. Tout le reste de l'appli (saison de statistiques du 1er juillet au 30 juin, tri, périodes) continue de raisonner en grégorien.
+diff --git a/src/AlFariq.Domain/Languages/AppLanguage.cs b/src/AlFariq.Domain/Languages/AppLanguage.cs
+new file mode 100644
+index 0000000..c8bae97
+--- /dev/null
++++ b/src/AlFariq.Domain/Languages/AppLanguage.cs
+@@ -0,0 +1,56 @@
++using System.Globalization;
++
++namespace AlFariq.Domain;
++
++/// <summary>Une langue d'affichage de l'appli (US-018).</summary>
++/// <param name="Code">Code court (« fr », « en », « ar »), identique à celui du journal des changements.</param>
++/// <param name="NativeName">Nom de la langue, écrit dans cette langue.</param>
++/// <param name="CultureName">Culture .NET utilisée pour les dates et les ressources.</param>
++public sealed record AppLanguage(string Code, string NativeName, string CultureName)
++{
++    public static AppLanguage French { get; } = new("fr", "Français", "fr-FR");
++
++    public static AppLanguage English { get; } = new("en", "English", "en-GB");
++
++    public static AppLanguage Arabic { get; } = new("ar", "العربية", "ar");
++
++    /// <summary>Les langues proposées ; le français est la langue de référence et de repli.</summary>
++    public static IReadOnlyList<AppLanguage> All { get; } = [French, English, Arabic];
++
++    public static AppLanguage Default => French;
++
++    /// <summary>Écrite de droite à gauche.</summary>
++    public bool IsRightToLeft => ChangelogLanguages.IsRightToLeft(Code);
++
++    /// <summary>« ltr » ou « rtl », pour l'attribut <c>dir</c>.</summary>
++    public string Direction => IsRightToLeft ? "rtl" : "ltr";
++
++    /// <summary>La langue d'un code ou d'une culture (« fr », « ar-EG »…) ; le français si elle est inconnue.</summary>
++    public static AppLanguage From(string? codeOrCulture) =>
++        All.First(language => language.Code == ChangelogLanguages.FromCulture(codeOrCulture));
++
++    /// <summary>
++    /// La culture à appliquer. Les dates restent grégoriennes : certaines cultures arabes utilisent un autre calendrier
++    /// par défaut, qui sera un réglage à part.
++    /// </summary>
++    public CultureInfo CreateCulture()
++    {
++        var culture = new CultureInfo(CultureName);
++        if (culture.DateTimeFormat.Calendar is GregorianCalendar)
++        {
++            return culture;
++        }
++
++        culture = (CultureInfo)culture.Clone();
++        try
++        {
++            culture.DateTimeFormat.Calendar = new GregorianCalendar();
++        }
++        catch (ArgumentOutOfRangeException)
++        {
++            // Calendrier non proposé par cette culture : on garde le sien.
++        }
++
++        return culture;
++    }
++}
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index f1b98b8..b3a2c4c 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.17.0",
++      "date": "2026-11-29",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Langues : l'appli s'affiche en français, en anglais ou en arabe (de droite à gauche). Le choix se fait dans « Plus », et par défaut elle suit la langue de ton appareil.",
++            "en": "Languages: the app is now available in French, English or Arabic (right to left). Pick one in \"More\"; by default it follows your device's language.",
++            "ar": "اللغات: يتوفر التطبيق الآن بالفرنسية والإنجليزية والعربية (من اليمين إلى اليسار). اختر لغتك من «المزيد»، وافتراضيًا يتبع لغة جهازك."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.16.0",
+       "date": "2026-11-28",
+diff --git a/src/AlFariq.UI/Components/LanguageSelector.razor b/src/AlFariq.UI/Components/LanguageSelector.razor
+new file mode 100644
+index 0000000..0f353ae
+--- /dev/null
++++ b/src/AlFariq.UI/Components/LanguageSelector.razor
+@@ -0,0 +1,14 @@
++@inject LanguageService Language
++@inject IStringLocalizer<Strings> L
++
++<fieldset class="segmented">
++    <legend>@L["Language_Label"]</legend>
++    @foreach (var language in AppLanguage.All)
++    {
++        <label class="segmented__option">
++            <input type="radio" name="language" checked="@(Language.Current.Code == language.Code)"
++                   @onchange="() => Language.SetAsync(language)" />
++            <span lang="@language.Code" dir="@language.Direction">@language.NativeName</span>
++        </label>
++    }
++</fieldset>
+diff --git a/src/AlFariq.UI/DependencyInjection.cs b/src/AlFariq.UI/DependencyInjection.cs
+index b45cea0..7591697 100644
+--- a/src/AlFariq.UI/DependencyInjection.cs
++++ b/src/AlFariq.UI/DependencyInjection.cs
+@@ -6,8 +6,8 @@ namespace AlFariq.UI;
+ public static class DependencyInjection
+ {
+     /// <summary>
+-    /// Enregistre les services de l'interface (traductions, connexion, thème, mises à jour, nouveautés, filtres des
+-    /// matchs et des statistiques).
++    /// Enregistre les services de l'interface (traductions, langue, connexion, thème, mises à jour, nouveautés,
++    /// filtres des matchs et des statistiques).
+     /// </summary>
+     public static IServiceCollection AddAlFariqUi(this IServiceCollection services)
+     {
+@@ -15,6 +15,7 @@ public static class DependencyInjection
+         services.AddScoped<ShellInterop>();
+         services.AddScoped<ConnectivityService>();
+         services.AddScoped<ThemeService>();
++        services.AddScoped<LanguageService>();
+         services.AddScoped<UpdateService>();
+         services.AddScoped<WhatsNewService>();
+         services.AddScoped<MatchListState>();
+diff --git a/src/AlFariq.UI/Pages/More.razor b/src/AlFariq.UI/Pages/More.razor
+index 7e7c791..c344d3a 100644
+--- a/src/AlFariq.UI/Pages/More.razor
++++ b/src/AlFariq.UI/Pages/More.razor
+@@ -18,6 +18,10 @@
+         <a class="button button--small button--ghost" href="sauvegarde">@L["Backup_Open"]</a>
+     </div>
+ 
++    <div class="card">
++        <LanguageSelector />
++    </div>
++
+     <div class="card">
+         <ThemeSelector />
+     </div>
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+new file mode 100644
+index 0000000..625c4aa
+--- /dev/null
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -0,0 +1,474 @@
++<?xml version="1.0" encoding="utf-8"?>
++<root>
++  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
++  <resheader name="version"><value>2.0</value></resheader>
++  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
++  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
++
++  <data name="App_Name" xml:space="preserve"><value>AlFariq</value></data>
++  <data name="App_Tagline" xml:space="preserve"><value>نظّم مبارياتك مع أصدقائك</value></data>
++  <data name="Nav_Home" xml:space="preserve"><value>الرئيسية</value></data>
++  <data name="Nav_Matches" xml:space="preserve"><value>المباريات</value></data>
++  <data name="Nav_Players" xml:space="preserve"><value>اللاعبون</value></data>
++  <data name="Nav_More" xml:space="preserve"><value>المزيد</value></data>
++  <data name="Nav_Label" xml:space="preserve"><value>التنقل الرئيسي</value></data>
++  <data name="Status_Offline" xml:space="preserve"><value>وضع عدم الاتصال: تبقى بياناتك على هذا الجهاز.</value></data>
++  <data name="Update_Message" xml:space="preserve"><value>يتوفر إصدار جديد.</value></data>
++  <data name="Update_Reload" xml:space="preserve"><value>إعادة التحميل</value></data>
++  <data name="Update_Later" xml:space="preserve"><value>لاحقًا</value></data>
++  <data name="Home_Title" xml:space="preserve"><value>الرئيسية</value></data>
++  <data name="Home_Welcome" xml:space="preserve"><value>مرحبًا بك في AlFariq</value></data>
++  <data name="Home_EmptyTitle" xml:space="preserve"><value>لا توجد مباريات مخططة</value></data>
++  <data name="Home_EmptyGuide" xml:space="preserve"><value>مع AlFariq تُجهَّز المباراة في ثلاث خطوات، حتى بدون اتصال:</value></data>
++  <data name="Home_StepPlayers" xml:space="preserve"><value>أضف لاعبيك.</value></data>
++  <data name="Home_StepMatch" xml:space="preserve"><value>أنشئ مباراة: التاريخ والوقت والنظام.</value></data>
++  <data name="Home_StepTeams" xml:space="preserve"><value>كوّن الفريقين وشارك التشكيلة.</value></data>
++  <data name="Home_EmptyHint" xml:space="preserve"><value>مشاركة التشكيلة قادمة في الإصدارات المقبلة.</value></data>
++  <data name="Home_CreateMatch" xml:space="preserve"><value>إنشاء مباراة</value></data>
++  <data name="Home_Players" xml:space="preserve"><value>لاعبيّ</value></data>
++  <data name="Home_NextMatch" xml:space="preserve"><value>المباراة القادمة</value></data>
++  <data name="Home_MatchDate" xml:space="preserve"><value>{0} الساعة {1}</value></data>
++  <data name="Home_MatchFormat" xml:space="preserve"><value>{0} ضد {0}</value></data>
++  <data name="Home_SeeMatch" xml:space="preserve"><value>عرض المباراة</value></data>
++  <data name="Home_Greeting" xml:space="preserve"><value>مرحبًا {0}</value></data>
++  <data name="Home_ProfileTitle" xml:space="preserve"><value>أنشئ ملفك الشخصي</value></data>
++  <data name="Home_ProfileHint" xml:space="preserve"><value>يكفي اسم مستعار، بدون حساب.</value></data>
++  <data name="Profile_Title" xml:space="preserve"><value>ملفي الشخصي</value></data>
++  <data name="Profile_Intro" xml:space="preserve"><value>الاسم المستعار وحده مطلوب. يبقى ملفك على هذا الجهاز.</value></data>
++  <data name="Profile_Nickname" xml:space="preserve"><value>الاسم أو اللقب</value></data>
++  <data name="Profile_NicknameRequired" xml:space="preserve"><value>أدخل اسمك أو لقبًا.</value></data>
++  <data name="Profile_Sport" xml:space="preserve"><value>الرياضة الافتراضية</value></data>
++  <data name="Profile_Position" xml:space="preserve"><value>المركز المفضل (اختياري)</value></data>
++  <data name="Profile_NoPosition" xml:space="preserve"><value>بدون تفضيل</value></data>
++  <data name="Profile_Create" xml:space="preserve"><value>إنشاء ملفي</value></data>
++  <data name="Profile_Save" xml:space="preserve"><value>حفظ</value></data>
++  <data name="Profile_Saved" xml:space="preserve"><value>تم حفظ الملف الشخصي.</value></data>
++  <data name="Profile_SaveFailed" xml:space="preserve"><value>تعذّر حفظ ملفك الشخصي. أعد المحاولة.</value></data>
++  <data name="Profile_MoreHint" xml:space="preserve"><value>لقبك ورياضتك ومركزك المفضل.</value></data>
++  <data name="Profile_Open" xml:space="preserve"><value>فتح ملفي الشخصي</value></data>
++  <data name="Storage_Unavailable" xml:space="preserve"><value>تعذّر الوصول إلى البيانات على هذا الجهاز. تأكد أن المتصفح يسمح بالتخزين ثم أعد تحميل التطبيق.</value></data>
++  <data name="Sport_football" xml:space="preserve"><value>كرة القدم</value></data>
++  <data name="Sport_futsal" xml:space="preserve"><value>كرة الصالات</value></data>
++  <data name="Sport_basketball" xml:space="preserve"><value>كرة السلة</value></data>
++  <data name="Sport_handball" xml:space="preserve"><value>كرة اليد</value></data>
++  <data name="Sport_volleyball" xml:space="preserve"><value>الكرة الطائرة</value></data>
++  <data name="Position_football_goalkeeper" xml:space="preserve"><value>حارس المرمى</value></data>
++  <data name="Position_football_defender" xml:space="preserve"><value>مدافع</value></data>
++  <data name="Position_football_centre_back" xml:space="preserve"><value>قلب دفاع</value></data>
++  <data name="Position_football_left_back" xml:space="preserve"><value>ظهير أيسر</value></data>
++  <data name="Position_football_right_back" xml:space="preserve"><value>ظهير أيمن</value></data>
++  <data name="Position_football_midfielder" xml:space="preserve"><value>لاعب وسط</value></data>
++  <data name="Position_football_defensive_midfielder" xml:space="preserve"><value>وسط مدافع</value></data>
++  <data name="Position_football_central_midfielder" xml:space="preserve"><value>وسط ميدان</value></data>
++  <data name="Position_football_attacking_midfielder" xml:space="preserve"><value>وسط مهاجم</value></data>
++  <data name="Position_football_left_midfielder" xml:space="preserve"><value>وسط أيسر</value></data>
++  <data name="Position_football_right_midfielder" xml:space="preserve"><value>وسط أيمن</value></data>
++  <data name="Position_football_forward" xml:space="preserve"><value>مهاجم</value></data>
++  <data name="Position_football_striker" xml:space="preserve"><value>رأس حربة</value></data>
++  <data name="Position_football_left_winger" xml:space="preserve"><value>جناح أيسر</value></data>
++  <data name="Position_football_right_winger" xml:space="preserve"><value>جناح أيمن</value></data>
++  <data name="Position_futsal_goalkeeper" xml:space="preserve"><value>حارس المرمى</value></data>
++  <data name="Position_futsal_defender" xml:space="preserve"><value>مدافع</value></data>
++  <data name="Position_futsal_winger" xml:space="preserve"><value>جناح</value></data>
++  <data name="Position_futsal_pivot" xml:space="preserve"><value>لاعب ارتكاز</value></data>
++  <data name="Position_basketball_guard" xml:space="preserve"><value>لاعب خلفي</value></data>
++  <data name="Position_basketball_forward" xml:space="preserve"><value>لاعب أمامي</value></data>
++  <data name="Position_basketball_center" xml:space="preserve"><value>لاعب مركز</value></data>
++  <data name="Position_handball_goalkeeper" xml:space="preserve"><value>حارس المرمى</value></data>
++  <data name="Position_handball_winger" xml:space="preserve"><value>جناح</value></data>
++  <data name="Position_handball_back" xml:space="preserve"><value>لاعب خلفي</value></data>
++  <data name="Position_handball_pivot" xml:space="preserve"><value>لاعب ارتكاز</value></data>
++  <data name="Position_volleyball_setter" xml:space="preserve"><value>مُعِدّ</value></data>
++  <data name="Position_volleyball_outside" xml:space="preserve"><value>مهاجم خارجي</value></data>
++  <data name="Position_volleyball_opposite" xml:space="preserve"><value>مهاجم معاكس</value></data>
++  <data name="Position_volleyball_middle" xml:space="preserve"><value>لاعب وسط</value></data>
++  <data name="Position_volleyball_libero" xml:space="preserve"><value>ليبرو</value></data>
++  <data name="PositionShort_football_goalkeeper" xml:space="preserve"><value>GK</value></data>
++  <data name="PositionShort_football_defender" xml:space="preserve"><value>DEF</value></data>
++  <data name="PositionShort_football_centre_back" xml:space="preserve"><value>CB</value></data>
++  <data name="PositionShort_football_left_back" xml:space="preserve"><value>LB</value></data>
++  <data name="PositionShort_football_right_back" xml:space="preserve"><value>RB</value></data>
++  <data name="PositionShort_football_midfielder" xml:space="preserve"><value>MID</value></data>
++  <data name="PositionShort_football_defensive_midfielder" xml:space="preserve"><value>DM</value></data>
++  <data name="PositionShort_football_central_midfielder" xml:space="preserve"><value>CM</value></data>
++  <data name="PositionShort_football_attacking_midfielder" xml:space="preserve"><value>AM</value></data>
++  <data name="PositionShort_football_left_midfielder" xml:space="preserve"><value>LM</value></data>
++  <data name="PositionShort_football_right_midfielder" xml:space="preserve"><value>RM</value></data>
++  <data name="PositionShort_football_forward" xml:space="preserve"><value>FWD</value></data>
++  <data name="PositionShort_football_striker" xml:space="preserve"><value>ST</value></data>
++  <data name="PositionShort_football_left_winger" xml:space="preserve"><value>LW</value></data>
++  <data name="PositionShort_football_right_winger" xml:space="preserve"><value>RW</value></data>
++  <data name="Match_Title" xml:space="preserve"><value>مباراة</value></data>
++  <data name="Match_NewTitle" xml:space="preserve"><value>مباراة جديدة</value></data>
++  <data name="Match_EditTitle" xml:space="preserve"><value>تعديل المباراة</value></data>
++  <data name="Match_DuplicateTitle" xml:space="preserve"><value>نسخ المباراة</value></data>
++  <data name="Match_Date" xml:space="preserve"><value>التاريخ</value></data>
++  <data name="Match_Time" xml:space="preserve"><value>الوقت</value></data>
++  <data name="Match_Sport" xml:space="preserve"><value>الرياضة</value></data>
++  <data name="Match_Format" xml:space="preserve"><value>عدد اللاعبين في كل فريق</value></data>
++  <data name="Match_Duration" xml:space="preserve"><value>المدة (بالدقائق)</value></data>
++  <data name="Match_Location" xml:space="preserve"><value>المكان (اختياري)</value></data>
++  <data name="Match_Notes" xml:space="preserve"><value>ملاحظات (اختياري)</value></data>
++  <data name="Match_LocationLabel" xml:space="preserve"><value>المكان</value></data>
++  <data name="Match_NotesLabel" xml:space="preserve"><value>ملاحظات</value></data>
++  <data name="Match_DateRequired" xml:space="preserve"><value>أدخل تاريخًا صحيحًا.</value></data>
++  <data name="Match_TimeRequired" xml:space="preserve"><value>أدخل الوقت.</value></data>
++  <data name="Match_FormatInvalid" xml:space="preserve"><value>أدخل عدد لاعبين من {0} إلى {1}.</value></data>
++  <data name="Match_DurationInvalid" xml:space="preserve"><value>أدخل مدة من {0} إلى {1} دقيقة.</value></data>
++  <data name="Match_PastDate" xml:space="preserve"><value>هذا التاريخ مضى.</value></data>
++  <data name="Match_Create" xml:space="preserve"><value>إنشاء المباراة</value></data>
++  <data name="Match_SaveFailed" xml:space="preserve"><value>فشل الحفظ. أعد المحاولة.</value></data>
++  <data name="Match_StatusPlanned" xml:space="preserve"><value>مخططة</value></data>
++  <data name="Match_StatusFinished" xml:space="preserve"><value>منتهية</value></data>
++  <data name="Match_StatusCancelled" xml:space="preserve"><value>ملغاة</value></data>
++  <data name="Match_FormatLocked" xml:space="preserve"><value>لا يمكن تغيير الرياضة ونظام المباراة بعد انتهائها.</value></data>
++  <data name="Match_DurationValue" xml:space="preserve"><value>{0} د</value></data>
++  <data name="Match_Edit" xml:space="preserve"><value>تعديل</value></data>
++  <data name="Match_Duplicate" xml:space="preserve"><value>نسخ</value></data>
++  <data name="Match_Delete" xml:space="preserve"><value>حذف</value></data>
++  <data name="Match_DeleteConfirm" xml:space="preserve"><value>حذف هذه المباراة؟ ستختفي من قوائمك.</value></data>
++  <data name="Match_DeleteYes" xml:space="preserve"><value>نعم، احذف</value></data>
++  <data name="Match_Cancel" xml:space="preserve"><value>إلغاء</value></data>
++  <data name="Match_DeleteFailed" xml:space="preserve"><value>فشل الحذف. أعد المحاولة.</value></data>
++  <data name="Match_NotFound" xml:space="preserve"><value>تعذّر العثور على هذه المباراة.</value></data>
++  <data name="Match_Back" xml:space="preserve"><value>العودة إلى المباريات</value></data>
++  <data name="Matches_Title" xml:space="preserve"><value>المباريات</value></data>
++  <data name="Matches_Upcoming" xml:space="preserve"><value>القادمة ({0})</value></data>
++  <data name="Matches_Past" xml:space="preserve"><value>السابقة ({0})</value></data>
++  <data name="Matches_Filter" xml:space="preserve"><value>المباريات المعروضة</value></data>
++  <data name="Matches_Empty" xml:space="preserve"><value>لا توجد مباريات حتى الآن.</value></data>
++  <data name="Matches_NoUpcoming" xml:space="preserve"><value>لا توجد مباريات قادمة.</value></data>
++  <data name="Matches_NoPast" xml:space="preserve"><value>لا توجد مباريات سابقة.</value></data>
++  <data name="Matches_SearchPlayer" xml:space="preserve"><value>اسم لاعب</value></data>
++  <data name="Matches_SearchDate" xml:space="preserve"><value>تاريخ المباراة</value></data>
++  <data name="Matches_ClearSearch" xml:space="preserve"><value>مسح البحث</value></data>
++  <data name="Matches_Found" xml:space="preserve"><value>المباريات الموجودة: {0} قادمة، {1} سابقة.</value></data>
++  <data name="Matches_NoResult" xml:space="preserve"><value>لا توجد مباراة مطابقة في هذا التبويب.</value></data>
++  <data name="Matches_ShowUpcoming" xml:space="preserve"><value>عرض النتائج القادمة ({0})</value></data>
++  <data name="Matches_ShowPast" xml:space="preserve"><value>عرض النتائج السابقة ({0})</value></data>
++  <data name="Matches_StatusFilter" xml:space="preserve"><value>تصفية حسب الحالة</value></data>
++  <data name="Matches_AllStatuses" xml:space="preserve"><value>الكل</value></data>
++  <data name="Matches_WithPlayers" xml:space="preserve"><value>مع: {0}</value></data>
++  <data name="Match_Formation" xml:space="preserve"><value>الخطة: {0}</value></data>
++  <data name="Squad_Title" xml:space="preserve"><value>لاعبو المباراة</value></data>
++  <data name="Squad_Choose" xml:space="preserve"><value>اختيار اللاعبين</value></data>
++  <data name="Squad_Count" xml:space="preserve"><value>{0} لاعبين من أصل {1} متوقعين</value></data>
++  <data name="Squad_CountOne" xml:space="preserve"><value>{0} لاعب من أصل {1} متوقعين</value></data>
++  <data name="Squad_Missing" xml:space="preserve"><value>ينقص {0} لاعبين.</value></data>
++  <data name="Squad_MissingOne" xml:space="preserve"><value>ينقص لاعب واحد.</value></data>
++  <data name="Squad_Extra" xml:space="preserve"><value>{0} لاعبين زيادة عن المتوقع.</value></data>
++  <data name="Squad_ExtraOne" xml:space="preserve"><value>لاعب واحد زيادة عن المتوقع.</value></data>
++  <data name="Squad_Complete" xml:space="preserve"><value>العدد مكتمل.</value></data>
++  <data name="Squad_Search" xml:space="preserve"><value>ابحث عن لاعب أو أضفه</value></data>
++  <data name="Squad_QuickAdd" xml:space="preserve"><value>إضافة «{0}»</value></data>
++  <data name="Squad_Added" xml:space="preserve"><value>تمت إضافة {0} إلى المباراة وإلى قائمة اللاعبين.</value></data>
++  <data name="Squad_Duplicate" xml:space="preserve"><value>يوجد لاعب بهذا الاسم. يمكنك مع ذلك إضافة لاعب آخر.</value></data>
++  <data name="Squad_DuplicateArchived" xml:space="preserve"><value>يوجد لاعب مؤرشف بهذا الاسم. يمكنك إعادة تفعيله من «اللاعبون» أو إضافة لاعب آخر.</value></data>
++  <data name="Squad_Archived" xml:space="preserve"><value>مؤرشف</value></data>
++  <data name="Squad_Empty" xml:space="preserve"><value>قائمة لاعبيك فارغة. اكتب اسمًا أعلاه لإضافة أول لاعب.</value></data>
++  <data name="Squad_AutoSave" xml:space="preserve"><value>يُحفظ الاختيار تلقائيًا.</value></data>
++  <data name="Squad_Done" xml:space="preserve"><value>تم</value></data>
++  <data name="Squad_SaveFailed" xml:space="preserve"><value>فشل الحفظ. أعد المحاولة.</value></data>
++  <data name="Teams_Title" xml:space="preserve"><value>الفريقان</value></data>
++  <data name="Teams_Compose" xml:space="preserve"><value>تكوين الفريقين</value></data>
++  <data name="Teams_DefaultA" xml:space="preserve"><value>الفريق أ</value></data>
++  <data name="Teams_DefaultB" xml:space="preserve"><value>الفريق ب</value></data>
++  <data name="Teams_Count" xml:space="preserve"><value>اللاعبون: {0}</value></data>
++  <data name="Teams_Unassigned" xml:space="preserve"><value>غير موزعين ({0})</value></data>
++  <data name="Teams_UnassignedList" xml:space="preserve"><value>غير موزعين: {0}</value></data>
++  <data name="Teams_AllAssigned" xml:space="preserve"><value>تم توزيع جميع اللاعبين.</value></data>
++  <data name="Teams_Empty" xml:space="preserve"><value>لا يوجد لاعبون في هذا الفريق.</value></data>
++  <data name="Teams_Unbalanced" xml:space="preserve"><value>فرق {0} لاعبين بين الفريقين.</value></data>
++  <data name="Teams_ToggleLabel" xml:space="preserve"><value>{0}: {1}</value></data>
++  <data name="Teams_Moved" xml:space="preserve"><value>{0} في «{1}».</value></data>
++  <data name="Teams_Removed" xml:space="preserve"><value>{0} لم يعد موزعًا.</value></data>
++  <data name="Teams_Settings" xml:space="preserve"><value>الاسم واللون</value></data>
++  <data name="Teams_Name" xml:space="preserve"><value>اسم الفريق</value></data>
++  <data name="Teams_Color" xml:space="preserve"><value>اللون: {0}</value></data>
++  <data name="Teams_NoPlayers" xml:space="preserve"><value>اختر لاعبي المباراة أولًا.</value></data>
++  <data name="Teams_AutoSave" xml:space="preserve"><value>المس أ أو ب لوضع لاعب، والمسه مجددًا لإزالته. يُحفظ كل شيء تلقائيًا.</value></data>
++  <data name="Teams_SaveFailed" xml:space="preserve"><value>فشل الحفظ. أعد المحاولة.</value></data>
++  <data name="Pitch_Title" xml:space="preserve"><value>الملعب</value></data>
++  <data name="Pitch_Open" xml:space="preserve"><value>عرض على الملعب</value></data>
++  <data name="Pitch_Team" xml:space="preserve"><value>الفريق المعروض</value></data>
++  <data name="Pitch_Formation" xml:space="preserve"><value>الخطة</value></data>
++  <data name="Pitch_NoFormation" xml:space="preserve"><value>بدون خطة</value></data>
++  <data name="Pitch_NoKeeper" xml:space="preserve"><value>{0} (بدون حارس)</value></data>
++  <data name="Pitch_NoPresets" xml:space="preserve"><value>لا توجد خطة جاهزة لهذا النظام.</value></data>
++  <data name="Pitch_Tap" xml:space="preserve"><value>المس موضعًا لوضع لاعب أو استبداله.</value></data>
++  <data name="Pitch_Optional" xml:space="preserve"><value>الخطة والمراكز اختيارية. يُحفظ كل شيء تلقائيًا.</value></data>
++  <data name="Pitch_SlotFree" xml:space="preserve"><value>{0}: موضع شاغر</value></data>
++  <data name="Pitch_SlotTaken" xml:space="preserve"><value>{0}: {1}</value></data>
++  <data name="Pitch_Filled" xml:space="preserve"><value>المواضع المشغولة: {0} من {1}</value></data>
++  <data name="Pitch_Choose" xml:space="preserve"><value>اختر: {0}</value></data>
++  <data name="Pitch_Current" xml:space="preserve"><value>حاليًا: {0}</value></data>
++  <data name="Pitch_Remove" xml:space="preserve"><value>إزالة من الملعب</value></data>
++  <data name="Pitch_Bench" xml:space="preserve"><value>خارج الملعب</value></data>
++  <data name="Pitch_BenchCount" xml:space="preserve"><value>خارج الملعب ({0})</value></data>
++  <data name="Pitch_OnPitch" xml:space="preserve"><value>موجود على الملعب</value></data>
++  <data name="Pitch_Unassigned" xml:space="preserve"><value>غير موزعين (سينضمون إلى الفريق)</value></data>
++  <data name="Pitch_NoCandidate" xml:space="preserve"><value>لا يوجد لاعب آخر متاح.</value></data>
++  <data name="Pitch_EveryonePlaced" xml:space="preserve"><value>كل الفريق على الملعب.</value></data>
++  <data name="Pitch_Positions" xml:space="preserve"><value>المراكز</value></data>
++  <data name="Share_Open" xml:space="preserve"><value>مشاركة</value></data>
++  <data name="Share_Title" xml:space="preserve"><value>مشاركة التشكيلة</value></data>
++  <data name="Share_TextTitle" xml:space="preserve"><value>الرسالة</value></data>
++  <data name="Share_ImageTitle" xml:space="preserve"><value>الصورة</value></data>
++  <data name="Share_Text" xml:space="preserve"><value>مشاركة النص</value></data>
++  <data name="Share_Copy" xml:space="preserve"><value>نسخ النص</value></data>
++  <data name="Share_Copied" xml:space="preserve"><value>تم نسخ النص. الصقه في محادثتك.</value></data>
++  <data name="Share_CopyFailed" xml:space="preserve"><value>فشل النسخ. حدّد الرسالة أعلاه لنسخها.</value></data>
++  <data name="Share_TextFailed" xml:space="preserve"><value>فشلت المشاركة. استخدم «نسخ النص».</value></data>
++  <data name="Share_Image" xml:space="preserve"><value>مشاركة الصورة</value></data>
++  <data name="Share_Download" xml:space="preserve"><value>تنزيل الصورة</value></data>
++  <data name="Share_ImagePreparing" xml:space="preserve"><value>جارٍ تجهيز الصورة…</value></data>
++  <data name="Share_ImageFailed" xml:space="preserve"><value>تعذّر إنشاء الصورة. تبقى الرسالة متاحة.</value></data>
++  <data name="Share_ImageShareFailed" xml:space="preserve"><value>فشلت المشاركة. نزّل الصورة ثم أرسلها.</value></data>
++  <data name="Share_ImageAlt" xml:space="preserve"><value>صورة التشكيلة؛ محتواها هو محتوى الرسالة.</value></data>
++  <data name="Share_NotComposed" xml:space="preserve"><value>لم يتم تكوين الفريقين بعد: تظهر قائمة اللاعبين فقط.</value></data>
++  <data name="Share_Privacy" xml:space="preserve"><value>لا تُشارك المستويات والتقييمات أبدًا.</value></data>
++  <data name="Share_Heading" xml:space="preserve"><value>مباراة {0}</value></data>
++  <data name="Share_Details" xml:space="preserve"><value>{0} · {1}</value></data>
++  <data name="Share_Substitutes" xml:space="preserve"><value>الاحتياط:</value></data>
++  <data name="Share_OtherPlayers" xml:space="preserve"><value>وفي الفريق أيضًا:</value></data>
++  <data name="Share_Unassigned" xml:space="preserve"><value>غير موزعين:</value></data>
++  <data name="Share_Players" xml:space="preserve"><value>اللاعبون</value></data>
++  <data name="Color_blue" xml:space="preserve"><value>أزرق</value></data>
++  <data name="Color_red" xml:space="preserve"><value>أحمر</value></data>
++  <data name="Color_green" xml:space="preserve"><value>أخضر</value></data>
++  <data name="Color_yellow" xml:space="preserve"><value>أصفر</value></data>
++  <data name="Color_orange" xml:space="preserve"><value>برتقالي</value></data>
++  <data name="Color_purple" xml:space="preserve"><value>بنفسجي</value></data>
++  <data name="Color_white" xml:space="preserve"><value>أبيض</value></data>
++  <data name="Color_black" xml:space="preserve"><value>أسود</value></data>
++  <data name="Teams_Suggest" xml:space="preserve"><value>اقتراح فريقين متوازنين</value></data>
++  <data name="Suggest_Title" xml:space="preserve"><value>الفريقان المقترحان</value></data>
++  <data name="Suggest_NotSaved" xml:space="preserve"><value>لا يُحفظ شيء حتى تطبّق الاقتراح.</value></data>
++  <data name="Suggest_KeepsCurrent" xml:space="preserve"><value>لا تتغير تشكيلتك الحالية حتى تطبّق الاقتراح.</value></data>
++  <data name="Suggest_NoLevel" xml:space="preserve"><value>المستوى غير محدد، يُحتسب {0} افتراضيًا: {1}.</value></data>
++  <data name="Suggest_LevelDefault" xml:space="preserve"><value>مستوى {0} افتراضيًا</value></data>
++  <data name="Suggest_TeamTotals" xml:space="preserve"><value>اللاعبون: {0} · المستوى: {1}</value></data>
++  <data name="Suggest_Gap" xml:space="preserve"><value>فارق المستوى: {0}، وهو أصغر فارق ممكن.</value></data>
++  <data name="Suggest_Grouped" xml:space="preserve"><value>لاعبو المركز نفسه جميعهم في الفريق نفسه لعدم وجود خيار أفضل: {0}.</value></data>
++  <data name="Suggest_Apply" xml:space="preserve"><value>تطبيق</value></data>
++  <data name="Suggest_Another" xml:space="preserve"><value>اقتراح آخر</value></data>
++  <data name="Suggest_OnlyOne" xml:space="preserve"><value>لا يوجد توزيع آخر مكافئ.</value></data>
++  <data name="Suggest_Recompute" xml:space="preserve"><value>إعادة الحساب</value></data>
++  <data name="Suggest_Stale" xml:space="preserve"><value>تغيّرت القفول: أعد الحساب.</value></data>
++  <data name="Suggest_TooManyLocked" xml:space="preserve"><value>عدد اللاعبين المقفلين في «{0}» كبير جدًا: {1} كحد أقصى. ارفع قفلًا.</value></data>
++  <data name="Suggest_LockHint" xml:space="preserve"><value>لتثبيت فريق لاعب، المس أ أو ب في سطره. المس مجددًا لرفع القفل.</value></data>
++  <data name="Suggest_LockLabel" xml:space="preserve"><value>قفل {0} في «{1}»</value></data>
++  <data name="Suggest_LockedAnnouncement" xml:space="preserve"><value>{0} مقفل في {1}.</value></data>
++  <data name="Suggest_Unlocked" xml:space="preserve"><value>{0} لم يعد مقفلًا.</value></data>
++  <data name="Suggest_NewProposal" xml:space="preserve"><value>اقتراح جديد. فارق المستوى: {0}.</value></data>
++  <data name="Suggest_TooFew" xml:space="preserve"><value>يلزم لاعبان على الأقل لاقتراح فريقين.</value></data>
++  <data name="Suggest_ApplyFailed" xml:space="preserve"><value>فشل التطبيق. تحقق من التشكيلة ثم أعد المحاولة.</value></data>
++  <data name="Suggest_SquadChanged" xml:space="preserve"><value>تغيّر لاعبو المباراة: إليك اقتراح جديد.</value></data>
++  <data name="Players_Title" xml:space="preserve"><value>اللاعبون</value></data>
++  <data name="Players_Empty" xml:space="preserve"><value>قائمة لاعبيك فارغة. يكفي اسم أول أو لقب لإضافة لاعب.</value></data>
++  <data name="Players_Me" xml:space="preserve"><value>أنا</value></data>
++  <data name="Players_Add" xml:space="preserve"><value>إضافة لاعب</value></data>
++  <data name="Players_Search" xml:space="preserve"><value>البحث بالاسم</value></data>
++  <data name="Players_Filter" xml:space="preserve"><value>اللاعبون المعروضون</value></data>
++  <data name="Players_Active" xml:space="preserve"><value>النشطون ({0})</value></data>
++  <data name="Players_Archived" xml:space="preserve"><value>المؤرشفون ({0})</value></data>
++  <data name="Players_Count" xml:space="preserve"><value>اللاعبون المعروضون: {0}</value></data>
++  <data name="Players_NoMatch" xml:space="preserve"><value>لا يوجد لاعب مطابق لهذا البحث.</value></data>
++  <data name="Players_NoneInList" xml:space="preserve"><value>لا يوجد لاعبون في هذه القائمة.</value></data>
++  <data name="Players_LevelShort" xml:space="preserve"><value>مستوى {0}</value></data>
++  <data name="Player_NewTitle" xml:space="preserve"><value>لاعب جديد</value></data>
++  <data name="Player_EditTitle" xml:space="preserve"><value>بطاقة اللاعب</value></data>
++  <data name="Player_Name" xml:space="preserve"><value>الاسم الأول أو اللقب</value></data>
++  <data name="Player_NameRequired" xml:space="preserve"><value>أدخل اسمًا أول أو لقبًا.</value></data>
++  <data name="Player_Duplicate" xml:space="preserve"><value>يوجد لاعب بهذا الاسم. يمكنك مع ذلك حفظه.</value></data>
++  <data name="Player_Position" xml:space="preserve"><value>المركز المفضل ({0}، اختياري)</value></data>
++  <data name="Player_Level" xml:space="preserve"><value>المستوى المقدَّر، من {0} إلى {1} (اختياري)</value></data>
++  <data name="Player_NoLevel" xml:space="preserve"><value>غير محدد</value></data>
++  <data name="Player_LevelHint" xml:space="preserve"><value>1 = مبتدئ، 5 = قوي جدًا.</value></data>
++  <data name="Player_Add" xml:space="preserve"><value>إضافة</value></data>
++  <data name="Player_SaveFailed" xml:space="preserve"><value>فشل الحفظ. أعد المحاولة.</value></data>
++  <data name="Player_Archive" xml:space="preserve"><value>أرشفة هذا اللاعب</value></data>
++  <data name="Player_ArchiveHint" xml:space="preserve"><value>لا يُقترح اللاعب المؤرشف في الاختيارات، لكنه يبقى في السجل.</value></data>
++  <data name="Player_Restore" xml:space="preserve"><value>إعادة تفعيل هذا اللاعب</value></data>
++  <data name="Player_RestoreHint" xml:space="preserve"><value>هذا اللاعب مؤرشف: لم يعد يُقترح في الاختيارات.</value></data>
++  <data name="Player_MeHint" xml:space="preserve"><value>هذا أنت: اسمك ومركزك من ملفك الشخصي.</value></data>
++  <data name="Player_NotFound" xml:space="preserve"><value>تعذّر العثور على هذا اللاعب.</value></data>
++  <data name="Player_Back" xml:space="preserve"><value>العودة إلى اللاعبين</value></data>
++  <data name="More_Title" xml:space="preserve"><value>المزيد</value></data>
++  <data name="Language_Label" xml:space="preserve"><value>اللغة</value></data>
++  <data name="Theme_Label" xml:space="preserve"><value>المظهر</value></data>
++  <data name="Theme_Auto" xml:space="preserve"><value>تلقائي</value></data>
++  <data name="Theme_Light" xml:space="preserve"><value>فاتح</value></data>
++  <data name="Theme_Dark" xml:space="preserve"><value>داكن</value></data>
++  <data name="About_Title" xml:space="preserve"><value>حول التطبيق</value></data>
++  <data name="About_Version" xml:space="preserve"><value>الإصدار</value></data>
++  <data name="About_Storage" xml:space="preserve"><value>تُحفظ بياناتك على هذا الجهاز.</value></data>
++  <data name="WhatsNew_Title" xml:space="preserve"><value>الجديد</value></data>
++  <data name="WhatsNew_Empty" xml:space="preserve"><value>لا يوجد جديد للعرض حاليًا.</value></data>
++  <data name="WhatsNew_Current" xml:space="preserve"><value>الإصدار المثبّت</value></data>
++  <data name="WhatsNew_Banner" xml:space="preserve"><value>تم تحديث AlFariq (الإصدار {0}).</value></data>
++  <data name="WhatsNew_See" xml:space="preserve"><value>عرض الجديد</value></data>
++  <data name="WhatsNew_Dismiss" xml:space="preserve"><value>إغلاق</value></data>
++  <data name="Changelog_Added" xml:space="preserve"><value>جديد</value></data>
++  <data name="Changelog_Changed" xml:space="preserve"><value>تحسينات</value></data>
++  <data name="Changelog_Fixed" xml:space="preserve"><value>إصلاحات</value></data>
++  <data name="NotFound_Title" xml:space="preserve"><value>الصفحة غير موجودة</value></data>
++  <data name="NotFound_Message" xml:space="preserve"><value>هذه الصفحة غير موجودة.</value></data>
++  <data name="NotFound_Back" xml:space="preserve"><value>العودة إلى الرئيسية</value></data>
++  <data name="Loading_Message" xml:space="preserve"><value>جارٍ التحميل...</value></data>
++  <data name="Result_Title" xml:space="preserve"><value>النتيجة</value></data>
++  <data name="Result_Enter" xml:space="preserve"><value>إدخال النتيجة</value></data>
++  <data name="Result_Edit" xml:space="preserve"><value>تعديل النتيجة</value></data>
++  <data name="Result_NotEntered" xml:space="preserve"><value>لم تُدخل النتيجة بعد.</value></data>
++  <data name="Result_Winner" xml:space="preserve"><value>الفوز: {0}</value></data>
++  <data name="Result_Draw" xml:space="preserve"><value>تعادل</value></data>
++  <data name="Result_Updated" xml:space="preserve"><value>آخر تعديل في {0} الساعة {1}.</value></data>
++  <data name="Result_ScorersTitle" xml:space="preserve"><value>المسجلون وصانعو الأهداف</value></data>
++  <data name="Result_GoalsCount" xml:space="preserve"><value>{0} أهداف</value></data>
++  <data name="Result_GoalsCountOne" xml:space="preserve"><value>هدف واحد</value></data>
++  <data name="Result_AssistsCount" xml:space="preserve"><value>{0} تمريرات حاسمة</value></data>
++  <data name="Result_AssistsCountOne" xml:space="preserve"><value>تمريرة حاسمة واحدة</value></data>
++  <data name="Result_ScoreOf" xml:space="preserve"><value>النتيجة: {0}</value></data>
++  <data name="Result_Less" xml:space="preserve"><value>{0}، أقل بواحد</value></data>
++  <data name="Result_More" xml:space="preserve"><value>{0}، أكثر بواحد</value></data>
++  <data name="Result_NotStarted" xml:space="preserve"><value>لم تبدأ هذه المباراة بعد.</value></data>
++  <data name="Result_Scorers" xml:space="preserve"><value>المسجلون وصانعو الأهداف (اختياري)</value></data>
++  <data name="Result_Goals" xml:space="preserve"><value>الأهداف</value></data>
++  <data name="Result_Assists" xml:space="preserve"><value>التمريرات الحاسمة</value></data>
++  <data name="Result_StatOf" xml:space="preserve"><value>{0}: {1}</value></data>
++  <data name="Result_NoTeams" xml:space="preserve"><value>وزّع اللاعبين على الفريقين أولًا لتحديد المسجلين.</value></data>
++  <data name="Result_Unlisted" xml:space="preserve"><value>بدون فريق، لذلك غير مدرجين: {0}</value></data>
++  <data name="Result_Mismatch" xml:space="preserve"><value>{0}: {1} أهداف منسوبة للاعبين مقابل نتيجة {2}.</value></data>
++  <data name="Result_MismatchOne" xml:space="preserve"><value>{0}: هدف واحد منسوب للاعبين مقابل نتيجة {1}.</value></data>
++  <data name="Result_Save" xml:space="preserve"><value>اعتماد النتيجة</value></data>
++  <data name="Result_SaveChanges" xml:space="preserve"><value>حفظ التعديلات</value></data>
++  <data name="Result_SaveHint" xml:space="preserve"><value>لا يُحفظ شيء قبل الاعتماد. تصبح المباراة حينها «منتهية» وتبقى قابلة للتعديل.</value></data>
++  <data name="Result_SaveFailed" xml:space="preserve"><value>فشل الحفظ. أعد المحاولة.</value></data>
++  <data name="Result_Back" xml:space="preserve"><value>العودة إلى المباراة</value></data>
++  <data name="Result_Clear" xml:space="preserve"><value>مسح النتيجة</value></data>
++  <data name="Result_ClearConfirm" xml:space="preserve"><value>مسح النتيجة والمسجلين؟ تعود المباراة «مخططة».</value></data>
++  <data name="Result_ClearYes" xml:space="preserve"><value>نعم، امسح</value></data>
++  <data name="Result_ClearNo" xml:space="preserve"><value>الإبقاء على النتيجة</value></data>
++  <data name="Result_Cancelled" xml:space="preserve"><value>هذه المباراة ملغاة: أعدها لإدخال نتيجة.</value></data>
++  <data name="Cancel_Match" xml:space="preserve"><value>إلغاء المباراة</value></data>
++  <data name="Cancel_Explain" xml:space="preserve"><value>تبقى المباراة في قوائمك وعليها علامة «ملغاة». يمكنك إعادتها.</value></data>
++  <data name="Cancel_Reason" xml:space="preserve"><value>السبب (اختياري)</value></data>
++  <data name="Cancel_ReasonValue" xml:space="preserve"><value>السبب: {0}</value></data>
++  <data name="Cancel_Confirm" xml:space="preserve"><value>تأكيد الإلغاء</value></data>
++  <data name="Cancel_Keep" xml:space="preserve"><value>الإبقاء على المباراة</value></data>
++  <data name="Cancel_Restore" xml:space="preserve"><value>إعادة المباراة</value></data>
++  <data name="Stats_Title" xml:space="preserve"><value>الإحصائيات</value></data>
++  <data name="Stats_PlayerTitle" xml:space="preserve"><value>إحصائيات اللاعب</value></data>
++  <data name="Stats_Empty" xml:space="preserve"><value>تظهر الإحصائيات بمجرد أن تكون لمباراة نتيجة.</value></data>
++  <data name="Stats_SeeMatches" xml:space="preserve"><value>عرض المباريات</value></data>
++  <data name="Stats_SeePlayer" xml:space="preserve"><value>عرض إحصائياته</value></data>
++  <data name="Stats_SeeSheet" xml:space="preserve"><value>عرض بطاقة اللاعب</value></data>
++  <data name="Stats_Back" xml:space="preserve"><value>عرض الترتيب</value></data>
++  <data name="Stats_Period" xml:space="preserve"><value>الفترة</value></data>
++  <data name="Stats_PeriodAll" xml:space="preserve"><value>منذ البداية</value></data>
++  <data name="Stats_PeriodMonth" xml:space="preserve"><value>هذا الشهر</value></data>
++  <data name="Stats_PeriodSeason" xml:space="preserve"><value>هذا الموسم</value></data>
++  <data name="Stats_PeriodCustom" xml:space="preserve"><value>تواريخ مخصصة</value></data>
++  <data name="Stats_From" xml:space="preserve"><value>من</value></data>
++  <data name="Stats_To" xml:space="preserve"><value>إلى</value></data>
++  <data name="Stats_PeriodRange" xml:space="preserve"><value>من {0} إلى {1}.</value></data>
++  <data name="Stats_PeriodReversed" xml:space="preserve"><value>تاريخ البداية بعد تاريخ النهاية.</value></data>
++  <data name="Stats_MatchCount" xml:space="preserve"><value>المباريات المنتهية المحتسبة: {0}</value></data>
++  <data name="Stats_WithoutTeams" xml:space="preserve"><value>مباريات منتهية بدون فريقين وغير محتسبة: {0}. كوّن فريقيها لإدراجها.</value></data>
++  <data name="Stats_Mine" xml:space="preserve"><value>إحصائياتي</value></data>
++  <data name="Stats_NoProfile" xml:space="preserve"><value>أنشئ ملفك الشخصي ثم أضف نفسك إلى مبارياتك لتتابع إحصائياتك.</value></data>
++  <data name="Stats_Played" xml:space="preserve"><value>لعب</value></data>
++  <data name="Stats_Wins" xml:space="preserve"><value>فوز</value></data>
++  <data name="Stats_Draws" xml:space="preserve"><value>تعادل</value></data>
++  <data name="Stats_Losses" xml:space="preserve"><value>خسارة</value></data>
++  <data name="Stats_Goals" xml:space="preserve"><value>أهداف</value></data>
++  <data name="Stats_Assists" xml:space="preserve"><value>تمريرات حاسمة</value></data>
++  <data name="Stats_Attendance" xml:space="preserve"><value>الحضور: {0}% ({1} من {2}).</value></data>
++  <data name="Stats_Ranking" xml:space="preserve"><value>الترتيب</value></data>
++  <data name="Stats_RankBy" xml:space="preserve"><value>الترتيب حسب</value></data>
++  <data name="Stats_NobodyPlayed" xml:space="preserve"><value>لم يلعب أحد مباراة منتهية في هذه الفترة.</value></data>
++  <data name="Stats_NoScorers" xml:space="preserve"><value>لم يُسجَّل أي هدف في هذه الفترة.</value></data>
++  <data name="Stats_RowResults" xml:space="preserve"><value>لعب {0} · فوز {1} · تعادل {2} · خسارة {3}</value></data>
++  <data name="Stats_RowEvents" xml:space="preserve"><value>أهداف {0} · تمريرات {1}</value></data>
++  <data name="Home_Restore" xml:space="preserve"><value>لدي نسخة احتياطية</value></data>
++  <data name="Backup_Title" xml:space="preserve"><value>النسخ الاحتياطي</value></data>
++  <data name="Backup_MoreHint" xml:space="preserve"><value>صدّر بياناتك إلى ملف، أو استعدها.</value></data>
++  <data name="Backup_Open" xml:space="preserve"><value>نسخ احتياطي أو استعادة</value></data>
++  <data name="Backup_Why" xml:space="preserve"><value>تبقى بياناتك في هذا المتصفح. إذا مسح تخزينه، أو إذا غيّرت جهازك، فلا تعيدها إلا نسخة احتياطية في ملف.</value></data>
++  <data name="Backup_ExportTitle" xml:space="preserve"><value>نسخ بياناتي احتياطيًا</value></data>
++  <data name="Backup_Preparing" xml:space="preserve"><value>جارٍ تجهيز الملف…</value></data>
++  <data name="Backup_ExportFailed" xml:space="preserve"><value>تعذّر تجهيز ملف النسخة الاحتياطية. أعد تحميل الصفحة وحاول مجددًا.</value></data>
++  <data name="Backup_Last" xml:space="preserve"><value>آخر نسخة احتياطية: {0} الساعة {1}.</value></data>
++  <data name="Backup_Never" xml:space="preserve"><value>لا توجد نسخة احتياطية حتى الآن.</value></data>
++  <data name="Backup_Content" xml:space="preserve"><value>المباريات: {0} · اللاعبون: {1}</value></data>
++  <data name="Backup_Download" xml:space="preserve"><value>تنزيل الملف</value></data>
++  <data name="Backup_Share" xml:space="preserve"><value>مشاركة الملف</value></data>
++  <data name="Backup_ShareHint" xml:space="preserve"><value>ترسل المشاركة المحتوى نفسه في ملف .txt تقبله تطبيقات أكثر. وتتم استعادته بالطريقة نفسها.</value></data>
++  <data name="Backup_Downloaded" xml:space="preserve"><value>بدأ التنزيل. تأكد من وصول الملف ثم احتفظ بنسخة منه خارج هذا الجهاز.</value></data>
++  <data name="Backup_Shared" xml:space="preserve"><value>تمت مشاركة الملف.</value></data>
++  <data name="Backup_ShareFailed" xml:space="preserve"><value>فشلت المشاركة. نزّل الملف بدلًا من ذلك.</value></data>
++  <data name="Backup_Privacy" xml:space="preserve"><value>يحتوي الملف على أسماء لاعبيك وتفاصيل مبارياتك: لا تسلّمه إلا لأشخاص تثق بهم.</value></data>
++  <data name="Backup_ImportTitle" xml:space="preserve"><value>الاستعادة من ملف</value></data>
++  <data name="Backup_File" xml:space="preserve"><value>ملف النسخة الاحتياطية</value></data>
++  <data name="Backup_Reading" xml:space="preserve"><value>جارٍ قراءة الملف…</value></data>
++  <data name="Backup_Unchanged" xml:space="preserve"><value>لم تتغير بياناتك.</value></data>
++  <data name="Backup_NotABackup" xml:space="preserve"><value>هذا الملف ليس نسخة احتياطية من AlFariq، أو أنه غير مكتمل.</value></data>
++  <data name="Backup_NewerVersion" xml:space="preserve"><value>هذه النسخة الاحتياطية من إصدار أحدث من AlFariq. حدّث التطبيق ثم أعد المحاولة.</value></data>
++  <data name="Backup_Corrupted" xml:space="preserve"><value>هذه النسخة الاحتياطية تالفة أو غير مكتملة.</value></data>
++  <data name="Backup_CorruptedSection" xml:space="preserve"><value>هذه النسخة الاحتياطية تالفة: قائمة «{0}» مفقودة أو غير قابلة للقراءة.</value></data>
++  <data name="Backup_CorruptedItem" xml:space="preserve"><value>هذه النسخة الاحتياطية تالفة: قائمة «{0}»، العنصر رقم {1}.</value></data>
++  <data name="Backup_SectionProfiles" xml:space="preserve"><value>الملفات الشخصية</value></data>
++  <data name="Backup_SectionPlayers" xml:space="preserve"><value>اللاعبون</value></data>
++  <data name="Backup_SectionMatches" xml:space="preserve"><value>المباريات</value></data>
++  <data name="Backup_SectionParticipants" xml:space="preserve"><value>التسجيلات</value></data>
++  <data name="Backup_SectionSides" xml:space="preserve"><value>الفرق</value></data>
++  <data name="Backup_SectionEvents" xml:space="preserve"><value>الأهداف والتمريرات</value></data>
++  <data name="Backup_TooLarge" xml:space="preserve"><value>هذا الملف أكبر من أن يكون نسخة احتياطية من AlFariq (50 ميغابايت كحد أقصى).</value></data>
++  <data name="Backup_ReadFailed" xml:space="preserve"><value>تعذّرت قراءة هذا الملف أو بيانات الجهاز. أعد المحاولة.</value></data>
++  <data name="Backup_ImportFailed" xml:space="preserve"><value>فشل الاستيراد.</value></data>
++  <data name="Backup_Merged" xml:space="preserve"><value>اكتمل الدمج.</value></data>
++  <data name="Backup_Replaced" xml:space="preserve"><value>تم استبدال البيانات ببيانات الملف.</value></data>
++  <data name="Backup_FileTitle" xml:space="preserve"><value>الملف المختار</value></data>
++  <data name="Backup_FileDate" xml:space="preserve"><value>نسخة احتياطية بتاريخ {0} الساعة {1}.</value></data>
++  <data name="Backup_Merge" xml:space="preserve"><value>دمج</value></data>
++  <data name="Backup_MergeHint" xml:space="preserve"><value>يجمع بيانات الجهاز وبيانات الملف.</value></data>
++  <data name="Backup_Added" xml:space="preserve"><value>إضافات الملف — المباريات: {0} · اللاعبون: {1}</value></data>
++  <data name="Backup_TwoProfiles" xml:space="preserve"><value>على الجهاز الملف الشخصي «{0}» وفي الملف الملف الشخصي «{1}». يُحتفظ بملف الجهاز.</value></data>
++  <data name="Backup_OwnerQuestion" xml:space="preserve"><value>من هو «{0}»، صاحب الملف الشخصي في الملف؟</value></data>
++  <data name="Backup_OwnerMe" xml:space="preserve"><value>هو أنا: ربط مبارياته بلاعبي.</value></data>
++  <data name="Backup_OwnerOther" xml:space="preserve"><value>شخص آخر: إضافته كلاعب.</value></data>
++  <data name="Backup_OwnerHint" xml:space="preserve"><value>تحقق جيدًا: بعد الدمج، لا تصحّح إعادة استيراد الملف هذا الاختيار.</value></data>
++  <data name="Backup_OwnerNeeded" xml:space="preserve"><value>أجب عن هذا السؤال لترى ما سيغيّره الدمج.</value></data>
++  <data name="Backup_NoConflict" xml:space="preserve"><value>لا توجد تعارضات.</value></data>
++  <data name="Backup_Conflicts" xml:space="preserve"><value>التعارضات: {0}</value></data>
++  <data name="Backup_ConflictRule" xml:space="preserve"><value>يُحتفظ بالنسخة الأحدث تعديلًا، لكن بطاقة لاعبك الخاصة تبقى لك. وتُحفظ المباراة كاملة مع فريقيها ونتيجتها.</value></data>
++  <data name="Backup_ConflictMatch" xml:space="preserve"><value>مباراة {0} الساعة {1}</value></data>
++  <data name="Backup_ConflictPlayer" xml:space="preserve"><value>اللاعب «{0}»</value></data>
++  <data name="Backup_ConflictProfile" xml:space="preserve"><value>الملف الشخصي «{0}»</value></data>
++  <data name="Backup_KeptDevice" xml:space="preserve"><value>المحفوظ: نسخة الجهاز.</value></data>
++  <data name="Backup_KeptFile" xml:space="preserve"><value>المحفوظ: نسخة الملف.</value></data>
++  <data name="Backup_DeletedOnDevice" xml:space="preserve"><value>محذوف على الجهاز.</value></data>
++  <data name="Backup_DeletedInFile" xml:space="preserve"><value>محذوف في الملف.</value></data>
++  <data name="Backup_MoreConflicts" xml:space="preserve"><value>تعارضات أخرى غير معروضة: {0}</value></data>
++  <data name="Backup_SameNames" xml:space="preserve"><value>لاعبون مضافون يحملون اسم لاعب موجود: {0}. يبقون منفصلين.</value></data>
++  <data name="Backup_Replace" xml:space="preserve"><value>استبدال</value></data>
++  <data name="Backup_ReplaceHint" xml:space="preserve"><value>يمسح بيانات الجهاز ويستبدلها ببيانات الملف.</value></data>
++  <data name="Backup_NoLoss" xml:space="preserve"><value>لن يُفقد شيء.</value></data>
++  <data name="Backup_LostMatches" xml:space="preserve"><value>مباريات الجهاز التي ستُفقد: {0}</value></data>
++  <data name="Backup_LostPlayers" xml:space="preserve"><value>لاعبو الجهاز الذين سيُفقدون: {0}</value></data>
++  <data name="Backup_Overwritten" xml:space="preserve"><value>عناصر الجهاز التي ستُستبدل بنسخة مختلفة: {0}</value></data>
++  <data name="Backup_LostProfile" xml:space="preserve"><value>سيُمسح ملفك الشخصي: الملف لا يحتوي على ملف شخصي.</value></data>
++  <data name="Backup_ProfileReplaced" xml:space="preserve"><value>سيُستبدل ملفك الشخصي بالملف الشخصي الوارد في الملف.</value></data>
++  <data name="Backup_ReplaceConfirm" xml:space="preserve"><value>استبدال بيانات الجهاز؟ لا يمكن التراجع عن هذا الإجراء: عند الشك، انسخ بياناتك احتياطيًا أولًا.</value></data>
++  <data name="Backup_ReplaceYes" xml:space="preserve"><value>نعم، استبدل</value></data>
++  <data name="Backup_ReplaceNo" xml:space="preserve"><value>لا، أبقِ بياناتي</value></data>
++  <data name="Backup_Cancel" xml:space="preserve"><value>عدم استيراد شيء</value></data>
++  <data name="Backup_ReminderTitle" xml:space="preserve"><value>تذكّر النسخ الاحتياطي</value></data>
++  <data name="Backup_ReminderMatches" xml:space="preserve"><value>المباريات المُدخلة منذ آخر نسخة احتياطية: {0}.</value></data>
++  <data name="Backup_ReminderMatchesNever" xml:space="preserve"><value>المباريات المُدخلة: {0}، ولا توجد نسخة احتياطية حتى الآن.</value></data>
++  <data name="Backup_ReminderDays" xml:space="preserve"><value>آخر نسخة احتياطية منذ {0} يومًا، وقد تغيّرت بياناتك منذ ذلك الحين.</value></data>
++  <data name="Backup_ReminderDaysNever" xml:space="preserve"><value>لا توجد نسخة احتياطية رغم أنك تستخدم AlFariq منذ {0} يومًا.</value></data>
++  <data name="Backup_ReminderRisk" xml:space="preserve"><value>إذا مسح المتصفح تخزينه فستضيع هذه البيانات.</value></data>
++  <data name="Backup_ReminderSave" xml:space="preserve"><value>نسخ احتياطي</value></data>
++  <data name="Backup_ReminderLater" xml:space="preserve"><value>لاحقًا</value></data>
++</root>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+new file mode 100644
+index 0000000..026e5e5
+--- /dev/null
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -0,0 +1,474 @@
++<?xml version="1.0" encoding="utf-8"?>
++<root>
++  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
++  <resheader name="version"><value>2.0</value></resheader>
++  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
++  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
++
++  <data name="App_Name" xml:space="preserve"><value>AlFariq</value></data>
++  <data name="App_Tagline" xml:space="preserve"><value>Organise your matches with friends</value></data>
++  <data name="Nav_Home" xml:space="preserve"><value>Home</value></data>
++  <data name="Nav_Matches" xml:space="preserve"><value>Matches</value></data>
++  <data name="Nav_Players" xml:space="preserve"><value>Players</value></data>
++  <data name="Nav_More" xml:space="preserve"><value>More</value></data>
++  <data name="Nav_Label" xml:space="preserve"><value>Main navigation</value></data>
++  <data name="Status_Offline" xml:space="preserve"><value>Offline mode: your data stays on this device.</value></data>
++  <data name="Update_Message" xml:space="preserve"><value>A new version is available.</value></data>
++  <data name="Update_Reload" xml:space="preserve"><value>Reload</value></data>
++  <data name="Update_Later" xml:space="preserve"><value>Later</value></data>
++  <data name="Home_Title" xml:space="preserve"><value>Home</value></data>
++  <data name="Home_Welcome" xml:space="preserve"><value>Welcome to AlFariq</value></data>
++  <data name="Home_EmptyTitle" xml:space="preserve"><value>No matches planned</value></data>
++  <data name="Home_EmptyGuide" xml:space="preserve"><value>With AlFariq, you can set up a match in three steps, even without a connection:</value></data>
++  <data name="Home_StepPlayers" xml:space="preserve"><value>Add your players.</value></data>
++  <data name="Home_StepMatch" xml:space="preserve"><value>Create a match: date, time and format.</value></data>
++  <data name="Home_StepTeams" xml:space="preserve"><value>Pick the teams and share the line-up.</value></data>
++  <data name="Home_EmptyHint" xml:space="preserve"><value>Sharing the line-up is coming in the next versions.</value></data>
++  <data name="Home_CreateMatch" xml:space="preserve"><value>Create a match</value></data>
++  <data name="Home_Players" xml:space="preserve"><value>My players</value></data>
++  <data name="Home_NextMatch" xml:space="preserve"><value>Next match</value></data>
++  <data name="Home_MatchDate" xml:space="preserve"><value>{0} at {1}</value></data>
++  <data name="Home_MatchFormat" xml:space="preserve"><value>{0} vs {0}</value></data>
++  <data name="Home_SeeMatch" xml:space="preserve"><value>View match</value></data>
++  <data name="Home_Greeting" xml:space="preserve"><value>Hello {0}</value></data>
++  <data name="Home_ProfileTitle" xml:space="preserve"><value>Create your profile</value></data>
++  <data name="Home_ProfileHint" xml:space="preserve"><value>A nickname is enough, no account needed.</value></data>
++  <data name="Profile_Title" xml:space="preserve"><value>My profile</value></data>
++  <data name="Profile_Intro" xml:space="preserve"><value>Only the nickname is required. Your profile stays on this device.</value></data>
++  <data name="Profile_Nickname" xml:space="preserve"><value>Name or nickname</value></data>
++  <data name="Profile_NicknameRequired" xml:space="preserve"><value>Enter your name or a nickname.</value></data>
++  <data name="Profile_Sport" xml:space="preserve"><value>Default sport</value></data>
++  <data name="Profile_Position" xml:space="preserve"><value>Preferred position (optional)</value></data>
++  <data name="Profile_NoPosition" xml:space="preserve"><value>No preference</value></data>
++  <data name="Profile_Create" xml:space="preserve"><value>Create my profile</value></data>
++  <data name="Profile_Save" xml:space="preserve"><value>Save</value></data>
++  <data name="Profile_Saved" xml:space="preserve"><value>Profile saved.</value></data>
++  <data name="Profile_SaveFailed" xml:space="preserve"><value>Your profile could not be saved. Try again.</value></data>
++  <data name="Profile_MoreHint" xml:space="preserve"><value>Your nickname, sport and preferred position.</value></data>
++  <data name="Profile_Open" xml:space="preserve"><value>Open my profile</value></data>
++  <data name="Storage_Unavailable" xml:space="preserve"><value>Can't access the data on this device. Check that your browser allows storage, then reload the app.</value></data>
++  <data name="Sport_football" xml:space="preserve"><value>Football</value></data>
++  <data name="Sport_futsal" xml:space="preserve"><value>Futsal</value></data>
++  <data name="Sport_basketball" xml:space="preserve"><value>Basketball</value></data>
++  <data name="Sport_handball" xml:space="preserve"><value>Handball</value></data>
++  <data name="Sport_volleyball" xml:space="preserve"><value>Volleyball</value></data>
++  <data name="Position_football_goalkeeper" xml:space="preserve"><value>Goalkeeper</value></data>
++  <data name="Position_football_defender" xml:space="preserve"><value>Defender</value></data>
++  <data name="Position_football_centre_back" xml:space="preserve"><value>Centre-back</value></data>
++  <data name="Position_football_left_back" xml:space="preserve"><value>Left-back</value></data>
++  <data name="Position_football_right_back" xml:space="preserve"><value>Right-back</value></data>
++  <data name="Position_football_midfielder" xml:space="preserve"><value>Midfielder</value></data>
++  <data name="Position_football_defensive_midfielder" xml:space="preserve"><value>Defensive midfielder</value></data>
++  <data name="Position_football_central_midfielder" xml:space="preserve"><value>Central midfielder</value></data>
++  <data name="Position_football_attacking_midfielder" xml:space="preserve"><value>Attacking midfielder</value></data>
++  <data name="Position_football_left_midfielder" xml:space="preserve"><value>Left midfielder</value></data>
++  <data name="Position_football_right_midfielder" xml:space="preserve"><value>Right midfielder</value></data>
++  <data name="Position_football_forward" xml:space="preserve"><value>Forward</value></data>
++  <data name="Position_football_striker" xml:space="preserve"><value>Striker</value></data>
++  <data name="Position_football_left_winger" xml:space="preserve"><value>Left winger</value></data>
++  <data name="Position_football_right_winger" xml:space="preserve"><value>Right winger</value></data>
++  <data name="Position_futsal_goalkeeper" xml:space="preserve"><value>Goalkeeper</value></data>
++  <data name="Position_futsal_defender" xml:space="preserve"><value>Defender</value></data>
++  <data name="Position_futsal_winger" xml:space="preserve"><value>Winger</value></data>
++  <data name="Position_futsal_pivot" xml:space="preserve"><value>Pivot</value></data>
++  <data name="Position_basketball_guard" xml:space="preserve"><value>Guard</value></data>
++  <data name="Position_basketball_forward" xml:space="preserve"><value>Forward</value></data>
++  <data name="Position_basketball_center" xml:space="preserve"><value>Centre</value></data>
++  <data name="Position_handball_goalkeeper" xml:space="preserve"><value>Goalkeeper</value></data>
++  <data name="Position_handball_winger" xml:space="preserve"><value>Winger</value></data>
++  <data name="Position_handball_back" xml:space="preserve"><value>Back</value></data>
++  <data name="Position_handball_pivot" xml:space="preserve"><value>Pivot</value></data>
++  <data name="Position_volleyball_setter" xml:space="preserve"><value>Setter</value></data>
++  <data name="Position_volleyball_outside" xml:space="preserve"><value>Outside hitter</value></data>
++  <data name="Position_volleyball_opposite" xml:space="preserve"><value>Opposite</value></data>
++  <data name="Position_volleyball_middle" xml:space="preserve"><value>Middle blocker</value></data>
++  <data name="Position_volleyball_libero" xml:space="preserve"><value>Libero</value></data>
++  <data name="PositionShort_football_goalkeeper" xml:space="preserve"><value>GK</value></data>
++  <data name="PositionShort_football_defender" xml:space="preserve"><value>DEF</value></data>
++  <data name="PositionShort_football_centre_back" xml:space="preserve"><value>CB</value></data>
++  <data name="PositionShort_football_left_back" xml:space="preserve"><value>LB</value></data>
++  <data name="PositionShort_football_right_back" xml:space="preserve"><value>RB</value></data>
++  <data name="PositionShort_football_midfielder" xml:space="preserve"><value>MID</value></data>
++  <data name="PositionShort_football_defensive_midfielder" xml:space="preserve"><value>DM</value></data>
++  <data name="PositionShort_football_central_midfielder" xml:space="preserve"><value>CM</value></data>
++  <data name="PositionShort_football_attacking_midfielder" xml:space="preserve"><value>AM</value></data>
++  <data name="PositionShort_football_left_midfielder" xml:space="preserve"><value>LM</value></data>
++  <data name="PositionShort_football_right_midfielder" xml:space="preserve"><value>RM</value></data>
++  <data name="PositionShort_football_forward" xml:space="preserve"><value>FWD</value></data>
++  <data name="PositionShort_football_striker" xml:space="preserve"><value>ST</value></data>
++  <data name="PositionShort_football_left_winger" xml:space="preserve"><value>LW</value></data>
++  <data name="PositionShort_football_right_winger" xml:space="preserve"><value>RW</value></data>
++  <data name="Match_Title" xml:space="preserve"><value>Match</value></data>
++  <data name="Match_NewTitle" xml:space="preserve"><value>New match</value></data>
++  <data name="Match_EditTitle" xml:space="preserve"><value>Edit match</value></data>
++  <data name="Match_DuplicateTitle" xml:space="preserve"><value>Duplicate match</value></data>
++  <data name="Match_Date" xml:space="preserve"><value>Date</value></data>
++  <data name="Match_Time" xml:space="preserve"><value>Time</value></data>
++  <data name="Match_Sport" xml:space="preserve"><value>Sport</value></data>
++  <data name="Match_Format" xml:space="preserve"><value>Players per team</value></data>
++  <data name="Match_Duration" xml:space="preserve"><value>Duration (minutes)</value></data>
++  <data name="Match_Location" xml:space="preserve"><value>Location (optional)</value></data>
++  <data name="Match_Notes" xml:space="preserve"><value>Notes (optional)</value></data>
++  <data name="Match_LocationLabel" xml:space="preserve"><value>Location</value></data>
++  <data name="Match_NotesLabel" xml:space="preserve"><value>Notes</value></data>
++  <data name="Match_DateRequired" xml:space="preserve"><value>Enter a valid date.</value></data>
++  <data name="Match_TimeRequired" xml:space="preserve"><value>Enter the time.</value></data>
++  <data name="Match_FormatInvalid" xml:space="preserve"><value>Enter a number of players from {0} to {1}.</value></data>
++  <data name="Match_DurationInvalid" xml:space="preserve"><value>Enter a duration from {0} to {1} minutes.</value></data>
++  <data name="Match_PastDate" xml:space="preserve"><value>This date has already passed.</value></data>
++  <data name="Match_Create" xml:space="preserve"><value>Create match</value></data>
++  <data name="Match_SaveFailed" xml:space="preserve"><value>Saving failed. Try again.</value></data>
++  <data name="Match_StatusPlanned" xml:space="preserve"><value>Planned</value></data>
++  <data name="Match_StatusFinished" xml:space="preserve"><value>Finished</value></data>
++  <data name="Match_StatusCancelled" xml:space="preserve"><value>Cancelled</value></data>
++  <data name="Match_FormatLocked" xml:space="preserve"><value>The sport and format of a finished match can no longer be changed.</value></data>
++  <data name="Match_DurationValue" xml:space="preserve"><value>{0} min</value></data>
++  <data name="Match_Edit" xml:space="preserve"><value>Edit</value></data>
++  <data name="Match_Duplicate" xml:space="preserve"><value>Duplicate</value></data>
++  <data name="Match_Delete" xml:space="preserve"><value>Delete</value></data>
++  <data name="Match_DeleteConfirm" xml:space="preserve"><value>Delete this match? It will disappear from your lists.</value></data>
++  <data name="Match_DeleteYes" xml:space="preserve"><value>Yes, delete</value></data>
++  <data name="Match_Cancel" xml:space="preserve"><value>Cancel</value></data>
++  <data name="Match_DeleteFailed" xml:space="preserve"><value>Deleting failed. Try again.</value></data>
++  <data name="Match_NotFound" xml:space="preserve"><value>This match can't be found.</value></data>
++  <data name="Match_Back" xml:space="preserve"><value>Back to matches</value></data>
++  <data name="Matches_Title" xml:space="preserve"><value>Matches</value></data>
++  <data name="Matches_Upcoming" xml:space="preserve"><value>Upcoming ({0})</value></data>
++  <data name="Matches_Past" xml:space="preserve"><value>Past ({0})</value></data>
++  <data name="Matches_Filter" xml:space="preserve"><value>Matches shown</value></data>
++  <data name="Matches_Empty" xml:space="preserve"><value>No matches yet.</value></data>
++  <data name="Matches_NoUpcoming" xml:space="preserve"><value>No upcoming matches.</value></data>
++  <data name="Matches_NoPast" xml:space="preserve"><value>No past matches.</value></data>
++  <data name="Matches_SearchPlayer" xml:space="preserve"><value>Player name</value></data>
++  <data name="Matches_SearchDate" xml:space="preserve"><value>Match date</value></data>
++  <data name="Matches_ClearSearch" xml:space="preserve"><value>Clear search</value></data>
++  <data name="Matches_Found" xml:space="preserve"><value>Matches found: {0} upcoming, {1} past.</value></data>
++  <data name="Matches_NoResult" xml:space="preserve"><value>No matching matches in this tab.</value></data>
++  <data name="Matches_ShowUpcoming" xml:space="preserve"><value>See upcoming results ({0})</value></data>
++  <data name="Matches_ShowPast" xml:space="preserve"><value>See past results ({0})</value></data>
++  <data name="Matches_StatusFilter" xml:space="preserve"><value>Filter by status</value></data>
++  <data name="Matches_AllStatuses" xml:space="preserve"><value>All</value></data>
++  <data name="Matches_WithPlayers" xml:space="preserve"><value>With: {0}</value></data>
++  <data name="Match_Formation" xml:space="preserve"><value>Formation: {0}</value></data>
++  <data name="Squad_Title" xml:space="preserve"><value>Match players</value></data>
++  <data name="Squad_Choose" xml:space="preserve"><value>Choose players</value></data>
++  <data name="Squad_Count" xml:space="preserve"><value>{0} players out of {1} expected</value></data>
++  <data name="Squad_CountOne" xml:space="preserve"><value>{0} player out of {1} expected</value></data>
++  <data name="Squad_Missing" xml:space="preserve"><value>{0} players missing.</value></data>
++  <data name="Squad_MissingOne" xml:space="preserve"><value>1 player missing.</value></data>
++  <data name="Squad_Extra" xml:space="preserve"><value>{0} more players than planned.</value></data>
++  <data name="Squad_ExtraOne" xml:space="preserve"><value>1 more player than planned.</value></data>
++  <data name="Squad_Complete" xml:space="preserve"><value>The squad is complete.</value></data>
++  <data name="Squad_Search" xml:space="preserve"><value>Search for or add a player</value></data>
++  <data name="Squad_QuickAdd" xml:space="preserve"><value>Add "{0}"</value></data>
++  <data name="Squad_Added" xml:space="preserve"><value>{0} has been added to the match and to your players.</value></data>
++  <data name="Squad_Duplicate" xml:space="preserve"><value>A player already has this name. You can still add another one.</value></data>
++  <data name="Squad_DuplicateArchived" xml:space="preserve"><value>An archived player has this name. You can restore them in "Players" or add another one.</value></data>
++  <data name="Squad_Archived" xml:space="preserve"><value>Archived</value></data>
++  <data name="Squad_Empty" xml:space="preserve"><value>Your player list is empty. Type a first name above to add your first player.</value></data>
++  <data name="Squad_AutoSave" xml:space="preserve"><value>Your selection is saved automatically.</value></data>
++  <data name="Squad_Done" xml:space="preserve"><value>Done</value></data>
++  <data name="Squad_SaveFailed" xml:space="preserve"><value>Saving failed. Try again.</value></data>
++  <data name="Teams_Title" xml:space="preserve"><value>Teams</value></data>
++  <data name="Teams_Compose" xml:space="preserve"><value>Pick the teams</value></data>
++  <data name="Teams_DefaultA" xml:space="preserve"><value>Team A</value></data>
++  <data name="Teams_DefaultB" xml:space="preserve"><value>Team B</value></data>
++  <data name="Teams_Count" xml:space="preserve"><value>Players: {0}</value></data>
++  <data name="Teams_Unassigned" xml:space="preserve"><value>Unassigned ({0})</value></data>
++  <data name="Teams_UnassignedList" xml:space="preserve"><value>Unassigned: {0}</value></data>
++  <data name="Teams_AllAssigned" xml:space="preserve"><value>All players are assigned.</value></data>
++  <data name="Teams_Empty" xml:space="preserve"><value>No players in this team.</value></data>
++  <data name="Teams_Unbalanced" xml:space="preserve"><value>{0} players difference between the two teams.</value></data>
++  <data name="Teams_ToggleLabel" xml:space="preserve"><value>{0}: {1}</value></data>
++  <data name="Teams_Moved" xml:space="preserve"><value>{0} is in "{1}".</value></data>
++  <data name="Teams_Removed" xml:space="preserve"><value>{0} is no longer assigned.</value></data>
++  <data name="Teams_Settings" xml:space="preserve"><value>Name and colour</value></data>
++  <data name="Teams_Name" xml:space="preserve"><value>Team name</value></data>
++  <data name="Teams_Color" xml:space="preserve"><value>Colour: {0}</value></data>
++  <data name="Teams_NoPlayers" xml:space="preserve"><value>Choose the match players first.</value></data>
++  <data name="Teams_AutoSave" xml:space="preserve"><value>Tap A or B to place a player, and tap again to remove them. Everything is saved automatically.</value></data>
++  <data name="Teams_SaveFailed" xml:space="preserve"><value>Saving failed. Try again.</value></data>
++  <data name="Pitch_Title" xml:space="preserve"><value>Pitch</value></data>
++  <data name="Pitch_Open" xml:space="preserve"><value>View on the pitch</value></data>
++  <data name="Pitch_Team" xml:space="preserve"><value>Team shown</value></data>
++  <data name="Pitch_Formation" xml:space="preserve"><value>Formation</value></data>
++  <data name="Pitch_NoFormation" xml:space="preserve"><value>No formation</value></data>
++  <data name="Pitch_NoKeeper" xml:space="preserve"><value>{0} (no goalkeeper)</value></data>
++  <data name="Pitch_NoPresets" xml:space="preserve"><value>No preset formation for this format.</value></data>
++  <data name="Pitch_Tap" xml:space="preserve"><value>Tap a spot to place or replace a player.</value></data>
++  <data name="Pitch_Optional" xml:space="preserve"><value>Formation and positions are optional. Everything is saved automatically.</value></data>
++  <data name="Pitch_SlotFree" xml:space="preserve"><value>{0}: free spot</value></data>
++  <data name="Pitch_SlotTaken" xml:space="preserve"><value>{0}: {1}</value></data>
++  <data name="Pitch_Filled" xml:space="preserve"><value>Spots filled: {0} of {1}</value></data>
++  <data name="Pitch_Choose" xml:space="preserve"><value>Choose: {0}</value></data>
++  <data name="Pitch_Current" xml:space="preserve"><value>Currently: {0}</value></data>
++  <data name="Pitch_Remove" xml:space="preserve"><value>Remove from the pitch</value></data>
++  <data name="Pitch_Bench" xml:space="preserve"><value>Off the pitch</value></data>
++  <data name="Pitch_BenchCount" xml:space="preserve"><value>Off the pitch ({0})</value></data>
++  <data name="Pitch_OnPitch" xml:space="preserve"><value>Already on the pitch</value></data>
++  <data name="Pitch_Unassigned" xml:space="preserve"><value>Unassigned (they will join the team)</value></data>
++  <data name="Pitch_NoCandidate" xml:space="preserve"><value>No other player available.</value></data>
++  <data name="Pitch_EveryonePlaced" xml:space="preserve"><value>The whole team is on the pitch.</value></data>
++  <data name="Pitch_Positions" xml:space="preserve"><value>Positions</value></data>
++  <data name="Share_Open" xml:space="preserve"><value>Share</value></data>
++  <data name="Share_Title" xml:space="preserve"><value>Share the line-up</value></data>
++  <data name="Share_TextTitle" xml:space="preserve"><value>Message</value></data>
++  <data name="Share_ImageTitle" xml:space="preserve"><value>Image</value></data>
++  <data name="Share_Text" xml:space="preserve"><value>Share the text</value></data>
++  <data name="Share_Copy" xml:space="preserve"><value>Copy the text</value></data>
++  <data name="Share_Copied" xml:space="preserve"><value>Text copied. Paste it into your chat.</value></data>
++  <data name="Share_CopyFailed" xml:space="preserve"><value>Copying failed. Select the message above to copy it.</value></data>
++  <data name="Share_TextFailed" xml:space="preserve"><value>Sharing failed. Use "Copy the text".</value></data>
++  <data name="Share_Image" xml:space="preserve"><value>Share the image</value></data>
++  <data name="Share_Download" xml:space="preserve"><value>Download the image</value></data>
++  <data name="Share_ImagePreparing" xml:space="preserve"><value>Preparing the image…</value></data>
++  <data name="Share_ImageFailed" xml:space="preserve"><value>The image could not be created. The message is still available.</value></data>
++  <data name="Share_ImageShareFailed" xml:space="preserve"><value>Sharing failed. Download the image, then send it.</value></data>
++  <data name="Share_ImageAlt" xml:space="preserve"><value>Image of the line-up; its content is the same as the message.</value></data>
++  <data name="Share_NotComposed" xml:space="preserve"><value>The teams haven't been picked yet: only the players are listed.</value></data>
++  <data name="Share_Privacy" xml:space="preserve"><value>Levels and ratings are never shared.</value></data>
++  <data name="Share_Heading" xml:space="preserve"><value>Match on {0}</value></data>
++  <data name="Share_Details" xml:space="preserve"><value>{0} · {1}</value></data>
++  <data name="Share_Substitutes" xml:space="preserve"><value>Substitutes:</value></data>
++  <data name="Share_OtherPlayers" xml:space="preserve"><value>Also in the team:</value></data>
++  <data name="Share_Unassigned" xml:space="preserve"><value>Unassigned:</value></data>
++  <data name="Share_Players" xml:space="preserve"><value>Players</value></data>
++  <data name="Color_blue" xml:space="preserve"><value>Blue</value></data>
++  <data name="Color_red" xml:space="preserve"><value>Red</value></data>
++  <data name="Color_green" xml:space="preserve"><value>Green</value></data>
++  <data name="Color_yellow" xml:space="preserve"><value>Yellow</value></data>
++  <data name="Color_orange" xml:space="preserve"><value>Orange</value></data>
++  <data name="Color_purple" xml:space="preserve"><value>Purple</value></data>
++  <data name="Color_white" xml:space="preserve"><value>White</value></data>
++  <data name="Color_black" xml:space="preserve"><value>Black</value></data>
++  <data name="Teams_Suggest" xml:space="preserve"><value>Suggest balanced teams</value></data>
++  <data name="Suggest_Title" xml:space="preserve"><value>Suggested teams</value></data>
++  <data name="Suggest_NotSaved" xml:space="preserve"><value>Nothing is saved until you apply the suggestion.</value></data>
++  <data name="Suggest_KeepsCurrent" xml:space="preserve"><value>Your current line-up doesn't change until you apply the suggestion.</value></data>
++  <data name="Suggest_NoLevel" xml:space="preserve"><value>Level not set, counted as {0} by default: {1}.</value></data>
++  <data name="Suggest_LevelDefault" xml:space="preserve"><value>Lvl {0} by default</value></data>
++  <data name="Suggest_TeamTotals" xml:space="preserve"><value>Players: {0} · Level: {1}</value></data>
++  <data name="Suggest_Gap" xml:space="preserve"><value>Level gap: {0}, the smallest possible.</value></data>
++  <data name="Suggest_Grouped" xml:space="preserve"><value>Players in the same position are all on the same team, for lack of a better option: {0}.</value></data>
++  <data name="Suggest_Apply" xml:space="preserve"><value>Apply</value></data>
++  <data name="Suggest_Another" xml:space="preserve"><value>Another suggestion</value></data>
++  <data name="Suggest_OnlyOne" xml:space="preserve"><value>There is no other equivalent split.</value></data>
++  <data name="Suggest_Recompute" xml:space="preserve"><value>Recalculate</value></data>
++  <data name="Suggest_Stale" xml:space="preserve"><value>The locks have changed: recalculate.</value></data>
++  <data name="Suggest_TooManyLocked" xml:space="preserve"><value>Too many players locked in "{0}": {1} at most. Remove a lock.</value></data>
++  <data name="Suggest_LockHint" xml:space="preserve"><value>To fix a player's team, tap A or B on their row. Tap again to remove the lock.</value></data>
++  <data name="Suggest_LockLabel" xml:space="preserve"><value>Lock {0} in "{1}"</value></data>
++  <data name="Suggest_LockedAnnouncement" xml:space="preserve"><value>{0} is locked in {1}.</value></data>
++  <data name="Suggest_Unlocked" xml:space="preserve"><value>{0} is no longer locked.</value></data>
++  <data name="Suggest_NewProposal" xml:space="preserve"><value>New suggestion. Level gap: {0}.</value></data>
++  <data name="Suggest_TooFew" xml:space="preserve"><value>You need at least two players to suggest teams.</value></data>
++  <data name="Suggest_ApplyFailed" xml:space="preserve"><value>Applying failed. Check the line-up, then try again.</value></data>
++  <data name="Suggest_SquadChanged" xml:space="preserve"><value>The match players have changed: here is a new suggestion.</value></data>
++  <data name="Players_Title" xml:space="preserve"><value>Players</value></data>
++  <data name="Players_Empty" xml:space="preserve"><value>Your player list is empty. A first name or a nickname is enough to add a player.</value></data>
++  <data name="Players_Me" xml:space="preserve"><value>Me</value></data>
++  <data name="Players_Add" xml:space="preserve"><value>Add a player</value></data>
++  <data name="Players_Search" xml:space="preserve"><value>Search by name</value></data>
++  <data name="Players_Filter" xml:space="preserve"><value>Players shown</value></data>
++  <data name="Players_Active" xml:space="preserve"><value>Active ({0})</value></data>
++  <data name="Players_Archived" xml:space="preserve"><value>Archived ({0})</value></data>
++  <data name="Players_Count" xml:space="preserve"><value>Players shown: {0}</value></data>
++  <data name="Players_NoMatch" xml:space="preserve"><value>No player matches this search.</value></data>
++  <data name="Players_NoneInList" xml:space="preserve"><value>No players in this list.</value></data>
++  <data name="Players_LevelShort" xml:space="preserve"><value>Lvl {0}</value></data>
++  <data name="Player_NewTitle" xml:space="preserve"><value>New player</value></data>
++  <data name="Player_EditTitle" xml:space="preserve"><value>Player profile</value></data>
++  <data name="Player_Name" xml:space="preserve"><value>First name or nickname</value></data>
++  <data name="Player_NameRequired" xml:space="preserve"><value>Enter a first name or a nickname.</value></data>
++  <data name="Player_Duplicate" xml:space="preserve"><value>A player already has this name. You can still save this one.</value></data>
++  <data name="Player_Position" xml:space="preserve"><value>Preferred position ({0}, optional)</value></data>
++  <data name="Player_Level" xml:space="preserve"><value>Perceived level, from {0} to {1} (optional)</value></data>
++  <data name="Player_NoLevel" xml:space="preserve"><value>Not set</value></data>
++  <data name="Player_LevelHint" xml:space="preserve"><value>1 = beginner, 5 = very strong.</value></data>
++  <data name="Player_Add" xml:space="preserve"><value>Add</value></data>
++  <data name="Player_SaveFailed" xml:space="preserve"><value>Saving failed. Try again.</value></data>
++  <data name="Player_Archive" xml:space="preserve"><value>Archive this player</value></data>
++  <data name="Player_ArchiveHint" xml:space="preserve"><value>An archived player is no longer offered in selections but stays in the history.</value></data>
++  <data name="Player_Restore" xml:space="preserve"><value>Restore this player</value></data>
++  <data name="Player_RestoreHint" xml:space="preserve"><value>This player is archived: they are no longer offered in selections.</value></data>
++  <data name="Player_MeHint" xml:space="preserve"><value>This is you: your name and position come from your profile.</value></data>
++  <data name="Player_NotFound" xml:space="preserve"><value>This player can't be found.</value></data>
++  <data name="Player_Back" xml:space="preserve"><value>Back to players</value></data>
++  <data name="More_Title" xml:space="preserve"><value>More</value></data>
++  <data name="Language_Label" xml:space="preserve"><value>Language</value></data>
++  <data name="Theme_Label" xml:space="preserve"><value>Theme</value></data>
++  <data name="Theme_Auto" xml:space="preserve"><value>Automatic</value></data>
++  <data name="Theme_Light" xml:space="preserve"><value>Light</value></data>
++  <data name="Theme_Dark" xml:space="preserve"><value>Dark</value></data>
++  <data name="About_Title" xml:space="preserve"><value>About</value></data>
++  <data name="About_Version" xml:space="preserve"><value>Version</value></data>
++  <data name="About_Storage" xml:space="preserve"><value>Your data is stored on this device.</value></data>
++  <data name="WhatsNew_Title" xml:space="preserve"><value>What's new</value></data>
++  <data name="WhatsNew_Empty" xml:space="preserve"><value>Nothing new to show yet.</value></data>
++  <data name="WhatsNew_Current" xml:space="preserve"><value>Installed version</value></data>
++  <data name="WhatsNew_Banner" xml:space="preserve"><value>AlFariq has been updated (version {0}).</value></data>
++  <data name="WhatsNew_See" xml:space="preserve"><value>See what's new</value></data>
++  <data name="WhatsNew_Dismiss" xml:space="preserve"><value>Close</value></data>
++  <data name="Changelog_Added" xml:space="preserve"><value>New</value></data>
++  <data name="Changelog_Changed" xml:space="preserve"><value>Improvements</value></data>
++  <data name="Changelog_Fixed" xml:space="preserve"><value>Fixes</value></data>
++  <data name="NotFound_Title" xml:space="preserve"><value>Page not found</value></data>
++  <data name="NotFound_Message" xml:space="preserve"><value>This page doesn't exist.</value></data>
++  <data name="NotFound_Back" xml:space="preserve"><value>Back to home</value></data>
++  <data name="Loading_Message" xml:space="preserve"><value>Loading...</value></data>
++  <data name="Result_Title" xml:space="preserve"><value>Result</value></data>
++  <data name="Result_Enter" xml:space="preserve"><value>Enter the result</value></data>
++  <data name="Result_Edit" xml:space="preserve"><value>Edit the result</value></data>
++  <data name="Result_NotEntered" xml:space="preserve"><value>The score hasn't been entered yet.</value></data>
++  <data name="Result_Winner" xml:space="preserve"><value>Win: {0}</value></data>
++  <data name="Result_Draw" xml:space="preserve"><value>Draw</value></data>
++  <data name="Result_Updated" xml:space="preserve"><value>Last edited on {0} at {1}.</value></data>
++  <data name="Result_ScorersTitle" xml:space="preserve"><value>Scorers and assists</value></data>
++  <data name="Result_GoalsCount" xml:space="preserve"><value>{0} goals</value></data>
++  <data name="Result_GoalsCountOne" xml:space="preserve"><value>1 goal</value></data>
++  <data name="Result_AssistsCount" xml:space="preserve"><value>{0} assists</value></data>
++  <data name="Result_AssistsCountOne" xml:space="preserve"><value>1 assist</value></data>
++  <data name="Result_ScoreOf" xml:space="preserve"><value>Score: {0}</value></data>
++  <data name="Result_Less" xml:space="preserve"><value>{0}, one less</value></data>
++  <data name="Result_More" xml:space="preserve"><value>{0}, one more</value></data>
++  <data name="Result_NotStarted" xml:space="preserve"><value>This match hasn't started yet.</value></data>
++  <data name="Result_Scorers" xml:space="preserve"><value>Scorers and assists (optional)</value></data>
++  <data name="Result_Goals" xml:space="preserve"><value>Goals</value></data>
++  <data name="Result_Assists" xml:space="preserve"><value>Assists</value></data>
++  <data name="Result_StatOf" xml:space="preserve"><value>{0}: {1}</value></data>
++  <data name="Result_NoTeams" xml:space="preserve"><value>Split the players into teams first to name the scorers.</value></data>
++  <data name="Result_Unlisted" xml:space="preserve"><value>No team, so not listed: {0}</value></data>
++  <data name="Result_Mismatch" xml:space="preserve"><value>{0}: {1} goals credited to players for a score of {2}.</value></data>
++  <data name="Result_MismatchOne" xml:space="preserve"><value>{0}: 1 goal credited to players for a score of {1}.</value></data>
++  <data name="Result_Save" xml:space="preserve"><value>Confirm the result</value></data>
++  <data name="Result_SaveChanges" xml:space="preserve"><value>Save changes</value></data>
++  <data name="Result_SaveHint" xml:space="preserve"><value>Nothing is saved until you confirm. The match then becomes "Finished" and can still be edited.</value></data>
++  <data name="Result_SaveFailed" xml:space="preserve"><value>Saving failed. Try again.</value></data>
++  <data name="Result_Back" xml:space="preserve"><value>Back to the match</value></data>
++  <data name="Result_Clear" xml:space="preserve"><value>Clear the result</value></data>
++  <data name="Result_ClearConfirm" xml:space="preserve"><value>Clear the score and scorers? The match goes back to "Planned".</value></data>
++  <data name="Result_ClearYes" xml:space="preserve"><value>Yes, clear</value></data>
++  <data name="Result_ClearNo" xml:space="preserve"><value>Keep the result</value></data>
++  <data name="Result_Cancelled" xml:space="preserve"><value>This match is cancelled: reinstate it to enter a result.</value></data>
++  <data name="Cancel_Match" xml:space="preserve"><value>Cancel the match</value></data>
++  <data name="Cancel_Explain" xml:space="preserve"><value>The match stays in your lists, marked "Cancelled". You can reinstate it.</value></data>
++  <data name="Cancel_Reason" xml:space="preserve"><value>Reason (optional)</value></data>
++  <data name="Cancel_ReasonValue" xml:space="preserve"><value>Reason: {0}</value></data>
++  <data name="Cancel_Confirm" xml:space="preserve"><value>Confirm cancellation</value></data>
++  <data name="Cancel_Keep" xml:space="preserve"><value>Keep the match</value></data>
++  <data name="Cancel_Restore" xml:space="preserve"><value>Reinstate the match</value></data>
++  <data name="Stats_Title" xml:space="preserve"><value>Statistics</value></data>
++  <data name="Stats_PlayerTitle" xml:space="preserve"><value>Player statistics</value></data>
++  <data name="Stats_Empty" xml:space="preserve"><value>Statistics appear as soon as a match has a result.</value></data>
++  <data name="Stats_SeeMatches" xml:space="preserve"><value>View matches</value></data>
++  <data name="Stats_SeePlayer" xml:space="preserve"><value>View their statistics</value></data>
++  <data name="Stats_SeeSheet" xml:space="preserve"><value>View the player profile</value></data>
++  <data name="Stats_Back" xml:space="preserve"><value>View the ranking</value></data>
++  <data name="Stats_Period" xml:space="preserve"><value>Period</value></data>
++  <data name="Stats_PeriodAll" xml:space="preserve"><value>Since the start</value></data>
++  <data name="Stats_PeriodMonth" xml:space="preserve"><value>This month</value></data>
++  <data name="Stats_PeriodSeason" xml:space="preserve"><value>This season</value></data>
++  <data name="Stats_PeriodCustom" xml:space="preserve"><value>Custom dates</value></data>
++  <data name="Stats_From" xml:space="preserve"><value>From</value></data>
++  <data name="Stats_To" xml:space="preserve"><value>To</value></data>
++  <data name="Stats_PeriodRange" xml:space="preserve"><value>From {0} to {1}.</value></data>
++  <data name="Stats_PeriodReversed" xml:space="preserve"><value>The start date is after the end date.</value></data>
++  <data name="Stats_MatchCount" xml:space="preserve"><value>Finished matches counted: {0}</value></data>
++  <data name="Stats_WithoutTeams" xml:space="preserve"><value>Finished matches without teams, not counted: {0}. Pick their teams to include them.</value></data>
++  <data name="Stats_Mine" xml:space="preserve"><value>My statistics</value></data>
++  <data name="Stats_NoProfile" xml:space="preserve"><value>Create your profile, then add yourself to your matches to track your statistics.</value></data>
++  <data name="Stats_Played" xml:space="preserve"><value>Played</value></data>
++  <data name="Stats_Wins" xml:space="preserve"><value>Wins</value></data>
++  <data name="Stats_Draws" xml:space="preserve"><value>Draws</value></data>
++  <data name="Stats_Losses" xml:space="preserve"><value>Losses</value></data>
++  <data name="Stats_Goals" xml:space="preserve"><value>Goals</value></data>
++  <data name="Stats_Assists" xml:space="preserve"><value>Assists</value></data>
++  <data name="Stats_Attendance" xml:space="preserve"><value>Attendance: {0}% ({1} of {2}).</value></data>
++  <data name="Stats_Ranking" xml:space="preserve"><value>Ranking</value></data>
++  <data name="Stats_RankBy" xml:space="preserve"><value>Rank by</value></data>
++  <data name="Stats_NobodyPlayed" xml:space="preserve"><value>Nobody has played a finished match in this period.</value></data>
++  <data name="Stats_NoScorers" xml:space="preserve"><value>No scorers entered in this period.</value></data>
++  <data name="Stats_RowResults" xml:space="preserve"><value>Played {0} · W {1} · D {2} · L {3}</value></data>
++  <data name="Stats_RowEvents" xml:space="preserve"><value>Goals {0} · Assists {1}</value></data>
++  <data name="Home_Restore" xml:space="preserve"><value>I already have a backup</value></data>
++  <data name="Backup_Title" xml:space="preserve"><value>Backup</value></data>
++  <data name="Backup_MoreHint" xml:space="preserve"><value>Export your data to a file, or restore it.</value></data>
++  <data name="Backup_Open" xml:space="preserve"><value>Back up or restore</value></data>
++  <data name="Backup_Why" xml:space="preserve"><value>Your data stays in this browser. If it clears its storage, or if you change device, only a backup file lets you get it back.</value></data>
++  <data name="Backup_ExportTitle" xml:space="preserve"><value>Back up my data</value></data>
++  <data name="Backup_Preparing" xml:space="preserve"><value>Preparing the file…</value></data>
++  <data name="Backup_ExportFailed" xml:space="preserve"><value>The backup file could not be prepared. Reload the page and try again.</value></data>
++  <data name="Backup_Last" xml:space="preserve"><value>Last backup: {0} at {1}.</value></data>
++  <data name="Backup_Never" xml:space="preserve"><value>No backup yet.</value></data>
++  <data name="Backup_Content" xml:space="preserve"><value>Matches: {0} · Players: {1}</value></data>
++  <data name="Backup_Download" xml:space="preserve"><value>Download the file</value></data>
++  <data name="Backup_Share" xml:space="preserve"><value>Share the file</value></data>
++  <data name="Backup_ShareHint" xml:space="preserve"><value>Sharing sends the same content as a .txt file, which more apps accept. It restores in the same way.</value></data>
++  <data name="Backup_Downloaded" xml:space="preserve"><value>Download started. Check that the file arrived, then keep a copy away from this device.</value></data>
++  <data name="Backup_Shared" xml:space="preserve"><value>File shared.</value></data>
++  <data name="Backup_ShareFailed" xml:space="preserve"><value>Sharing failed. Download the file instead.</value></data>
++  <data name="Backup_Privacy" xml:space="preserve"><value>The file contains your players' names and your match details: only give it to people you trust.</value></data>
++  <data name="Backup_ImportTitle" xml:space="preserve"><value>Restore from a file</value></data>
++  <data name="Backup_File" xml:space="preserve"><value>Backup file</value></data>
++  <data name="Backup_Reading" xml:space="preserve"><value>Reading the file…</value></data>
++  <data name="Backup_Unchanged" xml:space="preserve"><value>Your data has not been changed.</value></data>
++  <data name="Backup_NotABackup" xml:space="preserve"><value>This file is not an AlFariq backup, or it is incomplete.</value></data>
++  <data name="Backup_NewerVersion" xml:space="preserve"><value>This backup comes from a newer version of AlFariq. Update the app, then try again.</value></data>
++  <data name="Backup_Corrupted" xml:space="preserve"><value>This backup is damaged or incomplete.</value></data>
++  <data name="Backup_CorruptedSection" xml:space="preserve"><value>This backup is damaged: the "{0}" list is missing or unreadable.</value></data>
++  <data name="Backup_CorruptedItem" xml:space="preserve"><value>This backup is damaged: "{0}" list, item no. {1}.</value></data>
++  <data name="Backup_SectionProfiles" xml:space="preserve"><value>profiles</value></data>
++  <data name="Backup_SectionPlayers" xml:space="preserve"><value>players</value></data>
++  <data name="Backup_SectionMatches" xml:space="preserve"><value>matches</value></data>
++  <data name="Backup_SectionParticipants" xml:space="preserve"><value>registrations</value></data>
++  <data name="Backup_SectionSides" xml:space="preserve"><value>teams</value></data>
++  <data name="Backup_SectionEvents" xml:space="preserve"><value>goals and assists</value></data>
++  <data name="Backup_TooLarge" xml:space="preserve"><value>This file is too large to be an AlFariq backup (50 MB at most).</value></data>
++  <data name="Backup_ReadFailed" xml:space="preserve"><value>Can't read this file or the data on the device. Try again.</value></data>
++  <data name="Backup_ImportFailed" xml:space="preserve"><value>The import failed.</value></data>
++  <data name="Backup_Merged" xml:space="preserve"><value>Merge complete.</value></data>
++  <data name="Backup_Replaced" xml:space="preserve"><value>Data replaced with the file's data.</value></data>
++  <data name="Backup_FileTitle" xml:space="preserve"><value>Chosen file</value></data>
++  <data name="Backup_FileDate" xml:space="preserve"><value>Backup from {0} at {1}.</value></data>
++  <data name="Backup_Merge" xml:space="preserve"><value>Merge</value></data>
++  <data name="Backup_MergeHint" xml:space="preserve"><value>Combines the data on the device with the data in the file.</value></data>
++  <data name="Backup_Added" xml:space="preserve"><value>Added from the file — matches: {0} · players: {1}</value></data>
++  <data name="Backup_TwoProfiles" xml:space="preserve"><value>The device has the profile "{0}", the file has the profile "{1}". The device's profile is kept.</value></data>
++  <data name="Backup_OwnerQuestion" xml:space="preserve"><value>Who is "{0}", the profile in the file?</value></data>
++  <data name="Backup_OwnerMe" xml:space="preserve"><value>It's me: link their matches to my player.</value></data>
++  <data name="Backup_OwnerOther" xml:space="preserve"><value>Someone else: add them as a player.</value></data>
++  <data name="Backup_OwnerHint" xml:space="preserve"><value>Be careful: after the merge, importing the file again does not undo this choice.</value></data>
++  <data name="Backup_OwnerNeeded" xml:space="preserve"><value>Answer this question to see what the merge will change.</value></data>
++  <data name="Backup_NoConflict" xml:space="preserve"><value>No conflicts.</value></data>
++  <data name="Backup_Conflicts" xml:space="preserve"><value>Conflicts: {0}</value></data>
++  <data name="Backup_ConflictRule" xml:space="preserve"><value>The most recently edited version is kept, but your own player record stays yours. A match is kept whole, with its teams and score.</value></data>
++  <data name="Backup_ConflictMatch" xml:space="preserve"><value>Match on {0} at {1}</value></data>
++  <data name="Backup_ConflictPlayer" xml:space="preserve"><value>Player "{0}"</value></data>
++  <data name="Backup_ConflictProfile" xml:space="preserve"><value>Profile "{0}"</value></data>
++  <data name="Backup_KeptDevice" xml:space="preserve"><value>Kept: the device's version.</value></data>
++  <data name="Backup_KeptFile" xml:space="preserve"><value>Kept: the file's version.</value></data>
++  <data name="Backup_DeletedOnDevice" xml:space="preserve"><value>Deleted on the device.</value></data>
++  <data name="Backup_DeletedInFile" xml:space="preserve"><value>Deleted in the file.</value></data>
++  <data name="Backup_MoreConflicts" xml:space="preserve"><value>Other conflicts not shown: {0}</value></data>
++  <data name="Backup_SameNames" xml:space="preserve"><value>Added players with the same name as an existing player: {0}. They stay separate.</value></data>
++  <data name="Backup_Replace" xml:space="preserve"><value>Replace</value></data>
++  <data name="Backup_ReplaceHint" xml:space="preserve"><value>Erases the data on the device and replaces it with the data in the file.</value></data>
++  <data name="Backup_NoLoss" xml:space="preserve"><value>Nothing will be lost.</value></data>
++  <data name="Backup_LostMatches" xml:space="preserve"><value>Matches on the device that will be lost: {0}</value></data>
++  <data name="Backup_LostPlayers" xml:space="preserve"><value>Players on the device that will be lost: {0}</value></data>
++  <data name="Backup_Overwritten" xml:space="preserve"><value>Items on the device replaced by a different version: {0}</value></data>
++  <data name="Backup_LostProfile" xml:space="preserve"><value>Your profile will be erased: the file doesn't contain one.</value></data>
++  <data name="Backup_ProfileReplaced" xml:space="preserve"><value>Your profile will be replaced by the one in the file.</value></data>
++  <data name="Backup_ReplaceConfirm" xml:space="preserve"><value>Replace the data on the device? This can't be undone: if in doubt, back up first.</value></data>
++  <data name="Backup_ReplaceYes" xml:space="preserve"><value>Yes, replace</value></data>
++  <data name="Backup_ReplaceNo" xml:space="preserve"><value>No, keep my data</value></data>
++  <data name="Backup_Cancel" xml:space="preserve"><value>Import nothing</value></data>
++  <data name="Backup_ReminderTitle" xml:space="preserve"><value>Remember to back up</value></data>
++  <data name="Backup_ReminderMatches" xml:space="preserve"><value>Matches entered since your last backup: {0}.</value></data>
++  <data name="Backup_ReminderMatchesNever" xml:space="preserve"><value>Matches entered: {0}, and no backup yet.</value></data>
++  <data name="Backup_ReminderDays" xml:space="preserve"><value>Last backup was {0} days ago, and your data has changed since.</value></data>
++  <data name="Backup_ReminderDaysNever" xml:space="preserve"><value>No backup, although you've been using AlFariq for {0} days.</value></data>
++  <data name="Backup_ReminderRisk" xml:space="preserve"><value>If the browser clears its storage, this data will be lost.</value></data>
++  <data name="Backup_ReminderSave" xml:space="preserve"><value>Back up</value></data>
++  <data name="Backup_ReminderLater" xml:space="preserve"><value>Later</value></data>
++</root>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index b871eef..5de75ed 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -308,6 +308,7 @@
+   <data name="Player_Back" xml:space="preserve"><value>Retour aux joueurs</value></data>
+   <data name="More_Title" xml:space="preserve"><value>Plus</value></data>
+ 
++  <data name="Language_Label" xml:space="preserve"><value>Langue</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>Thème</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>Automatique</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>Clair</value></data>
+diff --git a/src/AlFariq.UI/Services/LanguageService.cs b/src/AlFariq.UI/Services/LanguageService.cs
+new file mode 100644
+index 0000000..617ae71
+--- /dev/null
++++ b/src/AlFariq.UI/Services/LanguageService.cs
+@@ -0,0 +1,35 @@
++using AlFariq.Domain;
++using Microsoft.AspNetCore.Components;
++
++namespace AlFariq.UI.Services;
++
++/// <summary>
++/// Langue d'affichage (US-018). La culture est appliquée au démarrage ; changer de langue l'enregistre puis recharge
++/// l'appli (les données ne bougent pas, et tout est servi par le cache hors ligne).
++/// </summary>
++public sealed class LanguageService
++{
++    private readonly ShellInterop _interop;
++    private readonly NavigationManager _navigation;
++
++    public LanguageService(ShellInterop interop, NavigationManager navigation)
++    {
++        _interop = interop;
++        _navigation = navigation;
++    }
++
++    /// <summary>La langue en cours, celle de la culture d'affichage.</summary>
++    public AppLanguage Current => AppLanguage.From(System.Globalization.CultureInfo.CurrentUICulture.Name);
++
++    public async Task SetAsync(AppLanguage language)
++    {
++        ArgumentNullException.ThrowIfNull(language);
++        if (language.Code == Current.Code)
++        {
++            return;
++        }
++
++        await _interop.InvokeVoidAsync("setLanguage", language.Code);
++        _navigation.NavigateTo(_navigation.Uri, forceLoad: true);
++    }
++}
+diff --git a/src/AlFariq.UI/wwwroot/css/app.css b/src/AlFariq.UI/wwwroot/css/app.css
+index 749538a..694a7c3 100644
+--- a/src/AlFariq.UI/wwwroot/css/app.css
++++ b/src/AlFariq.UI/wwwroot/css/app.css
+@@ -1531,7 +1531,7 @@ h1:focus {
+ }
+ 
+ #blazor-error-ui .dismiss {
+-  float: right;
++  float: inline-end;
+   cursor: pointer;
+ }
+ 
+diff --git a/src/AlFariq.UI/wwwroot/js/alfariq.js b/src/AlFariq.UI/wwwroot/js/alfariq.js
+index 96035b9..4cb4361 100644
+--- a/src/AlFariq.UI/wwwroot/js/alfariq.js
++++ b/src/AlFariq.UI/wwwroot/js/alfariq.js
+@@ -13,6 +13,13 @@ export function initConnectivity(dotnetRef) {
+   return navigator.onLine;
+ }
+ 
++// ---------- Langue (US-018) ----------
++
++/** Enregistre la langue choisie et l'applique à la page ; le rechargement est fait par l'appelant. */
++export function setLanguage(code) {
++  window.alfariqLanguage.store(code);
++}
++
+ // ---------- Thème ----------
+ 
+ export function getTheme() {
+diff --git a/src/AlFariq.UI/wwwroot/js/language-boot.js b/src/AlFariq.UI/wwwroot/js/language-boot.js
+new file mode 100644
+index 0000000..ef9ff95
+--- /dev/null
++++ b/src/AlFariq.UI/wwwroot/js/language-boot.js
+@@ -0,0 +1,85 @@
++// Langue d'affichage (US-018). Script classique, chargé avant le premier affichage : il choisit la langue, règle
++// `lang` et `dir` de la page et traduit les rares textes qui existent avant le démarrage de l'appli.
++(function () {
++  var KEY = "alfariq.language";
++  var DIRECTIONS = { fr: "ltr", en: "ltr", ar: "rtl" };
++  var CULTURES = { fr: "fr-FR", en: "en-GB", ar: "ar" };
++  var STARTUP = {
++    fr: { loading: "Chargement...", error: "Une erreur est survenue.", reload: "Recharger", close: "Fermer" },
++    en: { loading: "Loading...", error: "Something went wrong.", reload: "Reload", close: "Close" },
++    ar: { loading: "جارٍ التحميل...", error: "حدث خطأ.", reload: "إعادة التحميل", close: "إغلاق" },
++  };
++
++  function base(name) {
++    return String(name || "").split("-")[0].toLowerCase();
++  }
++
++  function stored() {
++    try {
++      var value = localStorage.getItem(KEY);
++      return DIRECTIONS[value] ? value : null;
++    } catch (e) {
++      return null;
++    }
++  }
++
++  // Choix enregistré, sinon langue de l'appareil si elle est prise en charge, sinon français.
++  function resolve() {
++    var saved = stored();
++    if (saved) {
++      return saved;
++    }
++    var preferred = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language];
++    for (var i = 0; i < preferred.length; i++) {
++      if (DIRECTIONS[base(preferred[i])]) {
++        return base(preferred[i]);
++      }
++    }
++    return "fr";
++  }
++
++  function apply(code) {
++    var root = document.documentElement;
++    root.setAttribute("lang", code);
++    root.setAttribute("dir", DIRECTIONS[code]);
++  }
++
++  function translateStartup(code) {
++    var texts = STARTUP[code];
++    var targets = document.querySelectorAll("[data-startup]");
++    for (var i = 0; i < targets.length; i++) {
++      var text = texts[targets[i].getAttribute("data-startup")];
++      if (text) {
++        if (targets[i].hasAttribute("aria-label")) {
++          targets[i].setAttribute("aria-label", text);
++        } else {
++          targets[i].textContent = text;
++        }
++      }
++    }
++  }
++
++  var current = resolve();
++  apply(current);
++  document.addEventListener("DOMContentLoaded", function () { translateStartup(current); });
++
++  window.alfariqLanguage = {
++    /** Code de la langue en cours (« fr », « en », « ar »). */
++    current: function () { return current; },
++    /** Culture .NET à appliquer, pour Blazor.start({ applicationCulture }). */
++    culture: function () { return CULTURES[current]; },
++    /** Retient un choix de l'utilisateur et l'applique à la page. */
++    store: function (code) {
++      if (!DIRECTIONS[code]) {
++        return;
++      }
++      try {
++        localStorage.setItem(KEY, code);
++      } catch (e) {
++        // Stockage indisponible : le choix ne vaut que jusqu'au rechargement.
++      }
++      current = code;
++      apply(code);
++    },
++  };
++})();
+diff --git a/src/AlFariq.Web/AlFariq.Web.csproj b/src/AlFariq.Web/AlFariq.Web.csproj
+index 0469202..0ff1bd7 100644
+--- a/src/AlFariq.Web/AlFariq.Web.csproj
++++ b/src/AlFariq.Web/AlFariq.Web.csproj
+@@ -5,6 +5,8 @@
+   <PropertyGroup>
+     <RootNamespace>AlFariq.Web</RootNamespace>
+     <ServiceWorkerAssetsManifest>service-worker-assets.js</ServiceWorkerAssetsManifest>
++    <!-- US-018 : les données de dates et de langues arabes ne sont pas dans le lot réduit chargé par défaut. -->
++    <BlazorWebAssemblyLoadAllGlobalizationData>true</BlazorWebAssemblyLoadAllGlobalizationData>
+   </PropertyGroup>
+ 
+   <ItemGroup>
+diff --git a/src/AlFariq.Web/Program.cs b/src/AlFariq.Web/Program.cs
+index 606c55c..3ddf884 100644
+--- a/src/AlFariq.Web/Program.cs
++++ b/src/AlFariq.Web/Program.cs
+@@ -6,11 +6,8 @@ using AlFariq.Domain;
+ using AlFariq.UI;
+ using Microsoft.AspNetCore.Components.Web;
+ using Microsoft.AspNetCore.Components.WebAssembly.Hosting;
+-
+-// Français par défaut ; le choix de langue arrivera avec US-016.
+-var culture = new CultureInfo("fr-FR");
+-CultureInfo.DefaultThreadCurrentCulture = culture;
+-CultureInfo.DefaultThreadCurrentUICulture = culture;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.JSInterop;
+ 
+ var builder = WebAssemblyHostBuilder.CreateDefault(args);
+ 
+@@ -28,4 +25,24 @@ builder.Services
+     .AddLocalRepository<MatchEvent>(LocalSchema.MatchEventsStore)
+     .AddAlFariqUi();
+ 
+-await builder.Build().RunAsync();
++var host = builder.Build();
++
++// US-018 : la langue vient de la page (choix enregistré, sinon langue de l'appareil, sinon français).
++var language = AppLanguage.Default;
++try
++{
++    language = AppLanguage.From(await host.Services.GetRequiredService<IJSRuntime>().InvokeAsync<string>(
++        "alfariqLanguage.current"));
++}
++catch (JSException)
++{
++    // Script de langue absent : français.
++}
++
++var culture = language.CreateCulture();
++CultureInfo.DefaultThreadCurrentCulture = culture;
++CultureInfo.DefaultThreadCurrentUICulture = culture;
++CultureInfo.CurrentCulture = culture;
++CultureInfo.CurrentUICulture = culture;
++
++await host.RunAsync();
+diff --git a/src/AlFariq.Web/wwwroot/index.html b/src/AlFariq.Web/wwwroot/index.html
+index 2deea70..b3ac220 100644
+--- a/src/AlFariq.Web/wwwroot/index.html
++++ b/src/AlFariq.Web/wwwroot/index.html
+@@ -16,6 +16,7 @@
+   <link rel="icon" type="image/png" href="icons/favicon.png" />
+   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+   <link rel="stylesheet" href="_content/AlFariq.UI/css/app.css" />
++  <script src="_content/AlFariq.UI/js/language-boot.js"></script>
+   <script>
+     // Applique le thème choisi avant le premier affichage, pour éviter un flash de la mauvaise couleur.
+     try {
+@@ -29,17 +30,21 @@
+   <div id="app">
+     <div class="splash" role="status" aria-live="polite">
+       <div class="splash__mark" aria-hidden="true"></div>
+-      <span class="sr-only">Chargement...</span>
++      <span class="sr-only" data-startup="loading">Chargement...</span>
+     </div>
+   </div>
+ 
+   <div id="blazor-error-ui">
+-    Une erreur est survenue.
+-    <a href="." class="reload">Recharger</a>
+-    <span class="dismiss" role="button" aria-label="Fermer">&#x2715;</span>
++    <span data-startup="error">Une erreur est survenue.</span>
++    <a href="." class="reload" data-startup="reload">Recharger</a>
++    <span class="dismiss" role="button" aria-label="Fermer" data-startup="close">&#x2715;</span>
+   </div>
+ 
+-  <script src="_framework/blazor.webassembly.js"></script>
++  <script src="_framework/blazor.webassembly.js" autostart="false"></script>
++  <script>
++    // La culture est choisie ici pour que les ressources de la langue (traductions, dates) soient chargées.
++    Blazor.start({ applicationCulture: window.alfariqLanguage.culture() });
++  </script>
+   <script>
+     // Enregistrement du service worker : la promesse est partagée avec l'interface pour détecter les mises à jour.
+     if ("serviceWorker" in navigator) {
+diff --git a/tests/AlFariq.Domain.Tests/AppLanguageTests.cs b/tests/AlFariq.Domain.Tests/AppLanguageTests.cs
+new file mode 100644
+index 0000000..4869424
+--- /dev/null
++++ b/tests/AlFariq.Domain.Tests/AppLanguageTests.cs
+@@ -0,0 +1,48 @@
++using System.Globalization;
++
++namespace AlFariq.Domain.Tests;
++
++public class AppLanguageTests
++{
++    [Fact]
++    public void The_three_languages_are_offered_with_French_first()
++    {
++        Assert.Equal(["fr", "en", "ar"], AppLanguage.All.Select(language => language.Code));
++        Assert.Equal(AppLanguage.French, AppLanguage.Default);
++    }
++
++    [Theory]
++    [InlineData("fr", "fr")]
++    [InlineData("fr-FR", "fr")]
++    [InlineData("en-GB", "en")]
++    [InlineData("ar-EG", "ar")]
++    [InlineData("AR", "ar")]
++    [InlineData("de-DE", "fr")]
++    [InlineData("", "fr")]
++    [InlineData(null, "fr")]
++    public void A_code_or_culture_name_gives_its_language_and_French_when_unknown(string? name, string expected) =>
++        Assert.Equal(expected, AppLanguage.From(name).Code);
++
++    [Fact]
++    public void Only_Arabic_is_written_right_to_left()
++    {
++        Assert.Equal(["ltr", "ltr", "rtl"], AppLanguage.All.Select(language => language.Direction));
++        Assert.True(AppLanguage.Arabic.IsRightToLeft);
++    }
++
++    [Fact]
++    public void Language_names_are_written_in_their_own_language() =>
++        Assert.Equal(["Français", "English", "العربية"], AppLanguage.All.Select(language => language.NativeName));
++
++    [Fact]
++    public void Every_culture_formats_dates_with_the_Gregorian_calendar()
++    {
++        var date = new DateTime(2026, 11, 28, 18, 30, 0);
++        foreach (var language in AppLanguage.All)
++        {
++            var culture = language.CreateCulture();
++            Assert.IsType<GregorianCalendar>(culture.DateTimeFormat.Calendar);
++            Assert.Equal("2026-11-28", date.ToString("yyyy-MM-dd", culture));
++        }
++    }
++}
+diff --git a/tests/AlFariq.Web.Tests/LocalizationTests.cs b/tests/AlFariq.Web.Tests/LocalizationTests.cs
+index 99d51b7..432171b 100644
+--- a/tests/AlFariq.Web.Tests/LocalizationTests.cs
++++ b/tests/AlFariq.Web.Tests/LocalizationTests.cs
+@@ -24,4 +24,37 @@ public class LocalizationTests
+ 
+         Assert.Empty(used.Except(defined));
+     }
++
++    private static readonly Regex Placeholder = new(@"\{\d+\}", RegexOptions.Compiled);
++
++    public static TheoryData<string> Languages => new() { "en", "ar" };
++
++    [Theory]
++    [MemberData(nameof(Languages))]
++    public void Every_French_text_is_translated_with_the_same_parameters(string language)
++    {
++        var french = Load("Strings.resx");
++        var translated = Load($"Strings.{language}.resx");
++
++        Assert.Empty(french.Keys.Except(translated.Keys));
++        Assert.Empty(translated.Keys.Except(french.Keys));
++        foreach (var (key, text) in french)
++        {
++            var other = translated[key];
++            Assert.False(string.IsNullOrWhiteSpace(other), $"{language} : « {key} » est vide.");
++            Assert.True(
++                Parameters(text).SequenceEqual(Parameters(other)),
++                $"{language} : « {key} » n'a pas les mêmes paramètres que le français.");
++        }
++    }
++
++    private static string[] Parameters(string text) =>
++        Placeholder.Matches(text).Select(match => match.Value).Order(StringComparer.Ordinal).ToArray();
++
++    private static Dictionary<string, string> Load(string fileName) =>
++        XDocument
++            .Load(Path.Combine(RepoPaths.UiRoot, "Resources", fileName))
++            .Root!
++            .Elements("data")
++            .ToDictionary(e => (string)e.Attribute("name")!, e => (string)e.Element("value")!);
+ }
+diff --git a/tests/language/test_language.py b/tests/language/test_language.py
+new file mode 100644
+index 0000000..71785f0
+--- /dev/null
++++ b/tests/language/test_language.py
+@@ -0,0 +1,131 @@
++"""Test du choix de langue au démarrage (US-018) dans un vrai Chromium (Playwright).
++
++Vérifie, avec le VRAI index.html et le VRAI language-boot.js du dépôt : langue de l'appareil prise en charge ou non,
++choix enregistré prioritaire, `lang` et `dir` de la page, textes de démarrage traduits, enregistrement d'un choix,
++valeur inconnue ignorée, stockage indisponible, culture donnée à Blazor.
++
++Usage : python3 tests/language/test_language.py   (dépendance : playwright ; chromium installé)
++"""
++import http.server, pathlib, socketserver, sys, threading
++from playwright.sync_api import sync_playwright
++
++REPO = pathlib.Path(__file__).resolve().parents[2]
++INDEX = REPO / "src/AlFariq.Web/wwwroot/index.html"
++BOOT = REPO / "src/AlFariq.UI/wwwroot/js/language-boot.js"
++
++
++class Handler(http.server.BaseHTTPRequestHandler):
++    def do_GET(self):
++        path = self.path.split("?")[0]
++        if path == "/":
++            body, kind = INDEX.read_bytes(), "text/html; charset=utf-8"
++        elif path == "/_content/AlFariq.UI/js/language-boot.js":
++            body, kind = BOOT.read_bytes(), "text/javascript"
++        else:
++            self.send_response(404)
++            self.end_headers()
++            return
++        self.send_response(200)
++        self.send_header("Content-Type", kind)
++        self.end_headers()
++        self.wfile.write(body)
++
++    def log_message(self, *args):
++        pass
++
++
++failures = []
++
++
++def check(name, condition, detail=""):
++    print(("OK   " if condition else "FAIL ") + name + (f"  [{detail}]" if detail and not condition else ""))
++    if not condition:
++        failures.append(name)
++
++
++STATE = """() => ({
++  lang: document.documentElement.getAttribute('lang'),
++  dir: document.documentElement.getAttribute('dir'),
++  current: window.alfariqLanguage.current(),
++  culture: window.alfariqLanguage.culture(),
++  loading: document.querySelector('[data-startup=loading]').textContent,
++  reload: document.querySelector('[data-startup=reload]').textContent,
++  close: document.querySelector('.dismiss').getAttribute('aria-label'),
++})"""
++
++with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
++    threading.Thread(target=server.serve_forever, daemon=True).start()
++    url = f"http://127.0.0.1:{server.server_address[1]}/"
++
++    with sync_playwright() as p:
++        browser = p.chromium.launch()
++
++        def open_page(locale, stored=None, block_storage=False):
++            context = browser.new_context(locale=locale)
++            if stored is not None:
++                context.add_init_script(f"localStorage.setItem('alfariq.language', '{stored}')")
++            if block_storage:
++                context.add_init_script(
++                    "Object.defineProperty(window, 'localStorage', { get() { throw new Error('bloqué'); } })")
++            page = context.new_page()
++            page.on("pageerror", lambda e: None)  # Blazor n'existe pas dans cette page de test
++            page.goto(url)
++            return context, page
++
++        for locale, code, direction, culture in [
++            ("ar-EG", "ar", "rtl", "ar"),
++            ("en-US", "en", "ltr", "en-GB"),
++            ("fr-FR", "fr", "ltr", "fr-FR"),
++            ("de-DE", "fr", "ltr", "fr-FR"),
++        ]:
++            context, page = open_page(locale)
++            state = page.evaluate(STATE)
++            check(f"appareil « {locale} » : langue {code}", state["current"] == code, state)
++            check(f"appareil « {locale} » : lang={code} dir={direction}",
++                  state["lang"] == code and state["dir"] == direction, state)
++            check(f"appareil « {locale} » : culture {culture}", state["culture"] == culture, state)
++            context.close()
++
++        context, page = open_page("ar-EG")
++        state = page.evaluate(STATE)
++        check("textes de démarrage en arabe",
++              state["loading"] == "جارٍ التحميل..." and state["reload"] == "إعادة التحميل" and state["close"] == "إغلاق",
++              state)
++        context.close()
++
++        context, page = open_page("en-US")
++        state = page.evaluate(STATE)
++        check("textes de démarrage en anglais", state["loading"] == "Loading..." and state["reload"] == "Reload", state)
++        context.close()
++
++        context, page = open_page("ar-EG", stored="fr")
++        check("le choix enregistré passe avant la langue de l'appareil",
++              page.evaluate(STATE)["current"] == "fr")
++        context.close()
++
++        context, page = open_page("fr-FR", stored="klingon")
++        check("une valeur enregistrée inconnue est ignorée", page.evaluate(STATE)["current"] == "fr")
++        context.close()
++
++        context, page = open_page("fr-FR")
++        page.evaluate("window.alfariqLanguage.store('ar')")
++        state = page.evaluate(STATE)
++        check("store('ar') : langue et sens d'écriture appliqués", state["current"] == "ar" and state["dir"] == "rtl", state)
++        check("store('ar') : choix enregistré", page.evaluate("localStorage.getItem('alfariq.language')") == "ar")
++        page.evaluate("window.alfariqLanguage.store('xx')")
++        check("store('xx') : ignoré", page.evaluate(STATE)["current"] == "ar")
++        page.reload()
++        check("après rechargement, le choix est conservé", page.evaluate(STATE)["current"] == "ar")
++        context.close()
++
++        context, page = open_page("en-US", block_storage=True)
++        check("stockage indisponible : langue de l'appareil, sans erreur", page.evaluate(STATE)["current"] == "en")
++        page.evaluate("window.alfariqLanguage.store('ar')")
++        check("stockage indisponible : le choix vaut pour la session", page.evaluate(STATE)["dir"] == "rtl")
++        context.close()
++
++        browser.close()
++
++print()
++print("TOUS LES CONTRÔLES PASSENT" if not failures else f"{len(failures)} échec(s)")
++sys.exit(1 if failures else 0)
