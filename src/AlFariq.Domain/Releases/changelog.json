@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.18.1",
+      "date": "2026-11-29",
+      "changes": [
+        {
+          "type": "changed",
+          "text": {
+            "fr": "Correction d'un bug lié au chargement des pages",
+            "en": "Fixed a bug related to page loading",
+            "ar": "تم إصلاح خطأ متعلق بتحميل الصفحات"
+          }
+        }
+      ]
+    }
+    {
       "version": "0.18.0",
       "date": "2026-11-29",
       "changes": [

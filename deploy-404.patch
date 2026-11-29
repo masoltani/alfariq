@@ -1,0 +1,16 @@
+diff --git a/.github/workflows/deploy.yml b/.github/workflows/deploy.yml
+index 58e37f2..a30b0b0 100644
+--- a/.github/workflows/deploy.yml
++++ b/.github/workflows/deploy.yml
+@@ -34,6 +34,11 @@ jobs:
+         run: |
+           sed -i 's|<base href="/" />|<base href="/alfariq/" />|' ./release/wwwroot/index.html
+ 
++      # GitHub Pages n'a pas de repli côté serveur : recharger /alfariq/plus demande un fichier qui n'existe pas.
++      # Sa page 404.html sert alors l'appli, qui affiche la bonne page (la base est absolue, donc tout se charge).
++      - name: Serve the app for every address
++        run: cp ./release/wwwroot/index.html ./release/wwwroot/404.html
++
+       - name: Fix permissions
+         run: chmod -R +rX release/wwwroot
+ 
