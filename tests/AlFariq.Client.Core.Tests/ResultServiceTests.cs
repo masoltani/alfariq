@@ -301,4 +301,222 @@ public sealed class ResultServiceTests : IDisposable
         Assert.Null(sheet.Score);
         Assert.Empty(sheet.Players);
     }
+
+    private static EventInput Goal(Guid player, int? minute = null) => new(MatchEventType.Goal, player, minute);
+
+    [Fact]
+    public async Task An_event_is_added_with_an_optional_minute_without_changing_the_match_status()
+    {
+        var match = await NewMatchAsync();
+        var sami = await JoinAsync(match, "Sami", TeamSide.A);
+
+        await _results.AddEventAsync(match, Goal(sami));
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        await _results.AddEventAsync(match, new EventInput(MatchEventType.YellowCard, sami, 33));
+        var sheet = await SheetAsync(match);
+
+        Assert.Equal(MatchStatus.Planned, sheet.Match.Status);
+        Assert.Null(sheet.Score);
+        Assert.Equal([MatchEventType.YellowCard, MatchEventType.Goal], sheet.EventList.Select(item => item.Type));
+        Assert.Equal([33, (int?)null], sheet.EventList.Select(item => item.Minute));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(121)]
+    public async Task A_minute_outside_the_match_is_refused(int minute)
+    {
+        // 90 minutes de match : 120 au plus avec le temps additionnel.
+        var match = await NewMatchAsync(Evening with { DurationMinutes = 90 });
+        var sami = await JoinAsync(match, "Sami", TeamSide.A);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _results.AddEventAsync(match, Goal(sami, minute)));
+        await _results.AddEventAsync(match, Goal(sami, 120));
+
+        Assert.Single((await SheetAsync(match)).EventList);
+    }
+
+    [Fact]
+    public async Task An_event_needs_a_player_of_one_of_the_teams()
+    {
+        var match = await NewMatchAsync();
+        var unassigned = await JoinAsync(match, "Nour", null);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _results.AddEventAsync(match, Goal(unassigned)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _results.AddEventAsync(match, Goal(Guid.NewGuid())));
+        Assert.Empty((await SheetAsync(match)).EventList);
+    }
+
+    [Fact]
+    public async Task Events_are_refused_for_a_cancelled_match_and_a_sport_without_goals()
+    {
+        var cancelled = await NewMatchAsync();
+        var sami = await JoinAsync(cancelled, "Sami", TeamSide.A);
+        await Matches.CancelAsync(cancelled);
+        var basket = await NewMatchAsync(Evening with { SportCode = "basketball" });
+        var alice = await JoinAsync(basket, "Alice", TeamSide.A);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _results.AddEventAsync(cancelled, Goal(sami)));
+        await Assert.ThrowsAsync<ArgumentException>(() => _results.AddEventAsync(basket, Goal(alice)));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _results.AddEventAsync(cancelled, new EventInput((MatchEventType)99, sami)));
+    }
+
+    [Fact]
+    public async Task An_event_can_be_edited_and_deleted()
+    {
+        var match = await NewMatchAsync();
+        var sami = await JoinAsync(match, "Sami", TeamSide.A);
+        var alice = await JoinAsync(match, "Alice", TeamSide.B);
+        var added = await _results.AddEventAsync(match, Goal(sami, 10));
+
+        await _results.UpdateEventAsync(added.Id, new EventInput(MatchEventType.RedCard, alice, null));
+        var edited = Assert.Single((await SheetAsync(match)).EventList);
+
+        Assert.Equal((MatchEventType.RedCard, alice, (int?)null), (edited.Type, edited.PlayerId, edited.Minute));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => _results.UpdateEventAsync(added.Id, Goal(sami, 500)));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => _results.UpdateEventAsync(Guid.NewGuid(), Goal(sami)));
+
+        await _results.DeleteEventAsync(added.Id);
+        await _results.DeleteEventAsync(added.Id);
+
+        Assert.Empty((await SheetAsync(match)).EventList);
+    }
+
+    [Fact]
+    public async Task An_own_goal_counts_for_the_other_team_and_is_not_a_goal_of_its_player()
+    {
+        var match = await NewMatchAsync();
+        var sami = await JoinAsync(match, "Sami", TeamSide.A);
+        var alice = await JoinAsync(match, "Alice", TeamSide.B);
+
+        await _results.AddEventAsync(match, new EventInput(MatchEventType.OwnGoal, sami, 20));
+        await _results.AddEventAsync(match, Goal(alice, 30));
+        await _results.SaveAsync(match, new ResultInput(0, 2, [new PlayerTally(sami), new PlayerTally(alice, 1)]));
+        var sheet = await SheetAsync(match);
+
+        Assert.Equal(1, sheet.Players[sami].OwnGoals);
+        Assert.Equal(0, sheet.Players[sami].Goals);
+        Assert.Equal(0, sheet.PlayerGoals(TeamSide.A));
+        Assert.Equal(1, sheet.OwnGoalsFor(TeamSide.B));
+        Assert.Equal(2, sheet.GoalsCredited(TeamSide.B));
+        Assert.False(sheet.Score!.DiffersFrom(TeamSide.B, sheet.GoalsCredited(TeamSide.B)));
+    }
+
+    [Fact]
+    public async Task Saving_the_result_keeps_minutes_and_cards()
+    {
+        var match = await NewMatchAsync();
+        var sami = await JoinAsync(match, "Sami", TeamSide.A);
+        await _results.AddEventAsync(match, Goal(sami, 15));
+        await _results.AddEventAsync(match, new EventInput(MatchEventType.RedCard, sami, 40));
+
+        await _results.SaveAsync(match, new ResultInput(1, 0, [new PlayerTally(sami, Goals: 1)]));
+        var sheet = await SheetAsync(match);
+
+        Assert.Equal(15, sheet.EventList.Single(item => item.Type == MatchEventType.Goal).Minute);
+        Assert.Equal(1, sheet.Players[sami].RedCards);
+        Assert.Equal(1, sheet.Players[sami].Goals);
+    }
+
+    [Fact]
+    public async Task Cards_alone_do_not_count_as_scorers_or_assists()
+    {
+        var match = await NewMatchAsync();
+        var sami = await JoinAsync(match, "Sami", TeamSide.A);
+
+        await _results.AddEventAsync(match, new EventInput(MatchEventType.YellowCard, sami));
+        var tally = (await SheetAsync(match)).Players[sami];
+
+        Assert.Equal(1, tally.YellowCards);
+        Assert.True(tally.IsEmpty);
+    }
+
+    [Fact]
+    public async Task Clearing_the_result_also_clears_the_events()
+    {
+        var match = await NewMatchAsync();
+        var sami = await JoinAsync(match, "Sami", TeamSide.A);
+        await _results.SaveAsync(match, new ResultInput(1, 0));
+        await _results.AddEventAsync(match, Goal(sami, 5));
+        await _results.AddEventAsync(match, new EventInput(MatchEventType.YellowCard, sami, 6));
+
+        await _results.ClearAsync(match);
+
+        Assert.Empty((await SheetAsync(match)).EventList);
+        Assert.Empty(await Events.ListAsync());
+    }
+
+    private static EventInput Swap(Guid leaving, Guid entering, int? minute = null) =>
+        new(MatchEventType.Substitution, leaving, minute, entering);
+
+    [Fact]
+    public async Task A_substitution_names_a_player_going_off_and_one_coming_on_in_the_same_team()
+    {
+        var match = await NewMatchAsync();
+        var sami = await JoinAsync(match, "Sami", TeamSide.A);
+        var tom = await JoinAsync(match, "Tom", TeamSide.A);
+        var alice = await JoinAsync(match, "Alice", TeamSide.B);
+
+        var added = await _results.AddEventAsync(match, Swap(sami, tom, 46));
+        var item = Assert.Single((await SheetAsync(match)).EventList);
+
+        Assert.Equal(added.Id, item.Id);
+        Assert.Equal((sami, tom, (int?)46), (item.PlayerId, item.ReplacementPlayerId, item.Minute));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _results.AddEventAsync(match, Swap(sami, alice)));
+        await Assert.ThrowsAsync<ArgumentException>(() => _results.AddEventAsync(match, Swap(sami, sami)));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _results.AddEventAsync(match, new EventInput(MatchEventType.Substitution, sami)));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _results.AddEventAsync(match, new EventInput(MatchEventType.Goal, sami, null, tom)));
+    }
+
+    [Fact]
+    public async Task Once_players_are_placed_the_one_going_off_is_on_the_pitch_and_the_one_coming_on_is_not()
+    {
+        var match = await NewMatchAsync();
+        var sami = await JoinAsync(match, "Sami", TeamSide.A);
+        var alice = await JoinAsync(match, "Alice", TeamSide.A);
+        var tom = await JoinAsync(match, "Tom", TeamSide.A);
+        await Lineups.SetFormationAsync(match, TeamSide.A, "2-1-1");
+        await Lineups.PlaceAsync(match, TeamSide.A, 4, alice);
+        await Lineups.PlaceAsync(match, TeamSide.A, 0, sami);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _results.AddEventAsync(match, Swap(tom, sami)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _results.AddEventAsync(match, Swap(sami, alice)));
+        await _results.AddEventAsync(match, Swap(sami, tom, 70));
+        var lineup = (await SheetAsync(match)).Lineup.TeamA;
+
+        // La composition enregistrée ne change pas.
+        Assert.Equal(new[] { sami, alice }.Order(), lineup.OnPitch.Values.Select(player => player.Id).Order());
+        Assert.Equal([tom], lineup.OffPitch.Select(player => player.Id));
+    }
+
+    [Fact]
+    public async Task Editing_a_substitution_into_another_event_drops_the_player_coming_on()
+    {
+        var match = await NewMatchAsync();
+        var sami = await JoinAsync(match, "Sami", TeamSide.A);
+        var tom = await JoinAsync(match, "Tom", TeamSide.A);
+        var added = await _results.AddEventAsync(match, Swap(sami, tom));
+
+        await _results.UpdateEventAsync(added.Id, new EventInput(MatchEventType.YellowCard, sami));
+
+        Assert.Null(Assert.Single((await SheetAsync(match)).EventList).ReplacementPlayerId);
+    }
+
+    [Fact]
+    public async Task A_substitution_disappears_when_one_of_its_players_leaves_the_teams()
+    {
+        var match = await NewMatchAsync();
+        var sami = await JoinAsync(match, "Sami", TeamSide.A);
+        var tom = await JoinAsync(match, "Tom", TeamSide.A);
+        await _results.AddEventAsync(match, Swap(sami, tom));
+
+        await Lineups.AssignAsync(match, tom, null);
+
+        Assert.Empty((await SheetAsync(match)).EventList);
+    }
 }

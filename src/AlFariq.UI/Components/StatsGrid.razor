@@ -27,6 +27,28 @@
         <dd>@Totals.Assists</dd>
     </div>
 </dl>
+<dl class="stats-grid stats-grid--events">
+    <div>
+        <dt>@L["Stats_YellowCards"]</dt>
+        <dd>@Totals.YellowCards</dd>
+    </div>
+    <div>
+        <dt>@L["Stats_RedCards"]</dt>
+        <dd>@Totals.RedCards</dd>
+    </div>
+    <div>
+        <dt>@L["Stats_OwnGoals"]</dt>
+        <dd>@Totals.OwnGoals</dd>
+    </div>
+    <div>
+        <dt>@L["Stats_SubbedOff"]</dt>
+        <dd>@Totals.SubstitutedOff</dd>
+    </div>
+    <div>
+        <dt>@L["Stats_SubbedOn"]</dt>
+        <dd>@Totals.SubstitutedOn</dd>
+    </div>
+</dl>
 @if (Summary.AttendancePercent(PlayerId) is { } percent)
 {
     <p class="hint">@L["Stats_Attendance", percent, Totals.Played, Summary.Matches]</p>

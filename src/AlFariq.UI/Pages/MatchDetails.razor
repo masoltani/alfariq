@@ -61,6 +61,10 @@
         if (_match.Status != MatchStatus.Cancelled)
         {
             <MatchResultCard Sheet="_sheet!" />
+            if (SportCatalog.CountsGoals(_match.SportCode))
+            {
+                <MatchEventsCard Sheet="_sheet!" />
+            }
         }
 
         var lineup = _sheet!.Lineup;

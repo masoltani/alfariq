@@ -120,4 +120,26 @@ public sealed class StatisticsServiceTests : IDisposable
         var history = await Statistics.GetAsync();
         Assert.Equal("Sami", history.Find(history.OwnPlayerId!.Value)!.Name);
     }
+
+    [Fact]
+    public async Task Cards_own_goals_and_substitutions_are_counted_without_becoming_goals()
+    {
+        var match = await NewMatchAsync();
+        var sami = await JoinAsync(match, "Sami");
+        var tom = await JoinAsync(match, "Tom");
+        var alice = await JoinAsync(match, "Alice", TeamSide.B);
+        await Results.AddEventAsync(match, new EventInput(MatchEventType.YellowCard, sami));
+        await Results.AddEventAsync(match, new EventInput(MatchEventType.YellowCard, sami));
+        await Results.AddEventAsync(match, new EventInput(MatchEventType.RedCard, sami, 50));
+        await Results.AddEventAsync(match, new EventInput(MatchEventType.OwnGoal, tom, 12));
+        await Results.AddEventAsync(match, new EventInput(MatchEventType.Substitution, sami, 51, tom));
+        await SaveAsync(match, 0, 1, new PlayerTally(alice, Goals: 1));
+
+        var summary = await SummaryAsync();
+
+        Assert.Equal(
+            new PlayerStats(sami, 1, 0, 0, 1, YellowCards: 2, RedCards: 1, SubstitutedOff: 1), summary.For(sami));
+        Assert.Equal(new PlayerStats(tom, 1, 0, 0, 1, OwnGoals: 1, SubstitutedOn: 1), summary.For(tom));
+        Assert.Equal(1, summary.For(alice).Goals);
+    }
 }

@@ -301,6 +301,77 @@
   <data name="Calendar_Hijri" xml:space="preserve"><value>هجري</value></data>
   <data name="Calendar_Hint" xml:space="preserve"><value>التقويم الهجري هو تقويم أم القرى المدني، وهو تقويم محسوب: قد يبدأ الشهر قبل رؤية الهلال بيوم أو بعده. تبقى تواريخك محفوظة بالتقويم الميلادي.</value></data>
   <data name="Calendar_Echo" xml:space="preserve"><value>التاريخ الهجري: {0}</value></data>
+  <data name="Event_Goal" xml:space="preserve"><value>هدف</value></data>
+  <data name="Event_Assist" xml:space="preserve"><value>تمريرة حاسمة</value></data>
+  <data name="Event_OwnGoal" xml:space="preserve"><value>هدف في مرماه</value></data>
+  <data name="Event_YellowCard" xml:space="preserve"><value>بطاقة صفراء</value></data>
+  <data name="Event_RedCard" xml:space="preserve"><value>بطاقة حمراء</value></data>
+  <data name="Event_Minute" xml:space="preserve"><value>{0}'</value></data>
+  <data name="Event_NoMinute" xml:space="preserve"><value>بلا دقيقة</value></data>
+  <data name="Events_Title" xml:space="preserve"><value>الأحداث</value></data>
+  <data name="Events_PageTitle" xml:space="preserve"><value>أحداث المباراة</value></data>
+  <data name="Events_None" xml:space="preserve"><value>لا توجد أحداث مسجلة.</value></data>
+  <data name="Events_Manage" xml:space="preserve"><value>إدارة الأحداث</value></data>
+  <data name="Events_Add" xml:space="preserve"><value>إضافة حدث</value></data>
+  <data name="Events_LinkHint" xml:space="preserve"><value>الدقائق والبطاقات والأهداف في المرمى الخاص تُسجَّل على حدة. النتيجة المُدخلة هنا لا تُحفظ إلا عند التأكيد.</value></data>
+  <data name="Events_Type" xml:space="preserve"><value>نوع الحدث</value></data>
+  <data name="Events_Player" xml:space="preserve"><value>اللاعب</value></data>
+  <data name="Events_PlayerChoose" xml:space="preserve"><value>اختر لاعبًا</value></data>
+  <data name="Events_PlayerRequired" xml:space="preserve"><value>اختر لاعبًا.</value></data>
+  <data name="Events_Minute" xml:space="preserve"><value>الدقيقة (اختياري)</value></data>
+  <data name="Events_MinuteHint" xml:space="preserve"><value>من 1 إلى {0}. اتركها فارغة إن لم تكن تعرفها.</value></data>
+  <data name="Events_MinuteInvalid" xml:space="preserve"><value>يجب أن تكون الدقيقة عددًا صحيحًا من 1 إلى {0}.</value></data>
+  <data name="Events_AddButton" xml:space="preserve"><value>إضافة</value></data>
+  <data name="Events_SaveButton" xml:space="preserve"><value>حفظ</value></data>
+  <data name="Events_Cancel" xml:space="preserve"><value>إلغاء</value></data>
+  <data name="Events_Edit" xml:space="preserve"><value>تعديل</value></data>
+  <data name="Events_EditOf" xml:space="preserve"><value>تعديل: {0}</value></data>
+  <data name="Events_Delete" xml:space="preserve"><value>حذف</value></data>
+  <data name="Events_DeleteOf" xml:space="preserve"><value>حذف: {0}</value></data>
+  <data name="Events_DeleteConfirm" xml:space="preserve"><value>حذف هذا الحدث؟</value></data>
+  <data name="Events_DeleteYes" xml:space="preserve"><value>نعم، احذف</value></data>
+  <data name="Events_DeleteNo" xml:space="preserve"><value>إبقاء</value></data>
+  <data name="Events_Added" xml:space="preserve"><value>تمت إضافة الحدث.</value></data>
+  <data name="Events_Updated" xml:space="preserve"><value>تم تعديل الحدث.</value></data>
+  <data name="Events_Deleted" xml:space="preserve"><value>تم حذف الحدث.</value></data>
+  <data name="Events_Failed" xml:space="preserve"><value>فشل الحفظ. حاول مجددًا.</value></data>
+  <data name="Events_NoTeams" xml:space="preserve"><value>وزّع اللاعبين على الفريقين أولًا لتسجيل الأحداث.</value></data>
+  <data name="Events_UnsupportedSport" xml:space="preserve"><value>الأحداث غير متاحة لهذه الرياضة.</value></data>
+  <data name="Events_Cancelled" xml:space="preserve"><value>هذه المباراة ملغاة: أعدها لتسجيل الأحداث.</value></data>
+  <data name="Events_Back" xml:space="preserve"><value>العودة إلى المباراة</value></data>
+  <data name="Events_Warn_SecondYellow" xml:space="preserve"><value>بطاقة صفراء ثانية: لا تنسَ تسجيل البطاقة الحمراء.</value></data>
+  <data name="Events_Warn_AfterRed" xml:space="preserve"><value>وقع هذا الحدث بعد البطاقة الحمراء لهذا اللاعب.</value></data>
+  <data name="Events_Warn_Beyond" xml:space="preserve"><value>الدقيقة تتجاوز المدة المقررة للمباراة.</value></data>
+  <data name="Event_Substitution" xml:space="preserve"><value>تبديل</value></data>
+  <data name="Event_SubLine" xml:space="preserve"><value>{0} يخرج، {1} يدخل</value></data>
+  <data name="Events_PlayerOut" xml:space="preserve"><value>اللاعب الخارج</value></data>
+  <data name="Events_PlayerIn" xml:space="preserve"><value>اللاعب الداخل</value></data>
+  <data name="Events_PlayerInRequired" xml:space="preserve"><value>اختر اللاعب الداخل.</value></data>
+  <data name="Events_NoSubstitute" xml:space="preserve"><value>لا يوجد لاعب احتياطي في هذا الفريق.</value></data>
+  <data name="Stats_YellowCards" xml:space="preserve"><value>بطاقات صفراء</value></data>
+  <data name="Stats_RedCards" xml:space="preserve"><value>بطاقات حمراء</value></data>
+  <data name="Stats_OwnGoals" xml:space="preserve"><value>أهداف في مرماه</value></data>
+  <data name="Stats_SubbedOff" xml:space="preserve"><value>مرات الخروج</value></data>
+  <data name="Stats_SubbedOn" xml:space="preserve"><value>مرات الدخول</value></data>
+  <data name="Clock_Title" xml:space="preserve"><value>المؤقت</value></data>
+  <data name="Clock_Elapsed" xml:space="preserve"><value>وقت اللعب المنقضي</value></data>
+  <data name="Clock_NotStarted" xml:space="preserve"><value>لم يبدأ. لا يبدأ أبدًا من تلقاء نفسه.</value></data>
+  <data name="Clock_Running" xml:space="preserve"><value>جارٍ</value></data>
+  <data name="Clock_Paused" xml:space="preserve"><value>متوقف مؤقتًا</value></data>
+  <data name="Clock_Stopped" xml:space="preserve"><value>متوقف</value></data>
+  <data name="Clock_Start" xml:space="preserve"><value>تشغيل المؤقت</value></data>
+  <data name="Clock_Pause" xml:space="preserve"><value>إيقاف مؤقت</value></data>
+  <data name="Clock_Resume" xml:space="preserve"><value>استئناف</value></data>
+  <data name="Clock_Stop" xml:space="preserve"><value>إيقاف</value></data>
+  <data name="Clock_Reset" xml:space="preserve"><value>تصفير</value></data>
+  <data name="Clock_ResetConfirm" xml:space="preserve"><value>تصفير المؤقت؟ لا تتغير الدقائق المسجلة سابقًا.</value></data>
+  <data name="Clock_ResetYes" xml:space="preserve"><value>نعم، صفّر</value></data>
+  <data name="Clock_ResetNo" xml:space="preserve"><value>إبقاء المؤقت</value></data>
+  <data name="Clock_Failed" xml:space="preserve"><value>تعذّر تغيير المؤقت. حاول مجددًا.</value></data>
+  <data name="Events_MinuteLess" xml:space="preserve"><value>الدقيقة، أقل بواحدة</value></data>
+  <data name="Events_MinuteMore" xml:space="preserve"><value>الدقيقة، أكثر بواحدة</value></data>
+  <data name="Events_MinuteFromClock" xml:space="preserve"><value>الدقيقة مقترحة من المؤقت: غيّرها أو امسحها عند الحاجة.</value></data>
+  <data name="Events_MinuteUseClock" xml:space="preserve"><value>استخدام دقيقة المؤقت</value></data>
   <data name="Theme_Label" xml:space="preserve"><value>المظهر</value></data>
   <data name="Theme_Auto" xml:space="preserve"><value>تلقائي</value></data>
   <data name="Theme_Light" xml:space="preserve"><value>فاتح</value></data>

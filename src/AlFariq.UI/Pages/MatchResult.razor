@@ -71,7 +71,7 @@
                 @foreach (var team in teams)
                 {
                     <GoalMismatch @key="team.Side" Score="score" Side="team.Side" TeamName="@Name(team)"
-                                  PlayerGoals="team.Players.Sum(player => _tallies[player.Id].Goals)" />
+                                  PlayerGoals="team.Players.Sum(player => _tallies[player.Id].Goals) + _sheet.OwnGoalsFor(team.Side)" />
                 }
             </div>
 
@@ -129,6 +129,11 @@
                         }
                     }
                 </details>
+
+                <p class="hint">@L["Events_LinkHint"]</p>
+                <div class="actions">
+                    <a class="button button--ghost" href="matchs/@Id/evenements">@L["Events_Manage"]</a>
+                </div>
             }
 
             <p class="hint squad-hint">@L["Result_SaveHint"]</p>
@@ -225,7 +230,7 @@
                     ? new TallyForm { Goals = saved.Goals, Assists = saved.Assists }
                     : new TallyForm());
             // Replié au départ : les buteurs sont facultatifs.
-            _scorersOpen = sheet.Players.Count > 0;
+            _scorersOpen = sheet.Players.Values.Any(tally => !tally.IsEmpty);
             _sheet = sheet;
         }
         catch (Exception exception)

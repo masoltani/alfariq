@@ -1,7 +1,19 @@
 namespace AlFariq.Domain;
 
 /// <summary>La participation d'un joueur à un match, dans une des équipes.</summary>
-public sealed record Appearance(Guid PlayerId, TeamSide Side, int Goals = 0, int Assists = 0);
+/// <param name="OwnGoals">Les buts contre son camp : ils ne sont pas des buts du joueur.</param>
+/// <param name="SubstitutedOff">Les fois où il est sorti sur remplacement.</param>
+/// <param name="SubstitutedOn">Les fois où il est entré sur remplacement.</param>
+public sealed record Appearance(
+    Guid PlayerId,
+    TeamSide Side,
+    int Goals = 0,
+    int Assists = 0,
+    int OwnGoals = 0,
+    int YellowCards = 0,
+    int RedCards = 0,
+    int SubstitutedOff = 0,
+    int SubstitutedOn = 0);
 
 /// <summary>Un match, son score et les joueurs de ses équipes (RG-STA-04).</summary>
 public sealed record FinishedMatch(Match Match, MatchScore Score, IReadOnlyList<Appearance> Appearances);
@@ -14,7 +26,12 @@ public sealed record PlayerStats(
     int Draws = 0,
     int Losses = 0,
     int Goals = 0,
-    int Assists = 0);
+    int Assists = 0,
+    int OwnGoals = 0,
+    int YellowCards = 0,
+    int RedCards = 0,
+    int SubstitutedOff = 0,
+    int SubstitutedOn = 0);
 
 /// <summary>Les statistiques d'une période.</summary>
 /// <param name="Matches">Les matchs terminés pris en compte.</param>
@@ -83,6 +100,11 @@ public static class StatsCalculator
                     Losses = stats.Losses + (score.Winner is { } winner && winner != appearance.Side ? 1 : 0),
                     Goals = stats.Goals + appearance.Goals,
                     Assists = stats.Assists + appearance.Assists,
+                    OwnGoals = stats.OwnGoals + appearance.OwnGoals,
+                    YellowCards = stats.YellowCards + appearance.YellowCards,
+                    RedCards = stats.RedCards + appearance.RedCards,
+                    SubstitutedOff = stats.SubstitutedOff + appearance.SubstitutedOff,
+                    SubstitutedOn = stats.SubstitutedOn + appearance.SubstitutedOn,
                 };
             }
         }

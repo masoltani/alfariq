@@ -25,12 +25,13 @@
             @(score.Winner is { } winner ? L["Result_Winner", Name(Sheet.Lineup.Team(winner))] : L["Result_Draw"])
         </p>
 
-        if (Sheet.Players.Count > 0)
+        if (Sheet.Players.Values.Any(tally => !tally.IsEmpty))
         {
             <h3 class="scorers__title">@L["Result_ScorersTitle"]</h3>
             foreach (var team in teams)
             {
-                var cited = team.Players.Where(player => Sheet.Players.ContainsKey(player.Id))
+                var cited = team.Players
+                    .Where(player => Sheet.Players.TryGetValue(player.Id, out var found) && !found.IsEmpty)
                     .OrderByDescending(player => Sheet.Players[player.Id].Goals)
                     .ToList();
                 if (cited.Count > 0)
@@ -57,7 +58,7 @@
         foreach (var team in teams)
         {
             <GoalMismatch @key="team.Side" Score="score" Side="team.Side" TeamName="@Name(team)"
-                          PlayerGoals="Sheet.PlayerGoals(team.Side)" />
+                          PlayerGoals="Sheet.GoalsCredited(team.Side)" />
         }
 
         var updated = MatchSchedule.ToLocal(Sheet.Match.UpdatedAt, Clock.LocalTimeZone);

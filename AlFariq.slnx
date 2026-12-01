@@ -11,4 +11,5 @@
     <Project Path="tests/AlFariq.Domain.Tests/AlFariq.Domain.Tests.csproj" />
     <Project Path="tests/AlFariq.Web.Tests/AlFariq.Web.Tests.csproj" />
   </Folder>
+  <Project Path="BenchmarkSuite1/BenchmarkSuite1.csproj" />
 </Solution>

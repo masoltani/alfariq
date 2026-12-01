@@ -33,7 +33,7 @@ AlFariq est une application de gestion de matchs de sport entre amis. Le footbal
 
 | Release | Périmètre fonctionnel |
 |---|---|
-| **R0** | Profil local, répertoire de joueurs, match, sélection des joueurs, équipes (manuel et automatique), postes et schéma de terrain, partage, résultat, historique, statistiques de base, export/import, paramètres. Tout en local. |
+| **R0** | Profil local, répertoire de joueurs, match, sélection des joueurs, équipes (manuel et automatique), postes et schéma de terrain, partage, résultat, historique, statistiques de base, export/import, paramètres. Tout en local. Équipe locale (effectif, convocations, composition, statistiques), match d'une seule équipe contre un adversaire, saison ou compétition d'une équipe et son calendrier, partage de la composition et du calendrier. |
 | **R1** | Compte, synchronisation, profil complet, équipes, invitations par lien, réponses de présence, liste d'attente, remplaçants, page de match partageable, notifications dans l'appli, droits sur les données personnelles. |
 | **R2** | Stades et terrains, réservations, conflits de créneaux, partage de coût, rappels, matchs privés/publics, découverte et demandes de participation. |
 | **R3** | Postes d'un joueur, compétences, notes et commentaires, retours (sur soi, sur les autres, sur le match), synthèses, modération. |
@@ -96,7 +96,10 @@ Le créateur d'un match en est organisateur par défaut ; il peut déléguer ce 
 | **Joueur** | Personne susceptible de participer à un match. Peut être **invité** (sans compte, créé par un organisateur) ou **réel** (lié à un compte). |
 | **Répertoire** | Liste personnelle des joueurs d'un utilisateur. |
 | **Profil** | Identité d'un utilisateur (nom affiché, sports, poste préféré, visibilité). |
-| **Équipe** | Groupe durable de joueurs avec un nom, un sport et des rôles. |
+| **Équipe** | Groupe durable de joueurs avec un nom, un sport et des rôles. En R0, une équipe locale n'a qu'un effectif, sans comptes ni rôles. |
+| **Match d'une seule équipe** | Match où seule une équipe est composée ; l'adversaire n'a ni joueur ni événement, seulement un nom, une couleur et un score. |
+| **Convocation** | Choix des joueurs de l'effectif appelés pour un match ; elle est conservée dans l'historique. |
+| **Saison** | Période suivie pour une équipe (saison, championnat, coupe, tournoi, amical), avec ses rencontres, son calendrier et son bilan. |
 | **Côté (ou camp)** | Chacune des deux formations qui s'affrontent dans un match (A et B). Un côté peut être rattaché à une équipe ou être ponctuel. |
 | **Composition** | Répartition des joueurs entre les côtés, avec postes et emplacements. |
 | **Match** | Rencontre planifiée à une date, avec un format, un lieu et des participants. |
@@ -150,6 +153,9 @@ Barre inférieure à 4 entrées : **Accueil**, **Matchs**, **Joueurs** (R0) puis
 | Résultat | Score, buteurs, statut. | R0 |
 | Répertoire de joueurs | Liste, recherche, fiche joueur (matchs, statistiques). | R0 |
 | Statistiques | Classements et filtres par période. | R0 |
+| Mes équipes | Liste, fiche d'équipe (effectif, statistiques, forme récente), équipe principale. | R0 |
+| Convocation | Choix des convoqués, présence, reprise depuis un match précédent. | R0 |
+| Saisons et calendrier | Saisons d'une équipe, rencontres, bilan, partage. | R0 |
 | Sauvegarde / restauration | Export, import, rappel. | R0 |
 | Paramètres | Langue (français, anglais, arabe), calendrier (grégorien ou hijri), thème, sport par défaut, à propos. | R0 |
 | Versions et nouveautés | Version affichée, journal des changements multilingue, bandeau après mise à jour. | R0 |
@@ -196,10 +202,11 @@ Barre inférieure à 4 entrées : **Accueil**, **Matchs**, **Joueurs** (R0) puis
 - **RG-MAT-04** : un match peut être dupliqué (même lieu, mêmes joueurs, date décalée de 7 jours par défaut).
 - **RG-MAT-05** : un match terminé reste modifiable (correction du score), avec date de dernière modification.
 - **RG-MAT-06** : un match annulé n'entre pas dans les statistiques.
+- **RG-MAT-08** : un match a un mode : **deux équipes** (par défaut) ou **une seule équipe contre un adversaire**. En mode une équipe, seul le côté A a des participants ; l'adversaire a un nom, une couleur et un score. Un match passe en mode une équipe seulement si son côté B n'a aucun participant.
 - **RG-MAT-07** : un match ne peut pas être supprimé définitivement s'il appartient à une compétition ; il peut être annulé.
 
 ### 7.4 Composition d'équipes
-- **RG-COM-01** : un match a deux côtés (A et B) ; chacun a un nom et une couleur. Un côté peut référencer une équipe existante (R1).
+- **RG-COM-01** : un match a deux côtés (A et B) ; chacun a un nom et une couleur. Un côté peut référencer une équipe existante (équipe locale en R0, équipe du compte en R1). En mode une équipe (RG-MAT-08), le côté B est l'adversaire, sans joueur.
 - **RG-COM-02** : un participant est dans **au plus un côté** ; il peut être « non assigné ».
 - **RG-COM-03** : l'écart d'effectifs entre deux côtés est de 1 joueur maximum après une suggestion automatique ; la saisie manuelle n'est pas contrainte mais avertit.
 - **RG-COM-04** : un poste est facultatif ; il n'est unique que par emplacement (un seul joueur par emplacement du schéma).
@@ -218,15 +225,17 @@ Barre inférieure à 4 entrées : **Accueil**, **Matchs**, **Joueurs** (R0) puis
 
 ### 7.6 Résultat et événements de match
 - **RG-RES-01** : le score est un entier positif ou nul par côté.
-- **RG-RES-02** : les événements (but, passe décisive) sont facultatifs ; chaque événement référence un participant et, si connu, la minute.
+- **RG-RES-02** : les événements (but, passe décisive, but contre son camp, carton jaune, carton rouge, remplacement) sont facultatifs ; chaque événement référence un participant (deux pour un remplacement : le sortant et l'entrant) et, si connue, la minute.
 - **RG-RES-03** : le nombre de buts saisis par joueur est comparé au score ; un écart provoque un avertissement, pas un blocage.
 - **RG-RES-04** : le résultat est : victoire d'un côté, ou match nul. Pas de prolongation ni de tirs au but en R0 (ajoutés en R4 pour les coupes).
 - **RG-RES-05** : un match passe « Terminé » dès qu'un score est validé.
+- **RG-RES-06** : un but contre son camp compte pour l'équipe adverse dans le contrôle d'écart avec le score, et n'est pas un but du joueur dans ses statistiques.
+- **RG-RES-07** : le chronomètre est facultatif et jamais lancé automatiquement ; la minute proposée pour un événement est celle du chrono en marche, toujours modifiable ou effaçable. Il ne change pas le statut du match.
 
 ### 7.7 Statistiques
 - **RG-STA-01** : les statistiques sont **calculées** à partir des matchs terminés ; aucune statistique n'est saisie à la main.
 - **RG-STA-02** : par joueur : matchs joués, victoires, nuls, défaites, buts, passes (si renseignées), taux de présence.
-- **RG-STA-03** : par équipe (R1) : mêmes indicateurs, sur une période.
+- **RG-STA-03** : par équipe (R0 pour une équipe locale) : matchs, victoires, nuls, défaites, buts pour et contre, forme récente, sur une période ou une saison ; les cartons, remplacements et buts contre son camp sont comptés par joueur et pour l'équipe.
 - **RG-STA-04** : un joueur compte comme « ayant joué » s'il est titulaire ou remplaçant entré (si cette information est saisie) ; par défaut, tout participant assigné à un côté d'un match terminé.
 - **RG-STA-05** : un filtre de période (mois, saison, tout) s'applique à tous les calculs.
 - **RG-STA-06** : les statistiques d'un joueur sont visibles de lui-même et des membres de ses équipes, sauf si son profil est privé.
@@ -311,6 +320,21 @@ Barre inférieure à 4 entrées : **Accueil**, **Matchs**, **Joueurs** (R0) puis
 - **RG-VAL-03** : le badge est affiché sur le profil et sur la liste des participants.
 - **RG-VAL-04** : les pièces éventuellement fournies pour une validation ne sont jamais visibles des autres utilisateurs et sont supprimées après validation.
 
+### 7.18 Équipe locale, convocations et saisons (R0)
+- **RG-ELO-01** : une équipe locale a un nom, un sport, une couleur, un format habituel et un effectif de joueurs du répertoire ; un joueur peut être dans plusieurs équipes. Elle peut être archivée ; elle n'est supprimée (logiquement) que sans match.
+- **RG-ELO-02** : retirer un joueur de l'effectif ne le retire ni du répertoire ni des matchs passés.
+- **RG-ELO-03** : un match garde le nom et la couleur de l'équipe tels qu'ils étaient à la création, même si l'équipe est renommée.
+- **RG-ELO-04** : l'équipe locale est reprise telle quelle comme équipe du compte à la migration (RG-EQP-01).
+- **RG-CVC-01** : les convoqués d'un match sont ses participants du côté de l'équipe ; un participant est « convoqué », puis, après le match, « présent » ou « absent » (marqués à la main en R0).
+- **RG-CVC-02** : l'historique des convocations est conservé et sert aux statistiques de présence.
+- **RG-CVC-03** : la reprise depuis un match précédent est facultative et choisie élément par élément (convocation, formation et postes, remplaçants) ; elle n'écarte que les joueurs archivés, retirés de l'effectif ou absents, et ne modifie jamais le match source.
+- **RG-CVC-04** : la proposition de composition d'une équipe tient compte du poste préféré puis du niveau perçu, et peut favoriser ceux qui ont le moins été titulaires ; elle ne remplace jamais une composition existante sans confirmation.
+- **RG-SAI-01** : une saison a un nom, un type, une équipe, des dates facultatives, une règle de points (3, 1, 0 par défaut) et un état (en cours, terminée).
+- **RG-SAI-02** : un match appartient à une saison au plus ; supprimer une saison détache ses matchs.
+- **RG-SAI-03** : le bilan d'une saison est calculé à partir de ses matchs terminés (points, matchs, victoires, nuls, défaites, buts) ; aucun classement des autres équipes n'est tenu en R0 (R4).
+- **RG-SAI-04** : une rencontre du calendrier est un match planifié en mode une équipe, avec domicile, extérieur ou terrain neutre et un libellé facultatif.
+- **RG-PAR-01** : le partage d'une composition d'une seule équipe ne montre que cette équipe, l'adversaire par son nom, et jamais les niveaux perçus ; le partage d'un calendrier montre les prochaines rencontres, les derniers résultats, ou les deux.
+
 ---
 
 ## 8. Cycles de vie (états)
@@ -373,6 +397,8 @@ Créée → Utilisée / Expirée / Révoquée
 | 5 | Les matchs publics reposent-ils sur la ville seule ou sur une géolocalisation précise ? | Vie privée, R6. |
 | 6 | Faut-il un mode « club » (plusieurs équipes, plusieurs entraîneurs) dès R1 ? | Modèle d'équipe et de droits. |
 | 7 | Doit-on gérer plusieurs sports par équipe ? | Catalogues de postes et de compétences. |
+| 11 | Plusieurs équipes locales par appareil dès R0 (proposé : oui) ? | Modèle d'équipe, mode « club » (question 6). |
+| 12 | Enregistrer les joueurs de l'adversaire ? (proposé : non) | Modèle de match, statistiques, vie privée. |
 | 8 | Quel mode d'authentification en priorité (lien magique, mot de passe, Google) ? | Friction à l'inscription. |
 | 9 | La promotion depuis la liste d'attente est-elle automatique par défaut ? | Expérience des organisateurs. |
 | 10 | Autorise-t-on un match sans date précise (« à fixer ») ? | Modèle de match, sondage de dates (idée future). |

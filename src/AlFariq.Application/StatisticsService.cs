@@ -47,8 +47,11 @@ public sealed class StatisticsService
             .ToLookup(participant => participant.MatchId);
         var sides = (await _sides.ListAsync(cancellationToken: cancellationToken))
             .ToLookup(side => side.MatchId);
-        var events = (await _events.ListAsync(cancellationToken: cancellationToken))
-            .ToLookup(item => (item.MatchId, item.PlayerId));
+        var all = await _events.ListAsync(cancellationToken: cancellationToken);
+        var events = all.ToLookup(item => (item.MatchId, item.PlayerId));
+        var entries = all
+            .Where(item => item.Type == MatchEventType.Substitution && item.ReplacementPlayerId is not null)
+            .ToLookup(item => (item.MatchId, item.ReplacementPlayerId!.Value));
 
         FinishedMatch Describe(Match match)
         {
@@ -68,7 +71,12 @@ public sealed class StatisticsService
                         participant.PlayerId,
                         participant.Side!.Value,
                         own.Count(item => item.Type == MatchEventType.Goal),
-                        own.Count(item => item.Type == MatchEventType.Assist));
+                        own.Count(item => item.Type == MatchEventType.Assist),
+                        own.Count(item => item.Type == MatchEventType.OwnGoal),
+                        own.Count(item => item.Type == MatchEventType.YellowCard),
+                        own.Count(item => item.Type == MatchEventType.RedCard),
+                        own.Count(item => item.Type == MatchEventType.Substitution),
+                        entries[(match.Id, participant.PlayerId)].Count());
                 })
                 .ToList();
 

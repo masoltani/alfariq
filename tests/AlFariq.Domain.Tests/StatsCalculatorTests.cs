@@ -143,4 +143,26 @@ public class StatsCalculatorTests
 
         Assert.Equal(new[] { (1, "Karim"), (1, "Sami"), (3, "Alice") }, Places(ranking));
     }
+
+    [Fact]
+    public void Cards_own_goals_and_substitutions_add_up_over_matches()
+    {
+        var summary = Compute(
+            Played(
+                1,
+                0,
+                new Appearance(Sami.Id, TeamSide.A, YellowCards: 1, SubstitutedOff: 1),
+                new Appearance(Alice.Id, TeamSide.B, OwnGoals: 1, SubstitutedOn: 1)),
+            Played(
+                0,
+                0,
+                new Appearance(Sami.Id, TeamSide.A, YellowCards: 1, RedCards: 1),
+                new Appearance(Alice.Id, TeamSide.B)));
+
+        var sami = summary.For(Sami.Id);
+        var alice = summary.For(Alice.Id);
+
+        Assert.Equal((2, 1, 1, 0), (sami.YellowCards, sami.RedCards, sami.SubstitutedOff, sami.OwnGoals));
+        Assert.Equal((1, 1, 0), (alice.OwnGoals, alice.SubstitutedOn, alice.Goals));
+    }
 }

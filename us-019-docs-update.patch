@@ -1,0 +1,94 @@
+diff --git a/docs/specifications-fonctionnelles.md b/docs/specifications-fonctionnelles.md
+index a55de2b..b9bbf59 100644
+--- a/docs/specifications-fonctionnelles.md
++++ b/docs/specifications-fonctionnelles.md
+@@ -218,10 +218,12 @@ Barre inférieure à 4 entrées : **Accueil**, **Matchs**, **Joueurs** (R0) puis
+ 
+ ### 7.6 Résultat et événements de match
+ - **RG-RES-01** : le score est un entier positif ou nul par côté.
+-- **RG-RES-02** : les événements (but, passe décisive, carton jaune, carton rouge, remplacement) sont facultatifs ; chaque événement référence un participant (deux pour un remplacement : le sortant et l'entrant) et, si connue, la minute.
++- **RG-RES-02** : les événements (but, passe décisive, but contre son camp, carton jaune, carton rouge, remplacement) sont facultatifs ; chaque événement référence un participant (deux pour un remplacement : le sortant et l'entrant) et, si connue, la minute.
+ - **RG-RES-03** : le nombre de buts saisis par joueur est comparé au score ; un écart provoque un avertissement, pas un blocage.
+ - **RG-RES-04** : le résultat est : victoire d'un côté, ou match nul. Pas de prolongation ni de tirs au but en R0 (ajoutés en R4 pour les coupes).
+ - **RG-RES-05** : un match passe « Terminé » dès qu'un score est validé.
++- **RG-RES-06** : un but contre son camp compte pour l'équipe adverse dans le contrôle d'écart avec le score, et n'est pas un but du joueur dans ses statistiques.
++- **RG-RES-07** : le chronomètre est facultatif et jamais lancé automatiquement ; la minute proposée pour un événement est celle du chrono en marche, toujours modifiable ou effaçable. Il ne change pas le statut du match.
+ 
+ ### 7.7 Statistiques
+ - **RG-STA-01** : les statistiques sont **calculées** à partir des matchs terminés ; aucune statistique n'est saisie à la main.
+diff --git a/docs/specifications-techniques.md b/docs/specifications-techniques.md
+index 0d0b2e3..560b26a 100644
+--- a/docs/specifications-techniques.md
++++ b/docs/specifications-techniques.md
+@@ -231,10 +231,10 @@ erDiagram
+ | `profile` | user_id (compte), nom affiché, sport par défaut, poste préféré, bio, visibilité, niveau de validation | R0 (local) / R1 |
+ | `player` | propriétaire, profil lié (nullable), nom, poste préféré, niveau perçu, archivé | R0 |
+ | `position` | sport, code, nom, zone (gardien, défense, milieu, attaque) | R0 |
+-| `match` | sport, organisateur, date et heure, durée, format, lieu (texte), terrain (nullable), statut, visibilité, capacité, compétition (nullable), notes | R0 |
++| `match` | sport, organisateur, date et heure, durée, format, lieu (texte), terrain (nullable), statut, visibilité, capacité, compétition (nullable), notes, chronomètre (démarrage, pauses, arrêt ; nullable) | R0 |
+ | `match_side` | match, libellé (A/B), nom, couleur, équipe (nullable), formation, score | R0 |
+ | `match_participant` | match, joueur ou profil, statut, côté (nullable), poste, emplacement, remplaçant, rang d'attente | R0 (simplifié) / R1 |
+-| `match_event` | match, participant, type (but, passe, carton jaune, carton rouge, remplacement), minute, second participant (remplacement) | R0 |
++| `match_event` | match, participant, type (but, passe, but contre son camp, carton jaune, carton rouge, remplacement), minute, second participant (remplacement) | R0 |
+ | `team` | nom, sport, couleur, créateur | R1 |
+ | `team_member` | équipe, profil ou joueur, rôles | R1 |
+ | `invitation` | cible (équipe ou match), jeton (haché), expiration, utilisations max, statut | R1 |
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 9a88bfa..cf88d43 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -54,7 +54,7 @@ Les rôles ne sont pas des types de compte fixes mais des **rôles contextuels**
+ 
+ | Release | Thème | Contenu principal | Connexion requise |
+ |---|---|---|---|
+-| **R0** | MVP hors ligne « Match entre potes » | Joueurs, match, équipes, score, historique, stats simples, partage WhatsApp, sauvegarde, langues (français, anglais, arabe), cartons et remplacements | Non |
++| **R0** | MVP hors ligne « Match entre potes » | Joueurs, match, équipes, score, historique, stats simples, partage WhatsApp, sauvegarde, langues (français, anglais, arabe), cartons, remplacements, buts contre son camp et chronomètre facultatif | Non |
+ | **R1** | Comptes et invitations | Compte, synchronisation, équipes, invitations, RSVP, liste d'attente, remplaçants | Oui (avec repli hors ligne) |
+ | **R2** | Organisation | Terrains, réservations, matchs privés/publics, rappels | Oui |
+ | **R3** | Évaluations et retours | Postes, compétences, notes et commentaires, retours entre joueurs | Oui |
+@@ -286,28 +286,33 @@ Critères d'acceptation :
+ - *Hors périmètre :* saisie directe d'une date hijri, correction manuelle de ±1 jour, chiffres arabes-indiens (٠١٢٣, les chiffres latins sont gardés), autres langues, détection de la langue côté serveur.
+ - *Risques :* mise en page en arabe (largeur des textes, ordre des éléments, texte mêlé latin/arabe) ; date hijri lue sans le savoir (le calendrier est nommé dans l'affichage) ; décalage d'un jour avec l'observation de la lune (indiqué ; correction manuelle possible plus tard).
+ 
+-### US-019 — Cartons, remplacements et minutes des événements
+-En tant qu'organisateur, je veux noter les cartons jaunes et rouges, les remplacements et, si je le souhaite, la minute de chaque événement (y compris des buts et des passes) afin de garder une trace complète du déroulement d'un match.
+-Priorité : C — Taille : L (à livrer en deux lots : 1. minutes et cartons, 2. remplacements et statistiques) — Dépend de : US-012, US-010, US-014, US-015
++### US-019 — Cartons, remplacements, buts contre son camp, minutes et chronomètre
++En tant qu'organisateur, je veux noter les cartons jaunes et rouges, les remplacements, les buts contre son camp et, si je le souhaite, la minute de chaque événement (y compris des buts et des passes), avec un chronomètre que je lance seulement si je le veux, afin de garder une trace complète du déroulement d'un match.
++Priorité : C — Taille : L (à livrer en trois lots : 1. minutes, cartons et buts contre son camp, 2. remplacements et statistiques, 3. chronomètre) — Dépend de : US-012, US-010, US-014, US-015
+ Critères d'acceptation :
+-- Sur la saisie du résultat d'un match, je peux ajouter un **carton jaune**, un **carton rouge** ou un **remplacement** en trois taps au plus : type, joueur (ou joueur sortant puis entrant), minute facultative. Tout reste facultatif, comme les buts et les passes.
+-- La **minute est facultative** pour tous les événements, buts et passes compris. C'est un nombre entier de 1 à la durée du match augmentée de 30 minutes (temps additionnel). Un événement sans minute reste valable.
++- Sur la saisie du résultat d'un match, je peux ajouter un **carton jaune**, un **carton rouge**, un **remplacement** ou un **but contre son camp** en trois taps au plus : type, joueur (ou joueur sortant puis entrant), minute facultative. Tout reste facultatif, comme les buts et les passes.
++- Un **but contre son camp** (CSC) est noté pour le joueur qui l'a marqué, sans passeur. Il compte pour l'**autre équipe** dans la comparaison avec le score (avertissement d'écart, RG-RES-03) et n'est **pas** un but du joueur dans ses statistiques : il a son propre compteur.
++- La **minute est facultative** pour tous les événements, buts et passes compris. Elle se **choisit librement** (champ numérique et boutons + et −) ou se laisse vide. C'est un nombre entier de 1 à la durée du match augmentée de 30 minutes (temps additionnel). Un événement sans minute reste valable.
++- Un **chronomètre** est proposé, mais **jamais lancé automatiquement** : l'organisateur le démarre (« Lancer le chrono ») s'il le souhaite, puis peut le mettre en pause (mi-temps), le reprendre et l'arrêter. Tant qu'il tourne, la minute courante est **proposée par défaut** pour chaque événement saisi ; elle reste modifiable ou effaçable. Sans chrono lancé, aucune minute n'est proposée.
++- Le chrono se calcule à partir de l'heure de démarrage et des pauses enregistrées : il reste juste si l'écran se verrouille, si l'appli passe en arrière-plan ou si elle est fermée puis rouverte, et il fonctionne hors ligne. Il ne change pas le statut du match (RG-RES-05) : le match devient « Terminé » à la validation du résultat, comme avant. La minute N est la N-ième minute de jeu (de 0 min 00 s à 0 min 59 s : minute 1).
+ - Un remplacement désigne un joueur **sortant** et un joueur **entrant** de la même équipe ; l'entrant doit être un remplaçant de cette équipe (inscrit au match, hors du terrain), le sortant un joueur placé. L'événement ne modifie pas la composition enregistrée.
+ - Les événements s'affichent sous forme de **liste chronologique** dans le détail du match (par minute, puis ceux sans minute dans l'ordre de saisie), avec le nom du joueur, son équipe et un symbole accompagné d'un texte (jamais la couleur seule). Chaque événement se **modifie et se supprime**.
+-- Les cartons et les remplacements sont proposés pour le football, le futsal et le handball ; les buts et les passes gardent leurs règles actuelles. Les autres sports n'ont pas ces événements.
++- Les cartons, les remplacements et les buts contre son camp sont proposés pour le football, le futsal et le handball ; les buts et les passes gardent leurs règles actuelles. Les autres sports n'ont pas ces événements ni de chronomètre.
+ - Des **avertissements non bloquants** signalent une incohérence : un deuxième carton jaune au même joueur (proposer le carton rouge), un événement d'un joueur après son carton rouge, un joueur déjà remplacé qui revient en jeu, une minute au-delà de la durée prévue. L'organisateur peut les ignorer.
+-- Les **statistiques** d'un joueur (US-014) affichent ses cartons jaunes et rouges, et ses remplacements (entrées et sorties), sur la même période et avec les mêmes matchs « Terminés » que le reste.
+-- Les événements sont inclus dans la **sauvegarde** (US-015) : le format passe à la version 2, et une sauvegarde de version 1 reste importable. Ils suivent leur match à la fusion, comme les buts.
++- Les **statistiques** d'un joueur (US-014) affichent ses cartons jaunes et rouges, ses buts contre son camp et ses remplacements (entrées et sorties), sur la même période et avec les mêmes matchs « Terminés » que le reste ; le classement « par buts » ignore les buts contre son camp.
++- Les événements et l'état du chronomètre sont inclus dans la **sauvegarde** (US-015) : le format passe à la version 2, et une sauvegarde de version 1 reste importable. Ils suivent leur match à la fusion, comme les buts.
+ - Tous les textes existent en français, en anglais et en arabe ; l'écran est utilisable sur 320 px, sans défilement horizontal, avec des cibles d'au moins 44 px, et en écriture de droite à gauche.
+ - Les résultats déjà saisis (buts, passes, sans minute) restent valables et inchangés.
+ 
+ **Analyse (US-019)**
+-- *Existant :* `MatchEvent` porte déjà une minute facultative (jamais saisie) et seuls deux types : but et passe. Il faut deux types de carton, un type remplacement et, pour celui-ci, un second joueur (l'entrant) ; chaque événement reste désigné par match et joueur, donc il suit le joueur s'il change d'équipe.
++- *Existant :* `MatchEvent` porte déjà une minute facultative (jamais saisie) et seuls deux types : but et passe. Il faut deux types de carton, un type but contre son camp, un type remplacement et, pour celui-ci, un second joueur (l'entrant) ; chaque événement reste désigné par match et joueur, donc il suit le joueur s'il change d'équipe.
++- *Buts contre son camp :* le score reste saisi par équipe (boutons + et −) ; le CSC n'ajoute rien tout seul, il entre seulement dans le contrôle d'écart : les buts attribués à une équipe sont ceux de ses joueurs plus les CSC de l'adversaire. Les statistiques de buts et le classement continuent de ne compter que les vrais buts.
++- *Chronomètre :* l'état (heure de démarrage, pauses, arrêt) est enregistré avec le match ; la minute est calculée à l'affichage à partir des horodatages, jamais à partir d'un compteur qui tournerait en arrière-plan (les navigateurs suspendent les minuteries d'une page cachée). Un chrono oublié en marche ne change rien aux données : on peut l'arrêter plus tard, ou saisir les minutes à la main. Maintenir l'écran allumé n'est proposé que si le navigateur le permet.
+ - *Données et migration :* nouveaux types d'événement et champ facultatif pour le second joueur ; aucun changement de schéma IndexedDB nécessaire si le nouveau champ est facultatif, mais le format de sauvegarde augmente (un ancien appareil doit refuser une sauvegarde v2 plutôt que d'ignorer des événements).
+ - *Pourquoi en R0 :* c'est la suite naturelle de la saisie du résultat, que les testeurs demandent vite ; ils gardent ainsi l'historique complet d'un match.
+-- *Choix à valider :* effacer le résultat (RG existante) efface aussi les cartons et remplacements ; les remplacements ne changent pas la composition enregistrée ; cartons et remplacements ne sont proposés que pour football, futsal et handball ; la minute maximale est la durée du match plus 30 minutes.
+-- *Hors périmètre :* sanctions propres au handball (exclusion de 2 minutes, carton bleu), carton blanc, buts contre son camp (décision à prendre : le but compterait pour l'autre équipe), suspensions entre matchs, classement des joueurs par cartons, chronomètre en direct, minute au-delà de l'écart autorisé.
+-- *Risques :* l'écran de saisie du résultat devient long sur téléphone (le découper en onglets « Score », « Buteurs », « Cartons et remplacements ») ; un remplacement incohérent avec la composition (avertissement plutôt que blocage, car la saisie se fait après coup) ; une sauvegarde v2 ouverte dans une appli qui n'est pas à jour (message clair « version plus récente »).
++- *Choix à valider :* effacer le résultat (RG existante) efface aussi les cartons, remplacements et buts contre son camp (le chrono est remis à zéro) ; les remplacements ne changent pas la composition enregistrée ; cartons, remplacements, CSC et chrono ne sont proposés que pour football, futsal et handball ; la minute maximale est la durée du match plus 30 minutes ; le chrono n'est lancé que sur demande.
++- *Hors périmètre :* sanctions propres au handball (exclusion de 2 minutes, carton bleu), carton blanc, suspensions entre matchs, classement des joueurs par cartons, temps additionnel affiché à part (« 45+2 »), décompte à rebours, alarmes de fin de période, minuteur d'exclusion.
++- *Risques :* l'écran de saisie du résultat devient long sur téléphone (le découper en onglets « Score », « Buteurs », « Cartons et remplacements ») ; un remplacement incohérent avec la composition (avertissement plutôt que blocage, car la saisie se fait après coup) ; un chrono mal remis en marche après la mi-temps (la pause doit rester visible et réversible) ; une sauvegarde v2 ouverte dans une appli qui n'est pas à jour (message clair « version plus récente »).
+ 
+ **Fin de R0 — point de décision :** avant de lancer R1, analyser l'usage réel (matchs créés, retours des testeurs). Les US de R1 peuvent être réordonnées.
+ 

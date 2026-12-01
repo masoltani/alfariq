@@ -301,6 +301,77 @@
   <data name="Calendar_Hijri" xml:space="preserve"><value>Hijri</value></data>
   <data name="Calendar_Hint" xml:space="preserve"><value>The Hijri calendar is the Umm al-Qura civil calendar, calculated: a month can start a day earlier or later than the moon sighting. Your dates are still stored in the Gregorian calendar.</value></data>
   <data name="Calendar_Echo" xml:space="preserve"><value>Hijri date: {0}</value></data>
+  <data name="Event_Goal" xml:space="preserve"><value>Goal</value></data>
+  <data name="Event_Assist" xml:space="preserve"><value>Assist</value></data>
+  <data name="Event_OwnGoal" xml:space="preserve"><value>Own goal</value></data>
+  <data name="Event_YellowCard" xml:space="preserve"><value>Yellow card</value></data>
+  <data name="Event_RedCard" xml:space="preserve"><value>Red card</value></data>
+  <data name="Event_Minute" xml:space="preserve"><value>{0}'</value></data>
+  <data name="Event_NoMinute" xml:space="preserve"><value>No minute</value></data>
+  <data name="Events_Title" xml:space="preserve"><value>Events</value></data>
+  <data name="Events_PageTitle" xml:space="preserve"><value>Match events</value></data>
+  <data name="Events_None" xml:space="preserve"><value>No events recorded.</value></data>
+  <data name="Events_Manage" xml:space="preserve"><value>Manage events</value></data>
+  <data name="Events_Add" xml:space="preserve"><value>Add an event</value></data>
+  <data name="Events_LinkHint" xml:space="preserve"><value>Minutes, cards and own goals are recorded separately. The score entered here is only saved when you confirm.</value></data>
+  <data name="Events_Type" xml:space="preserve"><value>Event type</value></data>
+  <data name="Events_Player" xml:space="preserve"><value>Player</value></data>
+  <data name="Events_PlayerChoose" xml:space="preserve"><value>Choose a player</value></data>
+  <data name="Events_PlayerRequired" xml:space="preserve"><value>Choose a player.</value></data>
+  <data name="Events_Minute" xml:space="preserve"><value>Minute (optional)</value></data>
+  <data name="Events_MinuteHint" xml:space="preserve"><value>From 1 to {0}. Leave empty if you don't know it.</value></data>
+  <data name="Events_MinuteInvalid" xml:space="preserve"><value>The minute must be a whole number from 1 to {0}.</value></data>
+  <data name="Events_AddButton" xml:space="preserve"><value>Add</value></data>
+  <data name="Events_SaveButton" xml:space="preserve"><value>Save</value></data>
+  <data name="Events_Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Events_Edit" xml:space="preserve"><value>Edit</value></data>
+  <data name="Events_EditOf" xml:space="preserve"><value>Edit: {0}</value></data>
+  <data name="Events_Delete" xml:space="preserve"><value>Delete</value></data>
+  <data name="Events_DeleteOf" xml:space="preserve"><value>Delete: {0}</value></data>
+  <data name="Events_DeleteConfirm" xml:space="preserve"><value>Delete this event?</value></data>
+  <data name="Events_DeleteYes" xml:space="preserve"><value>Yes, delete</value></data>
+  <data name="Events_DeleteNo" xml:space="preserve"><value>Keep</value></data>
+  <data name="Events_Added" xml:space="preserve"><value>Event added.</value></data>
+  <data name="Events_Updated" xml:space="preserve"><value>Event updated.</value></data>
+  <data name="Events_Deleted" xml:space="preserve"><value>Event deleted.</value></data>
+  <data name="Events_Failed" xml:space="preserve"><value>Saving failed. Try again.</value></data>
+  <data name="Events_NoTeams" xml:space="preserve"><value>First split the players into teams to record events.</value></data>
+  <data name="Events_UnsupportedSport" xml:space="preserve"><value>Events are not available for this sport.</value></data>
+  <data name="Events_Cancelled" xml:space="preserve"><value>This match is cancelled: restore it to record events.</value></data>
+  <data name="Events_Back" xml:space="preserve"><value>Back to the match</value></data>
+  <data name="Events_Warn_SecondYellow" xml:space="preserve"><value>Second yellow card: remember to record the red card.</value></data>
+  <data name="Events_Warn_AfterRed" xml:space="preserve"><value>This event happens after this player's red card.</value></data>
+  <data name="Events_Warn_Beyond" xml:space="preserve"><value>Minute beyond the planned match duration.</value></data>
+  <data name="Event_Substitution" xml:space="preserve"><value>Substitution</value></data>
+  <data name="Event_SubLine" xml:space="preserve"><value>{0} off, {1} on</value></data>
+  <data name="Events_PlayerOut" xml:space="preserve"><value>Player going off</value></data>
+  <data name="Events_PlayerIn" xml:space="preserve"><value>Player coming on</value></data>
+  <data name="Events_PlayerInRequired" xml:space="preserve"><value>Choose the player coming on.</value></data>
+  <data name="Events_NoSubstitute" xml:space="preserve"><value>No substitute available in this team.</value></data>
+  <data name="Stats_YellowCards" xml:space="preserve"><value>Yellow cards</value></data>
+  <data name="Stats_RedCards" xml:space="preserve"><value>Red cards</value></data>
+  <data name="Stats_OwnGoals" xml:space="preserve"><value>Own goals</value></data>
+  <data name="Stats_SubbedOff" xml:space="preserve"><value>Subbed off</value></data>
+  <data name="Stats_SubbedOn" xml:space="preserve"><value>Subbed on</value></data>
+  <data name="Clock_Title" xml:space="preserve"><value>Stopwatch</value></data>
+  <data name="Clock_Elapsed" xml:space="preserve"><value>Elapsed playing time</value></data>
+  <data name="Clock_NotStarted" xml:space="preserve"><value>Not started. It never starts by itself.</value></data>
+  <data name="Clock_Running" xml:space="preserve"><value>Running</value></data>
+  <data name="Clock_Paused" xml:space="preserve"><value>Paused</value></data>
+  <data name="Clock_Stopped" xml:space="preserve"><value>Stopped</value></data>
+  <data name="Clock_Start" xml:space="preserve"><value>Start the clock</value></data>
+  <data name="Clock_Pause" xml:space="preserve"><value>Pause</value></data>
+  <data name="Clock_Resume" xml:space="preserve"><value>Resume</value></data>
+  <data name="Clock_Stop" xml:space="preserve"><value>Stop</value></data>
+  <data name="Clock_Reset" xml:space="preserve"><value>Reset</value></data>
+  <data name="Clock_ResetConfirm" xml:space="preserve"><value>Reset the clock to zero? Minutes already recorded do not change.</value></data>
+  <data name="Clock_ResetYes" xml:space="preserve"><value>Yes, reset</value></data>
+  <data name="Clock_ResetNo" xml:space="preserve"><value>Keep the clock</value></data>
+  <data name="Clock_Failed" xml:space="preserve"><value>The clock could not be changed. Try again.</value></data>
+  <data name="Events_MinuteLess" xml:space="preserve"><value>Minute, one less</value></data>
+  <data name="Events_MinuteMore" xml:space="preserve"><value>Minute, one more</value></data>
+  <data name="Events_MinuteFromClock" xml:space="preserve"><value>Minute suggested by the clock: change or clear it if needed.</value></data>
+  <data name="Events_MinuteUseClock" xml:space="preserve"><value>Use the clock's minute</value></data>
   <data name="Theme_Label" xml:space="preserve"><value>Theme</value></data>
   <data name="Theme_Auto" xml:space="preserve"><value>Automatic</value></data>
   <data name="Theme_Light" xml:space="preserve"><value>Light</value></data>

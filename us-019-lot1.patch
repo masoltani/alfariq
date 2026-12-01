@@ -1,0 +1,1468 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index e9b9e14..f3c16bc 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.18.1</Version>
++    <Version>0.19.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index cf88d43..dbd0358 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -314,6 +314,8 @@ Critères d'acceptation :
+ - *Hors périmètre :* sanctions propres au handball (exclusion de 2 minutes, carton bleu), carton blanc, suspensions entre matchs, classement des joueurs par cartons, temps additionnel affiché à part (« 45+2 »), décompte à rebours, alarmes de fin de période, minuteur d'exclusion.
+ - *Risques :* l'écran de saisie du résultat devient long sur téléphone (le découper en onglets « Score », « Buteurs », « Cartons et remplacements ») ; un remplacement incohérent avec la composition (avertissement plutôt que blocage, car la saisie se fait après coup) ; un chrono mal remis en marche après la mi-temps (la pause doit rester visible et réversible) ; une sauvegarde v2 ouverte dans une appli qui n'est pas à jour (message clair « version plus récente »).
+ 
++**Note (US-019, lot 1)** : les buts, passes, buts contre son camp (`OwnGoal`) et cartons (`YellowCard`, `RedCard`) sont des `MatchEvent` avec une minute facultative (1 à durée + 30). L'écran `/matchs/{id}/evenements` les ajoute, les modifie et les supprime ; la liste de la fiche du match suit l'ordre du jeu, puis les événements sans minute dans l'ordre de saisie (`MatchEvents.Chronological`). Les cases + et − de l'écran du résultat continuent de gérer buts et passes sans minute ; l'enregistrement du résultat ne touche ni aux minutes ni aux cartons. Un but contre son camp est noté pour le joueur fautif mais compte pour l'équipe adverse dans l'avertissement d'écart (`GoalsCredited`) ; il n'est pas un but dans les statistiques. Les avertissements (`MatchEvents.Warnings`) ne bloquent jamais. Sauvegarde en format 2 ; le format 1 reste lisible. Restent à faire : remplacements et statistiques (lot 2), chronomètre (lot 3).
++
+ **Fin de R0 — point de décision :** avant de lancer R1, analyser l'usage réel (matchs créés, retours des testeurs). Les US de R1 peuvent être réordonnées.
+ 
+ ---
+diff --git a/src/AlFariq.Application/BackupCodec.cs b/src/AlFariq.Application/BackupCodec.cs
+index 85c801e..501377a 100644
+--- a/src/AlFariq.Application/BackupCodec.cs
++++ b/src/AlFariq.Application/BackupCodec.cs
+@@ -48,7 +48,8 @@ public sealed record BackupReadResult(
+ /// </remarks>
+ public static class BackupCodec
+ {
+-    public const int FormatVersion = 1;
++    /// <summary>Version 2 (US-019) : cartons, buts contre son camp et minutes. La version 1 reste lisible.</summary>
++    public const int FormatVersion = 2;
+ 
+     public const int MaxFileBytes = 50 * 1024 * 1024;
+ 
+@@ -207,7 +208,10 @@ public static class BackupCodec
+         && side.Score is null or (>= 0 and <= MatchSide.MaxScore);
+ 
+     private static bool IsValid(MatchEvent item) =>
+-        item.MatchId != Guid.Empty && item.PlayerId != Guid.Empty && Enum.IsDefined(item.Type);
++        item.MatchId != Guid.Empty
++        && item.PlayerId != Guid.Empty
++        && Enum.IsDefined(item.Type)
++        && item.Minute is null or (>= 0 and <= 1000);
+ 
+     private sealed record Envelope(
+         string Application, int FormatVersion, string AppVersion, DateTimeOffset ExportedAt, DataSnapshot Data);
+diff --git a/src/AlFariq.Application/ResultService.cs b/src/AlFariq.Application/ResultService.cs
+index 40129ef..6b6f1eb 100644
+--- a/src/AlFariq.Application/ResultService.cs
++++ b/src/AlFariq.Application/ResultService.cs
+@@ -2,12 +2,20 @@ using AlFariq.Domain;
+ 
+ namespace AlFariq.Application;
+ 
+-/// <summary>Les buts et les passes décisives d'un joueur dans un match.</summary>
+-public sealed record PlayerTally(Guid PlayerId, int Goals = 0, int Assists = 0)
++/// <summary>Les événements d'un joueur dans un match : buts, passes, buts contre son camp, cartons.</summary>
++public sealed record PlayerTally(
++    Guid PlayerId, int Goals = 0, int Assists = 0, int OwnGoals = 0, int YellowCards = 0, int RedCards = 0)
+ {
++    /// <summary>Vrai sans but ni passe : seuls ceux-là se saisissent avec le résultat.</summary>
+     public bool IsEmpty => Goals == 0 && Assists == 0;
+ }
+ 
++/// <summary>Un événement à enregistrer (US-019).</summary>
++/// <param name="Type">Sa nature.</param>
++/// <param name="PlayerId">Le joueur, qui doit jouer dans une des équipes.</param>
++/// <param name="Minute">La minute, si elle est connue (de 1 à <see cref="MatchEvents.MaxMinute"/>).</param>
++public sealed record EventInput(MatchEventType Type, Guid PlayerId, int? Minute = null);
++
+ /// <summary>Un résultat saisi.</summary>
+ /// <param name="ScoreA">Score de l'équipe A.</param>
+ /// <param name="ScoreB">Score de l'équipe B.</param>
+@@ -17,15 +25,30 @@ public sealed record ResultInput(int ScoreA, int ScoreB, IReadOnlyList<PlayerTal
+ /// <summary>Un match, sa composition et son résultat.</summary>
+ /// <param name="Lineup">La composition.</param>
+ /// <param name="Score">Le score ; null tant que le match n'est pas terminé.</param>
+-/// <param name="Players">Les joueurs d'une équipe qui ont marqué ou fait une passe, par identifiant.</param>
++/// <param name="Players">Les joueurs d'une équipe qui ont un événement, par identifiant.</param>
++/// <param name="Events">Les événements des joueurs des équipes, du plus tôt au plus tard (US-019).</param>
+ public sealed record MatchSheet(
+-    MatchLineup Lineup, MatchScore? Score, IReadOnlyDictionary<Guid, PlayerTally> Players)
++    MatchLineup Lineup,
++    MatchScore? Score,
++    IReadOnlyDictionary<Guid, PlayerTally> Players,
++    IReadOnlyList<MatchEvent>? Events = null)
+ {
+     public Match Match => Lineup.Match;
+ 
+-    /// <summary>Le total des buts attribués aux joueurs d'une équipe.</summary>
++    /// <summary>Les événements, du plus tôt au plus tard.</summary>
++    public IReadOnlyList<MatchEvent> EventList => Events ?? [];
++
++    /// <summary>Le total des buts attribués aux joueurs d'une équipe, sans les buts contre son camp.</summary>
+     public int PlayerGoals(TeamSide side) =>
+         Lineup.Team(side).Players.Sum(player => Players.TryGetValue(player.Id, out var tally) ? tally.Goals : 0);
++
++    /// <summary>Les buts contre leur camp marqués par l'équipe adverse : ils comptent pour cette équipe.</summary>
++    public int OwnGoalsFor(TeamSide side) =>
++        Lineup.Team(side == TeamSide.A ? TeamSide.B : TeamSide.A).Players
++            .Sum(player => Players.TryGetValue(player.Id, out var tally) ? tally.OwnGoals : 0);
++
++    /// <summary>Les buts à comparer au score : ceux de ses joueurs et les buts contre son camp adverses.</summary>
++    public int GoalsCredited(TeamSide side) => PlayerGoals(side) + OwnGoalsFor(side);
+ }
+ 
+ /// <summary>
+@@ -63,9 +86,26 @@ public sealed class ResultService
+             return null;
+         }
+ 
++        // Les événements d'un joueur retiré des équipes ne comptent plus. Ils se saisissent aussi avant la validation
++        // du score : on les lit quel que soit le statut du match.
++        var onTeam = TeamPlayers(lineup);
++        var events = MatchEvents.Chronological(
++            (await EventsAsync(matchId, cancellationToken)).Where(item => onTeam.Contains(item.PlayerId)));
++        var tallies = events
++            .GroupBy(item => item.PlayerId)
++            .ToDictionary(
++                group => group.Key,
++                group => new PlayerTally(
++                    group.Key,
++                    group.Count(item => item.Type == MatchEventType.Goal),
++                    group.Count(item => item.Type == MatchEventType.Assist),
++                    group.Count(item => item.Type == MatchEventType.OwnGoal),
++                    group.Count(item => item.Type == MatchEventType.YellowCard),
++                    group.Count(item => item.Type == MatchEventType.RedCard)));
++
+         if (lineup.Match.Status != MatchStatus.Finished)
+         {
+-            return new MatchSheet(lineup, null, new Dictionary<Guid, PlayerTally>());
++            return new MatchSheet(lineup, null, tallies, events);
+         }
+ 
+         var sides = (await _sides.ListAsync(cancellationToken: cancellationToken))
+@@ -73,19 +113,115 @@ public sealed class ResultService
+             .ToList();
+         int ScoreOf(TeamSide side) => sides.FirstOrDefault(candidate => candidate.Side == side)?.Score ?? 0;
+ 
+-        // Les buts d'un joueur retiré des équipes ne comptent plus.
+-        var onTeam = TeamPlayers(lineup);
+-        var tallies = (await EventsAsync(matchId, cancellationToken))
+-            .Where(item => onTeam.Contains(item.PlayerId))
+-            .GroupBy(item => item.PlayerId)
+-            .ToDictionary(
+-                group => group.Key,
+-                group => new PlayerTally(
+-                    group.Key,
+-                    group.Count(item => item.Type == MatchEventType.Goal),
+-                    group.Count(item => item.Type == MatchEventType.Assist)));
++        return new MatchSheet(lineup, new MatchScore(ScoreOf(TeamSide.A), ScoreOf(TeamSide.B)), tallies, events);
++    }
++
++    /// <summary>
++    /// Ajoute un événement (but, passe, but contre son camp, carton) à un match, avec sa minute si on la connaît.
++    /// Le statut du match ne change pas.
++    /// </summary>
++    /// <exception cref="ArgumentException">Sport sans événements, ou type inconnu.</exception>
++    /// <exception cref="ArgumentOutOfRangeException">Minute hors de 1 à la durée plus le temps additionnel.</exception>
++    /// <exception cref="KeyNotFoundException">Le match est introuvable.</exception>
++    /// <exception cref="InvalidOperationException">Match annulé, ou joueur sans équipe dans ce match.</exception>
++    public async Task<MatchEvent> AddEventAsync(
++        Guid matchId, EventInput input, CancellationToken cancellationToken = default)
++    {
++        ArgumentNullException.ThrowIfNull(input);
++
++        await _writeGate.WaitAsync(cancellationToken);
++        try
++        {
++            await RequireValidEventAsync(matchId, input, cancellationToken);
++            return await _events.AddAsync(
++                new MatchEvent
++                {
++                    MatchId = matchId,
++                    PlayerId = input.PlayerId,
++                    Type = input.Type,
++                    Minute = input.Minute,
++                },
++                cancellationToken);
++        }
++        finally
++        {
++            _writeGate.Release();
++        }
++    }
++
++    /// <summary>Modifie le type, le joueur ou la minute d'un événement.</summary>
++    /// <exception cref="KeyNotFoundException">L'événement est introuvable.</exception>
++    /// <exception cref="ArgumentException">Voir <see cref="AddEventAsync"/>.</exception>
++    /// <exception cref="InvalidOperationException">Voir <see cref="AddEventAsync"/>.</exception>
++    public async Task UpdateEventAsync(
++        Guid eventId, EventInput input, CancellationToken cancellationToken = default)
++    {
++        ArgumentNullException.ThrowIfNull(input);
++
++        await _writeGate.WaitAsync(cancellationToken);
++        try
++        {
++            var item = await _events.GetAsync(eventId, cancellationToken: cancellationToken)
++                ?? throw new KeyNotFoundException($"Aucun événement actif avec l'identifiant {eventId}.");
++            await RequireValidEventAsync(item.MatchId, input, cancellationToken);
++
++            item.Type = input.Type;
++            item.PlayerId = input.PlayerId;
++            item.Minute = input.Minute;
++            await _events.UpdateAsync(item, cancellationToken);
++        }
++        finally
++        {
++            _writeGate.Release();
++        }
++    }
++
++    /// <summary>Supprime un événement ; sans effet s'il n'existe plus.</summary>
++    public async Task DeleteEventAsync(Guid eventId, CancellationToken cancellationToken = default)
++    {
++        await _writeGate.WaitAsync(cancellationToken);
++        try
++        {
++            if (await _events.GetAsync(eventId, cancellationToken: cancellationToken) is not null)
++            {
++                await _events.DeleteAsync(eventId, cancellationToken);
++            }
++        }
++        finally
++        {
++            _writeGate.Release();
++        }
++    }
++
++    private async Task RequireValidEventAsync(Guid matchId, EventInput input, CancellationToken cancellationToken)
++    {
++        if (!Enum.IsDefined(input.Type))
++        {
++            throw new ArgumentException("Type d'événement inconnu.", nameof(input));
++        }
+ 
+-        return new MatchSheet(lineup, new MatchScore(ScoreOf(TeamSide.A), ScoreOf(TeamSide.B)), tallies);
++        var lineup = await _lineups.GetAsync(matchId, cancellationToken)
++            ?? throw new KeyNotFoundException($"Aucun match actif avec l'identifiant {matchId}.");
++        if (lineup.Match.Status == MatchStatus.Cancelled)
++        {
++            throw new InvalidOperationException("Un match annulé n'a pas d'événements.");
++        }
++
++        if (!SportCatalog.CountsGoals(lineup.Match.SportCode))
++        {
++            throw new ArgumentException("Ce sport n'a pas d'événements.", nameof(input));
++        }
++
++        if (!MatchEvents.IsValidMinute(lineup.Match, input.Minute))
++        {
++            throw new ArgumentOutOfRangeException(
++                nameof(input), input.Minute, $"De 1 à {MatchEvents.MaxMinute(lineup.Match)}.");
++        }
++
++        if (!TeamPlayers(lineup).Contains(input.PlayerId))
++        {
++            throw new InvalidOperationException("Le joueur d'un événement doit jouer dans une des équipes.");
++        }
+     }
+ 
+     /// <summary>Enregistre ou corrige un résultat ; le match devient « Terminé ».</summary>
+diff --git a/src/AlFariq.Domain/Matches/MatchEvent.cs b/src/AlFariq.Domain/Matches/MatchEvent.cs
+index bf4a468..d15b212 100644
+--- a/src/AlFariq.Domain/Matches/MatchEvent.cs
++++ b/src/AlFariq.Domain/Matches/MatchEvent.cs
+@@ -8,11 +8,21 @@ public enum MatchEventType
+ {
+     Goal,
+     Assist,
++
++    /// <summary>Carton jaune (US-019).</summary>
++    YellowCard,
++
++    /// <summary>Carton rouge (US-019).</summary>
++    RedCard,
++
++    /// <summary>But marqué contre son propre camp (US-019) : il compte pour l'équipe adverse.</summary>
++    OwnGoal,
+ }
+ 
+ /// <summary>
+-/// Un but ou une passe décisive (US-012, RG-RES-02), facultatif. Le participant est désigné par le couple match et
+-/// joueur : ses buts le suivent s'il change d'équipe, ou s'il est retiré du match puis réinscrit.
++/// Un événement de match (US-012, US-019, RG-RES-02), facultatif : but, passe décisive, but contre son camp, carton.
++/// Le participant est désigné par le couple match et joueur : ses événements le suivent s'il change d'équipe, ou
++/// s'il est retiré du match puis réinscrit.
+ /// </summary>
+ public sealed class MatchEvent : Entity
+ {
+@@ -22,6 +32,6 @@ public sealed class MatchEvent : Entity
+ 
+     public MatchEventType Type { get; set; }
+ 
+-    /// <summary>Minute de jeu, si elle est connue ; pas encore saisie.</summary>
++    /// <summary>Minute de jeu (de 1 à <see cref="MatchEvents.MaxMinute"/>), si elle est connue.</summary>
+     public int? Minute { get; set; }
+ }
+diff --git a/src/AlFariq.Domain/Matches/MatchEvents.cs b/src/AlFariq.Domain/Matches/MatchEvents.cs
+new file mode 100644
+index 0000000..00a6a02
+--- /dev/null
++++ b/src/AlFariq.Domain/Matches/MatchEvents.cs
+@@ -0,0 +1,89 @@
++namespace AlFariq.Domain;
++
++/// <summary>Ce qui paraît incohérent dans les événements d'un match (US-019). Jamais bloquant.</summary>
++public enum EventWarningKind
++{
++    /// <summary>Deuxième carton jaune sans carton rouge : un rouge est probablement à noter.</summary>
++    SecondYellow,
++
++    /// <summary>Événement d'un joueur après son carton rouge.</summary>
++    AfterRedCard,
++
++    /// <summary>Minute au-delà de la durée prévue du match.</summary>
++    BeyondDuration,
++}
++
++/// <summary>Un événement à signaler à l'organisateur.</summary>
++public sealed record EventWarning(Guid EventId, EventWarningKind Kind);
++
++/// <summary>Règles communes aux événements d'un match (US-019).</summary>
++public static class MatchEvents
++{
++    /// <summary>Temps additionnel toléré au-delà de la durée prévue, en minutes.</summary>
++    public const int AdditionalMinutes = 30;
++
++    /// <summary>La plus grande minute acceptée : la durée du match et son temps additionnel.</summary>
++    public static int MaxMinute(Match match)
++    {
++        ArgumentNullException.ThrowIfNull(match);
++        return match.DurationMinutes + AdditionalMinutes;
++    }
++
++    /// <summary>Vrai si la minute est absente ou comprise entre 1 et <see cref="MaxMinute"/>.</summary>
++    public static bool IsValidMinute(Match match, int? minute) =>
++        minute is null || (minute >= 1 && minute <= MaxMinute(match));
++
++    public static bool IsCard(MatchEventType type) => type is MatchEventType.YellowCard or MatchEventType.RedCard;
++
++    /// <summary>Du plus tôt au plus tard ; ceux sans minute viennent ensuite, dans l'ordre de saisie.</summary>
++    public static IReadOnlyList<MatchEvent> Chronological(IEnumerable<MatchEvent> events)
++    {
++        ArgumentNullException.ThrowIfNull(events);
++
++        return events
++            .OrderBy(item => item.Minute is null)
++            .ThenBy(item => item.Minute)
++            .ThenBy(item => item.CreatedAt)
++            .ThenBy(item => item.Id)
++            .ToList();
++    }
++
++    /// <summary>Les incohérences à signaler, par événement.</summary>
++    public static IReadOnlyList<EventWarning> Warnings(Match match, IEnumerable<MatchEvent> events)
++    {
++        ArgumentNullException.ThrowIfNull(match);
++        ArgumentNullException.ThrowIfNull(events);
++
++        var ordered = Chronological(events);
++        var warnings = new List<EventWarning>();
++
++        foreach (var item in ordered)
++        {
++            if (item.Minute > match.DurationMinutes)
++            {
++                warnings.Add(new EventWarning(item.Id, EventWarningKind.BeyondDuration));
++            }
++        }
++
++        foreach (var player in ordered.GroupBy(item => item.PlayerId))
++        {
++            var items = player.ToList();
++            var red = items.FirstOrDefault(item => item.Type == MatchEventType.RedCard);
++
++            var yellows = items.Where(item => item.Type == MatchEventType.YellowCard).ToList();
++            if (yellows.Count >= 2 && red is null)
++            {
++                warnings.Add(new EventWarning(yellows[1].Id, EventWarningKind.SecondYellow));
++            }
++
++            if (red?.Minute is { } redMinute)
++            {
++                warnings.AddRange(items
++                    .Where(item => item.Id != red.Id && item.Minute > redMinute)
++                    .Select(item => new EventWarning(item.Id, EventWarningKind.AfterRedCard)));
++            }
++        }
++
++        return warnings;
++    }
++}
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index 5ca5acd..044d3a5 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,27 @@
+ {
+   "entries": [
++    {
++      "version": "0.19.0",
++      "date": "2026-11-30",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Événements d'un match : note les buts, passes, buts contre son camp et cartons jaunes ou rouges, avec la minute si tu la connais. La liste suit le déroulement du match.",
++            "en": "Match events: record goals, assists, own goals and yellow or red cards, with the minute if you know it. The list follows the course of the match.",
++            "ar": "أحداث المباراة: سجّل الأهداف والتمريرات الحاسمة والأهداف في المرمى الخاص والبطاقات الصفراء أو الحمراء مع الدقيقة إن عرفتها. تتبع القائمة مجرى المباراة."
++          }
++        },
++        {
++          "type": "changed",
++          "text": {
++            "fr": "Un but contre son camp compte pour l'équipe adverse dans le contrôle du score. La sauvegarde passe au format 2 ; les anciennes sauvegardes restent importables.",
++            "en": "An own goal counts for the opposing team in the score check. Backups move to format 2; older backups can still be imported.",
++            "ar": "يُحتسب الهدف في المرمى الخاص للفريق المنافس عند مطابقة النتيجة. أصبح النسخ الاحتياطي بالصيغة 2، ويمكن استيراد النسخ الأقدم."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.18.1",
+       "date": "2026-11-29",
+@@ -13,7 +35,7 @@
+           }
+         }
+       ]
+-    }
++    },
+     {
+       "version": "0.18.0",
+       "date": "2026-11-29",
+diff --git a/src/AlFariq.UI/Components/MatchEventList.razor b/src/AlFariq.UI/Components/MatchEventList.razor
+new file mode 100644
+index 0000000..ac97cca
+--- /dev/null
++++ b/src/AlFariq.UI/Components/MatchEventList.razor
+@@ -0,0 +1,103 @@
++@using AlFariq.Application
++@inject IStringLocalizer<Strings> L
++
++@* Les événements d'un match dans l'ordre du jeu (US-019). Les boutons n'apparaissent que si l'on peut les traiter. *@
++@if (Sheet.EventList.Count > 0)
++{
++    <ul class="card event-list">
++        @foreach (var item in Sheet.EventList)
++        {
++            var player = PlayerOf(item.PlayerId);
++            var label = L[EventLabels.Key(item.Type)].Value;
++            <li @key="item.Id" class="event-item team-color--@player.Color">
++                <p class="event-item__line">
++                    <span class="event-item__minute">
++                        @(item.Minute is { } minute ? L["Event_Minute", minute] : L["Event_NoMinute"])
++                    </span>
++                    <span class="event-item__symbol" aria-hidden="true">@EventLabels.Symbol(item.Type)</span>
++                    <span class="event-item__type">@label</span>
++                    <span class="team-dot" aria-hidden="true"></span>
++                    <span class="event-item__player" dir="auto">@player.Name</span>
++                </p>
++                @foreach (var warning in WarningsOf(item.Id))
++                {
++                    <p class="field__warning">@L[WarningKey(warning.Kind)]</p>
++                }
++                @if (OnEdit.HasDelegate && _deleting != item.Id)
++                {
++                    <div class="actions event-item__actions">
++                        <button type="button" class="button button--small button--ghost"
++                                aria-label="@L["Events_EditOf", label + " " + player.Name]"
++                                @onclick="() => OnEdit.InvokeAsync(item)">@L["Events_Edit"]</button>
++                        <button type="button" class="button button--small button--ghost button--danger"
++                                aria-label="@L["Events_DeleteOf", label + " " + player.Name]"
++                                @onclick="() => _deleting = item.Id">@L["Events_Delete"]</button>
++                    </div>
++                }
++                @if (_deleting == item.Id)
++                {
++                    <div role="alert">
++                        <p>@L["Events_DeleteConfirm"]</p>
++                        <div class="actions event-item__actions">
++                            <button type="button" class="button button--small button--ghost button--danger"
++                                    @onclick="() => ConfirmDeleteAsync(item)">@L["Events_DeleteYes"]</button>
++                            <button type="button" class="button button--small button--ghost"
++                                    @onclick="() => _deleting = null">@L["Events_DeleteNo"]</button>
++                        </div>
++                    </div>
++                }
++            </li>
++        }
++    </ul>
++}
++else
++{
++    <p class="hint" role="status">@L["Events_None"]</p>
++}
++
++@code {
++    private Guid? _deleting;
++
++    [Parameter, EditorRequired] public MatchSheet Sheet { get; set; } = default!;
++
++    /// <summary>Renseignés, ils ajoutent les boutons Modifier et Supprimer.</summary>
++    [Parameter] public EventCallback<MatchEvent> OnEdit { get; set; }
++
++    [Parameter] public EventCallback<MatchEvent> OnDelete { get; set; }
++
++    private IReadOnlyList<EventWarning>? _warnings;
++
++    private IEnumerable<EventWarning> WarningsOf(Guid eventId) =>
++        (_warnings ??= MatchEvents.Warnings(Sheet.Match, Sheet.EventList)).Where(warning => warning.EventId == eventId);
++
++    protected override void OnParametersSet() => _warnings = null;
++
++    private (string Name, string Color) PlayerOf(Guid playerId)
++    {
++        foreach (var team in new[] { Sheet.Lineup.TeamA, Sheet.Lineup.TeamB })
++        {
++            var found = team.Players.FirstOrDefault(player => player.Id == playerId);
++            if (found is not null)
++            {
++                return (found.Name, team.ColorCode);
++            }
++        }
++
++        // Un joueur retiré des équipes depuis : l'événement reste lisible.
++        var unassigned = Sheet.Lineup.Unassigned.FirstOrDefault(player => player.Id == playerId);
++        return (unassigned?.Name ?? "?", "none");
++    }
++
++    private static string WarningKey(EventWarningKind kind) => kind switch
++    {
++        EventWarningKind.SecondYellow => "Events_Warn_SecondYellow",
++        EventWarningKind.AfterRedCard => "Events_Warn_AfterRed",
++        _ => "Events_Warn_Beyond",
++    };
++
++    private async Task ConfirmDeleteAsync(MatchEvent item)
++    {
++        _deleting = null;
++        await OnDelete.InvokeAsync(item);
++    }
++}
+diff --git a/src/AlFariq.UI/Components/MatchEventsCard.razor b/src/AlFariq.UI/Components/MatchEventsCard.razor
+new file mode 100644
+index 0000000..504edae
+--- /dev/null
++++ b/src/AlFariq.UI/Components/MatchEventsCard.razor
+@@ -0,0 +1,17 @@
++@using AlFariq.Application
++@inject IStringLocalizer<Strings> L
++
++@* Les événements sur la fiche d'un match (US-019) : la liste dans l'ordre du jeu et l'accès à leur saisie. *@
++<div class="card">
++    <h2>@L["Events_Title"]</h2>
++    <MatchEventList Sheet="Sheet" />
++    <div class="actions">
++        <a class="button button--ghost" href="matchs/@Sheet.Match.Id/evenements">
++            @(Sheet.EventList.Count > 0 ? L["Events_Manage"] : L["Events_Add"])
++        </a>
++    </div>
++</div>
++
++@code {
++    [Parameter, EditorRequired] public MatchSheet Sheet { get; set; } = default!;
++}
+diff --git a/src/AlFariq.UI/Components/MatchResultCard.razor b/src/AlFariq.UI/Components/MatchResultCard.razor
+index e1a6c69..28f6260 100644
+--- a/src/AlFariq.UI/Components/MatchResultCard.razor
++++ b/src/AlFariq.UI/Components/MatchResultCard.razor
+@@ -25,12 +25,13 @@
+             @(score.Winner is { } winner ? L["Result_Winner", Name(Sheet.Lineup.Team(winner))] : L["Result_Draw"])
+         </p>
+ 
+-        if (Sheet.Players.Count > 0)
++        if (Sheet.Players.Values.Any(tally => !tally.IsEmpty))
+         {
+             <h3 class="scorers__title">@L["Result_ScorersTitle"]</h3>
+             foreach (var team in teams)
+             {
+-                var cited = team.Players.Where(player => Sheet.Players.ContainsKey(player.Id))
++                var cited = team.Players
++                    .Where(player => Sheet.Players.TryGetValue(player.Id, out var found) && !found.IsEmpty)
+                     .OrderByDescending(player => Sheet.Players[player.Id].Goals)
+                     .ToList();
+                 if (cited.Count > 0)
+@@ -57,7 +58,7 @@
+         foreach (var team in teams)
+         {
+             <GoalMismatch @key="team.Side" Score="score" Side="team.Side" TeamName="@Name(team)"
+-                          PlayerGoals="Sheet.PlayerGoals(team.Side)" />
++                          PlayerGoals="Sheet.GoalsCredited(team.Side)" />
+         }
+ 
+         var updated = MatchSchedule.ToLocal(Sheet.Match.UpdatedAt, Clock.LocalTimeZone);
+diff --git a/src/AlFariq.UI/Pages/MatchDetails.razor b/src/AlFariq.UI/Pages/MatchDetails.razor
+index e4470fb..e087c4a 100644
+--- a/src/AlFariq.UI/Pages/MatchDetails.razor
++++ b/src/AlFariq.UI/Pages/MatchDetails.razor
+@@ -61,6 +61,10 @@
+         if (_match.Status != MatchStatus.Cancelled)
+         {
+             <MatchResultCard Sheet="_sheet!" />
++            if (SportCatalog.CountsGoals(_match.SportCode))
++            {
++                <MatchEventsCard Sheet="_sheet!" />
++            }
+         }
+ 
+         var lineup = _sheet!.Lineup;
+diff --git a/src/AlFariq.UI/Pages/MatchEvents.razor b/src/AlFariq.UI/Pages/MatchEvents.razor
+new file mode 100644
+index 0000000..f052829
+--- /dev/null
++++ b/src/AlFariq.UI/Pages/MatchEvents.razor
+@@ -0,0 +1,253 @@
++@page "/matchs/{Id:guid}/evenements"
++@using AlFariq.Application
++@inject IStringLocalizer<Strings> L
++@inject ResultService Results
++@inject IStoragePersistence StoragePersistence
++
++<PageTitle>@L["Events_PageTitle"] · @L["App_Name"]</PageTitle>
++
++<section class="page">
++    <h1>@L["Events_PageTitle"]</h1>
++
++    @if (_loadFailed)
++    {
++        <div class="card" role="alert">
++            <p>@L["Storage_Unavailable"]</p>
++        </div>
++    }
++    else if (_notFound)
++    {
++        <div class="card card--empty">
++            <p>@L["Match_NotFound"]</p>
++        </div>
++        <div class="actions">
++            <a class="button button--ghost" href="matchs">@L["Match_Back"]</a>
++        </div>
++    }
++    else if (_sheet is not null)
++    {
++        var match = _sheet.Match;
++        TeamLineup[] teams = [_sheet.Lineup.TeamA, _sheet.Lineup.TeamB];
++        var maxMinute = MatchEvents.MaxMinute(match);
++
++        if (match.Status == MatchStatus.Cancelled)
++        {
++            <div class="card card--empty">
++                <p>@L["Events_Cancelled"]</p>
++            </div>
++        }
++        else if (!SportCatalog.CountsGoals(match.SportCode))
++        {
++            <div class="card card--empty">
++                <p>@L["Events_UnsupportedSport"]</p>
++            </div>
++        }
++        else if (teams.All(team => team.Players.Count == 0))
++        {
++            <div class="card card--empty">
++                <p>@L["Events_NoTeams"]</p>
++            </div>
++            <div class="actions">
++                <a class="button" href="matchs/@Id/equipes">@L["Teams_Compose"]</a>
++            </div>
++        }
++        else
++        {
++            <form class="card event-form" @onsubmit="SubmitAsync">
++                <h2>@(_editing is null ? L["Events_Add"] : L["Events_Edit"])</h2>
++
++                <fieldset class="segmented event-types">
++                    <legend>@L["Events_Type"]</legend>
++                    @foreach (var type in EventLabels.All)
++                    {
++                        <label @key="type" class="segmented__option">
++                            <input type="radio" name="event-type" checked="@(_type == type)"
++                                   @onchange="() => _type = type" />
++                            <span><span aria-hidden="true">@EventLabels.Symbol(type)</span>&nbsp;@L[EventLabels.Key(type)]</span>
++                        </label>
++                    }
++                </fieldset>
++
++                <div class="field">
++                    <label for="event-player">@L["Events_Player"]</label>
++                    <select id="event-player" @bind="_player" aria-invalid="@(_playerMissing ? "true" : null)">
++                        <option value="">@L["Events_PlayerChoose"]</option>
++                        @foreach (var team in teams)
++                        {
++                            if (team.Players.Count > 0)
++                            {
++                                <optgroup @key="team.Side" label="@TeamLabels.Name(L, team.Side, team.Name)">
++                                    @foreach (var player in team.Players)
++                                    {
++                                        <option @key="player.Id" value="@player.Id">@player.Name</option>
++                                    }
++                                </optgroup>
++                            }
++                        }
++                    </select>
++                    @if (_playerMissing)
++                    {
++                        <p class="field__error" role="alert">@L["Events_PlayerRequired"]</p>
++                    }
++                </div>
++
++                <div class="field">
++                    <label for="event-minute">@L["Events_Minute"]</label>
++                    <input id="event-minute" type="number" inputmode="numeric" min="1" max="@maxMinute"
++                           @bind="_minute" aria-describedby="event-minute-hint"
++                           aria-invalid="@(_minuteInvalid ? "true" : null)" />
++                    <p id="event-minute-hint" class="hint">@L["Events_MinuteHint", maxMinute]</p>
++                    @if (_minuteInvalid)
++                    {
++                        <p class="field__error" role="alert">@L["Events_MinuteInvalid", maxMinute]</p>
++                    }
++                </div>
++
++                @if (_failed)
++                {
++                    <p class="field__error" role="alert">@L["Events_Failed"]</p>
++                }
++                <div class="actions">
++                    <button type="submit" class="button" disabled="@_busy">
++                        @(_editing is null ? L["Events_AddButton"] : L["Events_SaveButton"])
++                    </button>
++                    @if (_editing is not null)
++                    {
++                        <button type="button" class="button button--ghost" disabled="@_busy" @onclick="CancelEdit">
++                            @L["Events_Cancel"]
++                        </button>
++                    }
++                </div>
++            </form>
++
++            if (_message is not null)
++            {
++                <p class="hint" role="status">@L[_message]</p>
++            }
++
++            <h2 class="lineup__title">@L["Events_Title"]</h2>
++            <MatchEventList Sheet="_sheet" OnEdit="StartEdit" OnDelete="DeleteAsync" />
++        }
++
++        <div class="actions">
++            <a class="button button--ghost" href="matchs/@Id">@L["Events_Back"]</a>
++        </div>
++    }
++</section>
++
++@code {
++    private MatchSheet? _sheet;
++    private Guid _loadedId;
++    private MatchEvent? _editing;
++    private MatchEventType _type = MatchEventType.Goal;
++    private string _player = "";
++    private int? _minute;
++    private string? _message;
++    private bool _loadFailed;
++    private bool _notFound;
++    private bool _busy;
++    private bool _failed;
++    private bool _playerMissing;
++    private bool _minuteInvalid;
++
++    [Parameter] public Guid Id { get; set; }
++
++    protected override async Task OnParametersSetAsync()
++    {
++        if (_loadedId == Id)
++        {
++            return;
++        }
++
++        _loadedId = Id;
++        _sheet = null;
++        _loadFailed = _notFound = false;
++        ResetForm();
++
++        try
++        {
++            _sheet = await Results.GetAsync(Id);
++            _notFound = _sheet is null;
++        }
++        catch (Exception exception)
++        {
++            Console.Error.WriteLine(exception);
++            _loadFailed = true;
++        }
++    }
++
++    private void ResetForm()
++    {
++        _editing = null;
++        _player = "";
++        _minute = null;
++        _failed = _playerMissing = _minuteInvalid = false;
++    }
++
++    private void StartEdit(MatchEvent item)
++    {
++        _editing = item;
++        _type = item.Type;
++        _player = item.PlayerId.ToString();
++        _minute = item.Minute;
++        _message = null;
++        _failed = _playerMissing = _minuteInvalid = false;
++    }
++
++    private void CancelEdit() => ResetForm();
++
++    private async Task SubmitAsync()
++    {
++        if (_busy || _sheet is null)
++        {
++            return;
++        }
++
++        _playerMissing = !Guid.TryParse(_player, out var playerId);
++        _minuteInvalid = !MatchEvents.IsValidMinute(_sheet.Match, _minute);
++        _failed = false;
++        if (_playerMissing || _minuteInvalid)
++        {
++            return;
++        }
++
++        var input = new EventInput(_type, playerId, _minute);
++        var key = _editing is null ? "Events_Added" : "Events_Updated";
++        await RunAsync(
++            () => _editing is null ? Results.AddEventAsync(Id, input) : Results.UpdateEventAsync(_editing.Id, input),
++            key,
++            resetForm: true);
++    }
++
++    private Task DeleteAsync(MatchEvent item) =>
++        RunAsync(() => Results.DeleteEventAsync(item.Id), "Events_Deleted", resetForm: _editing?.Id == item.Id);
++
++    /// <summary>Écrit, relit le match, et garde la saisie à l'écran avec un message en cas d'échec.</summary>
++    private async Task RunAsync(Func<Task> write, string messageKey, bool resetForm)
++    {
++        _busy = true;
++        try
++        {
++            await write();
++            _sheet = await Results.GetAsync(Id);
++            _message = messageKey;
++            if (resetForm)
++            {
++                // Le type reste : on enchaîne souvent plusieurs événements du même genre.
++                ResetForm();
++            }
++
++            // US-002 : des données viennent d'être saisies, on redemande au navigateur de les conserver.
++            await StoragePersistence.RequestAsync();
++        }
++        catch (Exception exception)
++        {
++            Console.Error.WriteLine(exception);
++            _failed = true;
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++}
+diff --git a/src/AlFariq.UI/Pages/MatchResult.razor b/src/AlFariq.UI/Pages/MatchResult.razor
+index 4655ef1..97dae4a 100644
+--- a/src/AlFariq.UI/Pages/MatchResult.razor
++++ b/src/AlFariq.UI/Pages/MatchResult.razor
+@@ -71,7 +71,7 @@
+                 @foreach (var team in teams)
+                 {
+                     <GoalMismatch @key="team.Side" Score="score" Side="team.Side" TeamName="@Name(team)"
+-                                  PlayerGoals="team.Players.Sum(player => _tallies[player.Id].Goals)" />
++                                  PlayerGoals="team.Players.Sum(player => _tallies[player.Id].Goals) + _sheet.OwnGoalsFor(team.Side)" />
+                 }
+             </div>
+ 
+@@ -129,6 +129,11 @@
+                         }
+                     }
+                 </details>
++
++                <p class="hint">@L["Events_LinkHint"]</p>
++                <div class="actions">
++                    <a class="button button--ghost" href="matchs/@Id/evenements">@L["Events_Manage"]</a>
++                </div>
+             }
+ 
+             <p class="hint squad-hint">@L["Result_SaveHint"]</p>
+@@ -225,7 +230,7 @@
+                     ? new TallyForm { Goals = saved.Goals, Assists = saved.Assists }
+                     : new TallyForm());
+             // Replié au départ : les buteurs sont facultatifs.
+-            _scorersOpen = sheet.Players.Count > 0;
++            _scorersOpen = sheet.Players.Values.Any(tally => !tally.IsEmpty);
+             _sheet = sheet;
+         }
+         catch (Exception exception)
+diff --git a/src/AlFariq.UI/Resources/EventLabels.cs b/src/AlFariq.UI/Resources/EventLabels.cs
+new file mode 100644
+index 0000000..e1b9083
+--- /dev/null
++++ b/src/AlFariq.UI/Resources/EventLabels.cs
+@@ -0,0 +1,30 @@
++using AlFariq.Domain;
++
++namespace AlFariq.UI.Resources;
++
++/// <summary>Symboles et clés de traduction des événements d'un match (US-019).</summary>
++public static class EventLabels
++{
++    /// <summary>L'ordre de présentation dans le formulaire.</summary>
++    public static IReadOnlyList<MatchEventType> All { get; } =
++    [
++        MatchEventType.Goal,
++        MatchEventType.Assist,
++        MatchEventType.OwnGoal,
++        MatchEventType.YellowCard,
++        MatchEventType.RedCard,
++    ];
++
++    /// <summary>Un symbole décoratif : le texte du type reste toujours affiché à côté.</summary>
++    public static string Symbol(MatchEventType type) => type switch
++    {
++        MatchEventType.Goal => "⚽",
++        MatchEventType.Assist => "👟",
++        MatchEventType.OwnGoal => "🥅",
++        MatchEventType.YellowCard => "🟨",
++        MatchEventType.RedCard => "🟥",
++        _ => "•",
++    };
++
++    public static string Key(MatchEventType type) => $"Event_{type}";
++}
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index 8ba9177..8b333fb 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -301,6 +301,47 @@
+   <data name="Calendar_Hijri" xml:space="preserve"><value>هجري</value></data>
+   <data name="Calendar_Hint" xml:space="preserve"><value>التقويم الهجري هو تقويم أم القرى المدني، وهو تقويم محسوب: قد يبدأ الشهر قبل رؤية الهلال بيوم أو بعده. تبقى تواريخك محفوظة بالتقويم الميلادي.</value></data>
+   <data name="Calendar_Echo" xml:space="preserve"><value>التاريخ الهجري: {0}</value></data>
++  <data name="Event_Goal" xml:space="preserve"><value>هدف</value></data>
++  <data name="Event_Assist" xml:space="preserve"><value>تمريرة حاسمة</value></data>
++  <data name="Event_OwnGoal" xml:space="preserve"><value>هدف في مرماه</value></data>
++  <data name="Event_YellowCard" xml:space="preserve"><value>بطاقة صفراء</value></data>
++  <data name="Event_RedCard" xml:space="preserve"><value>بطاقة حمراء</value></data>
++  <data name="Event_Minute" xml:space="preserve"><value>{0}'</value></data>
++  <data name="Event_NoMinute" xml:space="preserve"><value>بلا دقيقة</value></data>
++  <data name="Events_Title" xml:space="preserve"><value>الأحداث</value></data>
++  <data name="Events_PageTitle" xml:space="preserve"><value>أحداث المباراة</value></data>
++  <data name="Events_None" xml:space="preserve"><value>لا توجد أحداث مسجلة.</value></data>
++  <data name="Events_Manage" xml:space="preserve"><value>إدارة الأحداث</value></data>
++  <data name="Events_Add" xml:space="preserve"><value>إضافة حدث</value></data>
++  <data name="Events_LinkHint" xml:space="preserve"><value>الدقائق والبطاقات والأهداف في المرمى الخاص تُسجَّل على حدة. النتيجة المُدخلة هنا لا تُحفظ إلا عند التأكيد.</value></data>
++  <data name="Events_Type" xml:space="preserve"><value>نوع الحدث</value></data>
++  <data name="Events_Player" xml:space="preserve"><value>اللاعب</value></data>
++  <data name="Events_PlayerChoose" xml:space="preserve"><value>اختر لاعبًا</value></data>
++  <data name="Events_PlayerRequired" xml:space="preserve"><value>اختر لاعبًا.</value></data>
++  <data name="Events_Minute" xml:space="preserve"><value>الدقيقة (اختياري)</value></data>
++  <data name="Events_MinuteHint" xml:space="preserve"><value>من 1 إلى {0}. اتركها فارغة إن لم تكن تعرفها.</value></data>
++  <data name="Events_MinuteInvalid" xml:space="preserve"><value>يجب أن تكون الدقيقة عددًا صحيحًا من 1 إلى {0}.</value></data>
++  <data name="Events_AddButton" xml:space="preserve"><value>إضافة</value></data>
++  <data name="Events_SaveButton" xml:space="preserve"><value>حفظ</value></data>
++  <data name="Events_Cancel" xml:space="preserve"><value>إلغاء</value></data>
++  <data name="Events_Edit" xml:space="preserve"><value>تعديل</value></data>
++  <data name="Events_EditOf" xml:space="preserve"><value>تعديل: {0}</value></data>
++  <data name="Events_Delete" xml:space="preserve"><value>حذف</value></data>
++  <data name="Events_DeleteOf" xml:space="preserve"><value>حذف: {0}</value></data>
++  <data name="Events_DeleteConfirm" xml:space="preserve"><value>حذف هذا الحدث؟</value></data>
++  <data name="Events_DeleteYes" xml:space="preserve"><value>نعم، احذف</value></data>
++  <data name="Events_DeleteNo" xml:space="preserve"><value>إبقاء</value></data>
++  <data name="Events_Added" xml:space="preserve"><value>تمت إضافة الحدث.</value></data>
++  <data name="Events_Updated" xml:space="preserve"><value>تم تعديل الحدث.</value></data>
++  <data name="Events_Deleted" xml:space="preserve"><value>تم حذف الحدث.</value></data>
++  <data name="Events_Failed" xml:space="preserve"><value>فشل الحفظ. حاول مجددًا.</value></data>
++  <data name="Events_NoTeams" xml:space="preserve"><value>وزّع اللاعبين على الفريقين أولًا لتسجيل الأحداث.</value></data>
++  <data name="Events_UnsupportedSport" xml:space="preserve"><value>الأحداث غير متاحة لهذه الرياضة.</value></data>
++  <data name="Events_Cancelled" xml:space="preserve"><value>هذه المباراة ملغاة: أعدها لتسجيل الأحداث.</value></data>
++  <data name="Events_Back" xml:space="preserve"><value>العودة إلى المباراة</value></data>
++  <data name="Events_Warn_SecondYellow" xml:space="preserve"><value>بطاقة صفراء ثانية: لا تنسَ تسجيل البطاقة الحمراء.</value></data>
++  <data name="Events_Warn_AfterRed" xml:space="preserve"><value>وقع هذا الحدث بعد البطاقة الحمراء لهذا اللاعب.</value></data>
++  <data name="Events_Warn_Beyond" xml:space="preserve"><value>الدقيقة تتجاوز المدة المقررة للمباراة.</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>المظهر</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>تلقائي</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>فاتح</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index 57c3adc..0356dab 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -301,6 +301,47 @@
+   <data name="Calendar_Hijri" xml:space="preserve"><value>Hijri</value></data>
+   <data name="Calendar_Hint" xml:space="preserve"><value>The Hijri calendar is the Umm al-Qura civil calendar, calculated: a month can start a day earlier or later than the moon sighting. Your dates are still stored in the Gregorian calendar.</value></data>
+   <data name="Calendar_Echo" xml:space="preserve"><value>Hijri date: {0}</value></data>
++  <data name="Event_Goal" xml:space="preserve"><value>Goal</value></data>
++  <data name="Event_Assist" xml:space="preserve"><value>Assist</value></data>
++  <data name="Event_OwnGoal" xml:space="preserve"><value>Own goal</value></data>
++  <data name="Event_YellowCard" xml:space="preserve"><value>Yellow card</value></data>
++  <data name="Event_RedCard" xml:space="preserve"><value>Red card</value></data>
++  <data name="Event_Minute" xml:space="preserve"><value>{0}'</value></data>
++  <data name="Event_NoMinute" xml:space="preserve"><value>No minute</value></data>
++  <data name="Events_Title" xml:space="preserve"><value>Events</value></data>
++  <data name="Events_PageTitle" xml:space="preserve"><value>Match events</value></data>
++  <data name="Events_None" xml:space="preserve"><value>No events recorded.</value></data>
++  <data name="Events_Manage" xml:space="preserve"><value>Manage events</value></data>
++  <data name="Events_Add" xml:space="preserve"><value>Add an event</value></data>
++  <data name="Events_LinkHint" xml:space="preserve"><value>Minutes, cards and own goals are recorded separately. The score entered here is only saved when you confirm.</value></data>
++  <data name="Events_Type" xml:space="preserve"><value>Event type</value></data>
++  <data name="Events_Player" xml:space="preserve"><value>Player</value></data>
++  <data name="Events_PlayerChoose" xml:space="preserve"><value>Choose a player</value></data>
++  <data name="Events_PlayerRequired" xml:space="preserve"><value>Choose a player.</value></data>
++  <data name="Events_Minute" xml:space="preserve"><value>Minute (optional)</value></data>
++  <data name="Events_MinuteHint" xml:space="preserve"><value>From 1 to {0}. Leave empty if you don't know it.</value></data>
++  <data name="Events_MinuteInvalid" xml:space="preserve"><value>The minute must be a whole number from 1 to {0}.</value></data>
++  <data name="Events_AddButton" xml:space="preserve"><value>Add</value></data>
++  <data name="Events_SaveButton" xml:space="preserve"><value>Save</value></data>
++  <data name="Events_Cancel" xml:space="preserve"><value>Cancel</value></data>
++  <data name="Events_Edit" xml:space="preserve"><value>Edit</value></data>
++  <data name="Events_EditOf" xml:space="preserve"><value>Edit: {0}</value></data>
++  <data name="Events_Delete" xml:space="preserve"><value>Delete</value></data>
++  <data name="Events_DeleteOf" xml:space="preserve"><value>Delete: {0}</value></data>
++  <data name="Events_DeleteConfirm" xml:space="preserve"><value>Delete this event?</value></data>
++  <data name="Events_DeleteYes" xml:space="preserve"><value>Yes, delete</value></data>
++  <data name="Events_DeleteNo" xml:space="preserve"><value>Keep</value></data>
++  <data name="Events_Added" xml:space="preserve"><value>Event added.</value></data>
++  <data name="Events_Updated" xml:space="preserve"><value>Event updated.</value></data>
++  <data name="Events_Deleted" xml:space="preserve"><value>Event deleted.</value></data>
++  <data name="Events_Failed" xml:space="preserve"><value>Saving failed. Try again.</value></data>
++  <data name="Events_NoTeams" xml:space="preserve"><value>First split the players into teams to record events.</value></data>
++  <data name="Events_UnsupportedSport" xml:space="preserve"><value>Events are not available for this sport.</value></data>
++  <data name="Events_Cancelled" xml:space="preserve"><value>This match is cancelled: restore it to record events.</value></data>
++  <data name="Events_Back" xml:space="preserve"><value>Back to the match</value></data>
++  <data name="Events_Warn_SecondYellow" xml:space="preserve"><value>Second yellow card: remember to record the red card.</value></data>
++  <data name="Events_Warn_AfterRed" xml:space="preserve"><value>This event happens after this player's red card.</value></data>
++  <data name="Events_Warn_Beyond" xml:space="preserve"><value>Minute beyond the planned match duration.</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>Theme</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>Automatic</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>Light</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index 1a7b8f7..1db82bd 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -314,6 +314,47 @@
+   <data name="Calendar_Hijri" xml:space="preserve"><value>Hijri</value></data>
+   <data name="Calendar_Hint" xml:space="preserve"><value>Le calendrier hijri est le calendrier civil Umm al-Qura, calculé : un mois peut commencer un jour plus tôt ou plus tard que l'observation de la lune. Tes dates restent enregistrées en grégorien.</value></data>
+   <data name="Calendar_Echo" xml:space="preserve"><value>Date hijri : {0}</value></data>
++  <data name="Event_Goal" xml:space="preserve"><value>But</value></data>
++  <data name="Event_Assist" xml:space="preserve"><value>Passe</value></data>
++  <data name="Event_OwnGoal" xml:space="preserve"><value>But contre son camp</value></data>
++  <data name="Event_YellowCard" xml:space="preserve"><value>Carton jaune</value></data>
++  <data name="Event_RedCard" xml:space="preserve"><value>Carton rouge</value></data>
++  <data name="Event_Minute" xml:space="preserve"><value>{0}'</value></data>
++  <data name="Event_NoMinute" xml:space="preserve"><value>Sans minute</value></data>
++  <data name="Events_Title" xml:space="preserve"><value>Événements</value></data>
++  <data name="Events_PageTitle" xml:space="preserve"><value>Événements du match</value></data>
++  <data name="Events_None" xml:space="preserve"><value>Aucun événement noté.</value></data>
++  <data name="Events_Manage" xml:space="preserve"><value>Gérer les événements</value></data>
++  <data name="Events_Add" xml:space="preserve"><value>Ajouter un événement</value></data>
++  <data name="Events_LinkHint" xml:space="preserve"><value>Minutes, cartons et buts contre son camp se notent à part. Le score saisi ici n'est enregistré qu'à la validation.</value></data>
++  <data name="Events_Type" xml:space="preserve"><value>Type d'événement</value></data>
++  <data name="Events_Player" xml:space="preserve"><value>Joueur</value></data>
++  <data name="Events_PlayerChoose" xml:space="preserve"><value>Choisir un joueur</value></data>
++  <data name="Events_PlayerRequired" xml:space="preserve"><value>Choisis un joueur.</value></data>
++  <data name="Events_Minute" xml:space="preserve"><value>Minute (facultatif)</value></data>
++  <data name="Events_MinuteHint" xml:space="preserve"><value>De 1 à {0}. Laisse vide si tu ne la connais pas.</value></data>
++  <data name="Events_MinuteInvalid" xml:space="preserve"><value>La minute doit être un nombre entier de 1 à {0}.</value></data>
++  <data name="Events_AddButton" xml:space="preserve"><value>Ajouter</value></data>
++  <data name="Events_SaveButton" xml:space="preserve"><value>Enregistrer</value></data>
++  <data name="Events_Cancel" xml:space="preserve"><value>Annuler</value></data>
++  <data name="Events_Edit" xml:space="preserve"><value>Modifier</value></data>
++  <data name="Events_EditOf" xml:space="preserve"><value>Modifier : {0}</value></data>
++  <data name="Events_Delete" xml:space="preserve"><value>Supprimer</value></data>
++  <data name="Events_DeleteOf" xml:space="preserve"><value>Supprimer : {0}</value></data>
++  <data name="Events_DeleteConfirm" xml:space="preserve"><value>Supprimer cet événement ?</value></data>
++  <data name="Events_DeleteYes" xml:space="preserve"><value>Oui, supprimer</value></data>
++  <data name="Events_DeleteNo" xml:space="preserve"><value>Garder</value></data>
++  <data name="Events_Added" xml:space="preserve"><value>Événement ajouté.</value></data>
++  <data name="Events_Updated" xml:space="preserve"><value>Événement modifié.</value></data>
++  <data name="Events_Deleted" xml:space="preserve"><value>Événement supprimé.</value></data>
++  <data name="Events_Failed" xml:space="preserve"><value>L'enregistrement a échoué. Réessaie.</value></data>
++  <data name="Events_NoTeams" xml:space="preserve"><value>Répartis d'abord les joueurs en équipes pour noter des événements.</value></data>
++  <data name="Events_UnsupportedSport" xml:space="preserve"><value>Les événements ne sont pas disponibles pour ce sport.</value></data>
++  <data name="Events_Cancelled" xml:space="preserve"><value>Ce match est annulé : rétablis-le pour noter des événements.</value></data>
++  <data name="Events_Back" xml:space="preserve"><value>Retour au match</value></data>
++  <data name="Events_Warn_SecondYellow" xml:space="preserve"><value>Deuxième carton jaune : pense à noter le carton rouge.</value></data>
++  <data name="Events_Warn_AfterRed" xml:space="preserve"><value>Cet événement a lieu après un carton rouge de ce joueur.</value></data>
++  <data name="Events_Warn_Beyond" xml:space="preserve"><value>Minute au-delà de la durée prévue du match.</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>Thème</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>Automatique</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>Clair</value></data>
+diff --git a/src/AlFariq.UI/wwwroot/css/app.css b/src/AlFariq.UI/wwwroot/css/app.css
+index 694a7c3..01a561d 100644
+--- a/src/AlFariq.UI/wwwroot/css/app.css
++++ b/src/AlFariq.UI/wwwroot/css/app.css
+@@ -1611,3 +1611,52 @@ ul.field__warning.backup-losses {
+   margin-bottom: 0.75rem;
+   padding-inline-start: 1.75rem;
+ }
++
++/* ---------- Événements d'un match (US-019) ---------- */
++
++.event-form h2 {
++  margin-top: 0;
++}
++
++.segmented.event-types .segmented__option {
++  flex: 1 1 8rem;
++}
++
++.event-list {
++  margin-top: 0.5rem;
++  padding-block: 0;
++  list-style: none;
++}
++
++.event-item {
++  padding-block: 0.75rem;
++}
++
++.event-item + .event-item {
++  border-top: 1px solid var(--color-border);
++}
++
++.event-item__line {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 0.25rem 0.5rem;
++  margin: 0;
++}
++
++.event-item__minute {
++  min-width: 3.25rem;
++  font-variant-numeric: tabular-nums;
++  font-weight: 600;
++}
++
++.event-item__player {
++  min-width: 0;
++  overflow-wrap: anywhere;
++}
++
++.event-item__actions {
++  flex-direction: row;
++  flex-wrap: wrap;
++  margin-top: 0.5rem;
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/BackupServiceTests.cs b/tests/AlFariq.Client.Core.Tests/BackupServiceTests.cs
+index 238c686..9dfe751 100644
+--- a/tests/AlFariq.Client.Core.Tests/BackupServiceTests.cs
++++ b/tests/AlFariq.Client.Core.Tests/BackupServiceTests.cs
+@@ -188,6 +188,36 @@ public sealed class BackupServiceTests : IDisposable
+         Assert.Equal(1, result.ItemNumber);
+     }
+ 
++    [Fact]
++    public async Task A_version_1_file_is_still_importable_and_new_events_roundtrip()
++    {
++        var match = await FillAsync(_app);
++        var sami = (await DataOf(_app)).Players.First().Id;
++        await _app.GetRequiredService<ResultService>()
++            .AddEventAsync(match, new EventInput(MatchEventType.OwnGoal, sami, 12));
++        var json = await ExportedJsonAsync();
++        var events = json["data"]!["events"]!.AsArray();
++
++        Assert.Contains(events, item => (string?)item!["type"] == "OwnGoal" && (int?)item["minute"] == 12);
++
++        json["formatVersion"] = 1;
++        Assert.NotNull(BackupCodec.Read(json.ToJsonString()).Content);
++    }
++
++    [Theory]
++    [InlineData("-1")]
++    [InlineData("5000")]
++    public async Task An_event_minute_out_of_range_is_refused(string minute)
++    {
++        var json = await ExportedJsonAsync();
++        json["data"]!["events"]![0]!.AsObject()["minute"] = JsonNode.Parse(minute);
++
++        var result = BackupCodec.Read(json.ToJsonString());
++
++        Assert.Null(result.Content);
++        Assert.Equal(BackupSection.Events, result.Section);
++    }
++
+     [Fact]
+     public async Task A_missing_list_or_a_repeated_identifier_is_refused()
+     {
+diff --git a/tests/AlFariq.Client.Core.Tests/ResultServiceTests.cs b/tests/AlFariq.Client.Core.Tests/ResultServiceTests.cs
+index 28bc332..e073a32 100644
+--- a/tests/AlFariq.Client.Core.Tests/ResultServiceTests.cs
++++ b/tests/AlFariq.Client.Core.Tests/ResultServiceTests.cs
+@@ -301,4 +301,151 @@ public sealed class ResultServiceTests : IDisposable
+         Assert.Null(sheet.Score);
+         Assert.Empty(sheet.Players);
+     }
++
++    private static EventInput Goal(Guid player, int? minute = null) => new(MatchEventType.Goal, player, minute);
++
++    [Fact]
++    public async Task An_event_is_added_with_an_optional_minute_without_changing_the_match_status()
++    {
++        var match = await NewMatchAsync();
++        var sami = await JoinAsync(match, "Sami", TeamSide.A);
++
++        await _results.AddEventAsync(match, Goal(sami));
++        _clock.Advance(TimeSpan.FromSeconds(1));
++        await _results.AddEventAsync(match, new EventInput(MatchEventType.YellowCard, sami, 33));
++        var sheet = await SheetAsync(match);
++
++        Assert.Equal(MatchStatus.Planned, sheet.Match.Status);
++        Assert.Null(sheet.Score);
++        Assert.Equal([MatchEventType.YellowCard, MatchEventType.Goal], sheet.EventList.Select(item => item.Type));
++        Assert.Equal([33, (int?)null], sheet.EventList.Select(item => item.Minute));
++    }
++
++    [Theory]
++    [InlineData(0)]
++    [InlineData(-1)]
++    [InlineData(121)]
++    public async Task A_minute_outside_the_match_is_refused(int minute)
++    {
++        // 90 minutes de match : 120 au plus avec le temps additionnel.
++        var match = await NewMatchAsync(Evening with { DurationMinutes = 90 });
++        var sami = await JoinAsync(match, "Sami", TeamSide.A);
++
++        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _results.AddEventAsync(match, Goal(sami, minute)));
++        await _results.AddEventAsync(match, Goal(sami, 120));
++
++        Assert.Single((await SheetAsync(match)).EventList);
++    }
++
++    [Fact]
++    public async Task An_event_needs_a_player_of_one_of_the_teams()
++    {
++        var match = await NewMatchAsync();
++        var unassigned = await JoinAsync(match, "Nour", null);
++
++        await Assert.ThrowsAsync<InvalidOperationException>(() => _results.AddEventAsync(match, Goal(unassigned)));
++        await Assert.ThrowsAsync<InvalidOperationException>(() => _results.AddEventAsync(match, Goal(Guid.NewGuid())));
++        Assert.Empty((await SheetAsync(match)).EventList);
++    }
++
++    [Fact]
++    public async Task Events_are_refused_for_a_cancelled_match_and_a_sport_without_goals()
++    {
++        var cancelled = await NewMatchAsync();
++        var sami = await JoinAsync(cancelled, "Sami", TeamSide.A);
++        await Matches.CancelAsync(cancelled);
++        var basket = await NewMatchAsync(Evening with { SportCode = "basketball" });
++        var alice = await JoinAsync(basket, "Alice", TeamSide.A);
++
++        await Assert.ThrowsAsync<InvalidOperationException>(() => _results.AddEventAsync(cancelled, Goal(sami)));
++        await Assert.ThrowsAsync<ArgumentException>(() => _results.AddEventAsync(basket, Goal(alice)));
++        await Assert.ThrowsAsync<ArgumentException>(
++            () => _results.AddEventAsync(cancelled, new EventInput((MatchEventType)99, sami)));
++    }
++
++    [Fact]
++    public async Task An_event_can_be_edited_and_deleted()
++    {
++        var match = await NewMatchAsync();
++        var sami = await JoinAsync(match, "Sami", TeamSide.A);
++        var alice = await JoinAsync(match, "Alice", TeamSide.B);
++        var added = await _results.AddEventAsync(match, Goal(sami, 10));
++
++        await _results.UpdateEventAsync(added.Id, new EventInput(MatchEventType.RedCard, alice, null));
++        var edited = Assert.Single((await SheetAsync(match)).EventList);
++
++        Assert.Equal((MatchEventType.RedCard, alice, (int?)null), (edited.Type, edited.PlayerId, edited.Minute));
++        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
++            () => _results.UpdateEventAsync(added.Id, Goal(sami, 500)));
++        await Assert.ThrowsAsync<KeyNotFoundException>(() => _results.UpdateEventAsync(Guid.NewGuid(), Goal(sami)));
++
++        await _results.DeleteEventAsync(added.Id);
++        await _results.DeleteEventAsync(added.Id);
++
++        Assert.Empty((await SheetAsync(match)).EventList);
++    }
++
++    [Fact]
++    public async Task An_own_goal_counts_for_the_other_team_and_is_not_a_goal_of_its_player()
++    {
++        var match = await NewMatchAsync();
++        var sami = await JoinAsync(match, "Sami", TeamSide.A);
++        var alice = await JoinAsync(match, "Alice", TeamSide.B);
++
++        await _results.AddEventAsync(match, new EventInput(MatchEventType.OwnGoal, sami, 20));
++        await _results.AddEventAsync(match, Goal(alice, 30));
++        await _results.SaveAsync(match, new ResultInput(0, 2, [new PlayerTally(sami), new PlayerTally(alice, 1)]));
++        var sheet = await SheetAsync(match);
++
++        Assert.Equal(1, sheet.Players[sami].OwnGoals);
++        Assert.Equal(0, sheet.Players[sami].Goals);
++        Assert.Equal(0, sheet.PlayerGoals(TeamSide.A));
++        Assert.Equal(1, sheet.OwnGoalsFor(TeamSide.B));
++        Assert.Equal(2, sheet.GoalsCredited(TeamSide.B));
++        Assert.False(sheet.Score!.DiffersFrom(TeamSide.B, sheet.GoalsCredited(TeamSide.B)));
++    }
++
++    [Fact]
++    public async Task Saving_the_result_keeps_minutes_and_cards()
++    {
++        var match = await NewMatchAsync();
++        var sami = await JoinAsync(match, "Sami", TeamSide.A);
++        await _results.AddEventAsync(match, Goal(sami, 15));
++        await _results.AddEventAsync(match, new EventInput(MatchEventType.RedCard, sami, 40));
++
++        await _results.SaveAsync(match, new ResultInput(1, 0, [new PlayerTally(sami, Goals: 1)]));
++        var sheet = await SheetAsync(match);
++
++        Assert.Equal(15, sheet.EventList.Single(item => item.Type == MatchEventType.Goal).Minute);
++        Assert.Equal(1, sheet.Players[sami].RedCards);
++        Assert.Equal(1, sheet.Players[sami].Goals);
++    }
++
++    [Fact]
++    public async Task Cards_alone_do_not_count_as_scorers_or_assists()
++    {
++        var match = await NewMatchAsync();
++        var sami = await JoinAsync(match, "Sami", TeamSide.A);
++
++        await _results.AddEventAsync(match, new EventInput(MatchEventType.YellowCard, sami));
++        var tally = (await SheetAsync(match)).Players[sami];
++
++        Assert.Equal(1, tally.YellowCards);
++        Assert.True(tally.IsEmpty);
++    }
++
++    [Fact]
++    public async Task Clearing_the_result_also_clears_the_events()
++    {
++        var match = await NewMatchAsync();
++        var sami = await JoinAsync(match, "Sami", TeamSide.A);
++        await _results.SaveAsync(match, new ResultInput(1, 0));
++        await _results.AddEventAsync(match, Goal(sami, 5));
++        await _results.AddEventAsync(match, new EventInput(MatchEventType.YellowCard, sami, 6));
++
++        await _results.ClearAsync(match);
++
++        Assert.Empty((await SheetAsync(match)).EventList);
++        Assert.Empty(await Events.ListAsync());
++    }
+ }
+diff --git a/tests/AlFariq.Domain.Tests/MatchEventsTests.cs b/tests/AlFariq.Domain.Tests/MatchEventsTests.cs
+new file mode 100644
+index 0000000..c2818dc
+--- /dev/null
++++ b/tests/AlFariq.Domain.Tests/MatchEventsTests.cs
+@@ -0,0 +1,106 @@
++namespace AlFariq.Domain.Tests;
++
++public class MatchEventsTests
++{
++    private static readonly DateTimeOffset Start = new(2026, 11, 25, 10, 0, 0, TimeSpan.Zero);
++    private static readonly Guid Sami = Guid.NewGuid();
++    private static readonly Guid Alice = Guid.NewGuid();
++
++    // Un match de 60 minutes : les minutes vont de 1 à 90.
++    private static readonly Match Hour = new() { DurationMinutes = 60 };
++
++    private static int _tick;
++
++    private static MatchEvent Event(MatchEventType type, Guid player, int? minute = null) => new()
++    {
++        MatchId = Hour.Id,
++        PlayerId = player,
++        Type = type,
++        Minute = minute,
++        CreatedAt = Start.AddSeconds(_tick++),
++    };
++
++    [Theory]
++    [InlineData(null, true)]
++    [InlineData(1, true)]
++    [InlineData(60, true)]
++    [InlineData(90, true)]
++    [InlineData(0, false)]
++    [InlineData(-3, false)]
++    [InlineData(91, false)]
++    public void A_minute_is_optional_and_between_one_and_the_duration_plus_extra_time(int? minute, bool valid)
++    {
++        Assert.Equal(valid, MatchEvents.IsValidMinute(Hour, minute));
++        Assert.Equal(90, MatchEvents.MaxMinute(Hour));
++    }
++
++    [Fact]
++    public void Events_follow_the_game_then_those_without_a_minute_in_entry_order()
++    {
++        var late = Event(MatchEventType.Goal, Sami, 40);
++        var unknownFirst = Event(MatchEventType.YellowCard, Alice);
++        var early = Event(MatchEventType.Assist, Alice, 12);
++        var unknownSecond = Event(MatchEventType.Goal, Sami);
++
++        var ordered = MatchEvents.Chronological([late, unknownFirst, early, unknownSecond]);
++
++        Assert.Equal(new[] { early, late, unknownFirst, unknownSecond }, ordered);
++    }
++
++    [Fact]
++    public void A_second_yellow_without_red_suggests_a_red_card()
++    {
++        var first = Event(MatchEventType.YellowCard, Sami, 10);
++        var second = Event(MatchEventType.YellowCard, Sami, 50);
++        var other = Event(MatchEventType.YellowCard, Alice, 20);
++
++        var warnings = MatchEvents.Warnings(Hour, [first, second, other]);
++
++        Assert.Equal([new EventWarning(second.Id, EventWarningKind.SecondYellow)], warnings);
++    }
++
++    [Fact]
++    public void A_red_card_ends_the_suggestion_and_flags_what_follows_it()
++    {
++        var first = Event(MatchEventType.YellowCard, Sami, 10);
++        var second = Event(MatchEventType.YellowCard, Sami, 30);
++        var red = Event(MatchEventType.RedCard, Sami, 30);
++        var after = Event(MatchEventType.Goal, Sami, 45);
++        var teammate = Event(MatchEventType.Goal, Alice, 50);
++
++        var warnings = MatchEvents.Warnings(Hour, [first, second, red, after, teammate]);
++
++        Assert.Equal([new EventWarning(after.Id, EventWarningKind.AfterRedCard)], warnings);
++    }
++
++    [Fact]
++    public void A_minute_beyond_the_planned_duration_is_flagged_but_accepted()
++    {
++        var extraTime = Event(MatchEventType.Goal, Sami, 75);
++        var inTime = Event(MatchEventType.Goal, Sami, 60);
++
++        var warnings = MatchEvents.Warnings(Hour, [extraTime, inTime]);
++
++        Assert.Equal([new EventWarning(extraTime.Id, EventWarningKind.BeyondDuration)], warnings);
++    }
++
++    [Fact]
++    public void Events_without_minute_never_raise_a_time_based_warning()
++    {
++        var red = Event(MatchEventType.RedCard, Sami);
++        var goal = Event(MatchEventType.Goal, Sami);
++
++        Assert.Empty(MatchEvents.Warnings(Hour, [red, goal]));
++    }
++
++    [Theory]
++    [InlineData(MatchEventType.YellowCard, true)]
++    [InlineData(MatchEventType.RedCard, true)]
++    [InlineData(MatchEventType.Goal, false)]
++    [InlineData(MatchEventType.OwnGoal, false)]
++    [InlineData(MatchEventType.Assist, false)]
++    public void Only_yellow_and_red_are_cards(MatchEventType type, bool card)
++    {
++        Assert.Equal(card, MatchEvents.IsCard(type));
++    }
++}

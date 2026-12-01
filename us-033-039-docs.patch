@@ -1,0 +1,310 @@
+diff --git a/docs/specifications-fonctionnelles.md b/docs/specifications-fonctionnelles.md
+index b9bbf59..0499cd7 100644
+--- a/docs/specifications-fonctionnelles.md
++++ b/docs/specifications-fonctionnelles.md
+@@ -33,7 +33,7 @@ AlFariq est une application de gestion de matchs de sport entre amis. Le footbal
+ 
+ | Release | Périmètre fonctionnel |
+ |---|---|
+-| **R0** | Profil local, répertoire de joueurs, match, sélection des joueurs, équipes (manuel et automatique), postes et schéma de terrain, partage, résultat, historique, statistiques de base, export/import, paramètres. Tout en local. |
++| **R0** | Profil local, répertoire de joueurs, match, sélection des joueurs, équipes (manuel et automatique), postes et schéma de terrain, partage, résultat, historique, statistiques de base, export/import, paramètres. Tout en local. Équipe locale (effectif, convocations, composition, statistiques), match d'une seule équipe contre un adversaire, saison ou compétition d'une équipe et son calendrier, partage de la composition et du calendrier. |
+ | **R1** | Compte, synchronisation, profil complet, équipes, invitations par lien, réponses de présence, liste d'attente, remplaçants, page de match partageable, notifications dans l'appli, droits sur les données personnelles. |
+ | **R2** | Stades et terrains, réservations, conflits de créneaux, partage de coût, rappels, matchs privés/publics, découverte et demandes de participation. |
+ | **R3** | Postes d'un joueur, compétences, notes et commentaires, retours (sur soi, sur les autres, sur le match), synthèses, modération. |
+@@ -96,7 +96,10 @@ Le créateur d'un match en est organisateur par défaut ; il peut déléguer ce
+ | **Joueur** | Personne susceptible de participer à un match. Peut être **invité** (sans compte, créé par un organisateur) ou **réel** (lié à un compte). |
+ | **Répertoire** | Liste personnelle des joueurs d'un utilisateur. |
+ | **Profil** | Identité d'un utilisateur (nom affiché, sports, poste préféré, visibilité). |
+-| **Équipe** | Groupe durable de joueurs avec un nom, un sport et des rôles. |
++| **Équipe** | Groupe durable de joueurs avec un nom, un sport et des rôles. En R0, une équipe locale n'a qu'un effectif, sans comptes ni rôles. |
++| **Match d'une seule équipe** | Match où seule une équipe est composée ; l'adversaire n'a ni joueur ni événement, seulement un nom, une couleur et un score. |
++| **Convocation** | Choix des joueurs de l'effectif appelés pour un match ; elle est conservée dans l'historique. |
++| **Saison** | Période suivie pour une équipe (saison, championnat, coupe, tournoi, amical), avec ses rencontres, son calendrier et son bilan. |
+ | **Côté (ou camp)** | Chacune des deux formations qui s'affrontent dans un match (A et B). Un côté peut être rattaché à une équipe ou être ponctuel. |
+ | **Composition** | Répartition des joueurs entre les côtés, avec postes et emplacements. |
+ | **Match** | Rencontre planifiée à une date, avec un format, un lieu et des participants. |
+@@ -150,6 +153,9 @@ Barre inférieure à 4 entrées : **Accueil**, **Matchs**, **Joueurs** (R0) puis
+ | Résultat | Score, buteurs, statut. | R0 |
+ | Répertoire de joueurs | Liste, recherche, fiche joueur (matchs, statistiques). | R0 |
+ | Statistiques | Classements et filtres par période. | R0 |
++| Mes équipes | Liste, fiche d'équipe (effectif, statistiques, forme récente), équipe principale. | R0 |
++| Convocation | Choix des convoqués, présence, reprise depuis un match précédent. | R0 |
++| Saisons et calendrier | Saisons d'une équipe, rencontres, bilan, partage. | R0 |
+ | Sauvegarde / restauration | Export, import, rappel. | R0 |
+ | Paramètres | Langue (français, anglais, arabe), calendrier (grégorien ou hijri), thème, sport par défaut, à propos. | R0 |
+ | Versions et nouveautés | Version affichée, journal des changements multilingue, bandeau après mise à jour. | R0 |
+@@ -196,10 +202,11 @@ Barre inférieure à 4 entrées : **Accueil**, **Matchs**, **Joueurs** (R0) puis
+ - **RG-MAT-04** : un match peut être dupliqué (même lieu, mêmes joueurs, date décalée de 7 jours par défaut).
+ - **RG-MAT-05** : un match terminé reste modifiable (correction du score), avec date de dernière modification.
+ - **RG-MAT-06** : un match annulé n'entre pas dans les statistiques.
++- **RG-MAT-08** : un match a un mode : **deux équipes** (par défaut) ou **une seule équipe contre un adversaire**. En mode une équipe, seul le côté A a des participants ; l'adversaire a un nom, une couleur et un score. Un match passe en mode une équipe seulement si son côté B n'a aucun participant.
+ - **RG-MAT-07** : un match ne peut pas être supprimé définitivement s'il appartient à une compétition ; il peut être annulé.
+ 
+ ### 7.4 Composition d'équipes
+-- **RG-COM-01** : un match a deux côtés (A et B) ; chacun a un nom et une couleur. Un côté peut référencer une équipe existante (R1).
++- **RG-COM-01** : un match a deux côtés (A et B) ; chacun a un nom et une couleur. Un côté peut référencer une équipe existante (équipe locale en R0, équipe du compte en R1). En mode une équipe (RG-MAT-08), le côté B est l'adversaire, sans joueur.
+ - **RG-COM-02** : un participant est dans **au plus un côté** ; il peut être « non assigné ».
+ - **RG-COM-03** : l'écart d'effectifs entre deux côtés est de 1 joueur maximum après une suggestion automatique ; la saisie manuelle n'est pas contrainte mais avertit.
+ - **RG-COM-04** : un poste est facultatif ; il n'est unique que par emplacement (un seul joueur par emplacement du schéma).
+@@ -228,7 +235,7 @@ Barre inférieure à 4 entrées : **Accueil**, **Matchs**, **Joueurs** (R0) puis
+ ### 7.7 Statistiques
+ - **RG-STA-01** : les statistiques sont **calculées** à partir des matchs terminés ; aucune statistique n'est saisie à la main.
+ - **RG-STA-02** : par joueur : matchs joués, victoires, nuls, défaites, buts, passes (si renseignées), taux de présence.
+-- **RG-STA-03** : par équipe (R1) : mêmes indicateurs, sur une période.
++- **RG-STA-03** : par équipe (R0 pour une équipe locale) : matchs, victoires, nuls, défaites, buts pour et contre, forme récente, sur une période ou une saison ; les cartons, remplacements et buts contre son camp sont comptés par joueur et pour l'équipe.
+ - **RG-STA-04** : un joueur compte comme « ayant joué » s'il est titulaire ou remplaçant entré (si cette information est saisie) ; par défaut, tout participant assigné à un côté d'un match terminé.
+ - **RG-STA-05** : un filtre de période (mois, saison, tout) s'applique à tous les calculs.
+ - **RG-STA-06** : les statistiques d'un joueur sont visibles de lui-même et des membres de ses équipes, sauf si son profil est privé.
+@@ -313,6 +320,21 @@ Barre inférieure à 4 entrées : **Accueil**, **Matchs**, **Joueurs** (R0) puis
+ - **RG-VAL-03** : le badge est affiché sur le profil et sur la liste des participants.
+ - **RG-VAL-04** : les pièces éventuellement fournies pour une validation ne sont jamais visibles des autres utilisateurs et sont supprimées après validation.
+ 
++### 7.18 Équipe locale, convocations et saisons (R0)
++- **RG-ELO-01** : une équipe locale a un nom, un sport, une couleur, un format habituel et un effectif de joueurs du répertoire ; un joueur peut être dans plusieurs équipes. Elle peut être archivée ; elle n'est supprimée (logiquement) que sans match.
++- **RG-ELO-02** : retirer un joueur de l'effectif ne le retire ni du répertoire ni des matchs passés.
++- **RG-ELO-03** : un match garde le nom et la couleur de l'équipe tels qu'ils étaient à la création, même si l'équipe est renommée.
++- **RG-ELO-04** : l'équipe locale est reprise telle quelle comme équipe du compte à la migration (RG-EQP-01).
++- **RG-CVC-01** : les convoqués d'un match sont ses participants du côté de l'équipe ; un participant est « convoqué », puis, après le match, « présent » ou « absent » (marqués à la main en R0).
++- **RG-CVC-02** : l'historique des convocations est conservé et sert aux statistiques de présence.
++- **RG-CVC-03** : la reprise depuis un match précédent est facultative et choisie élément par élément (convocation, formation et postes, remplaçants) ; elle n'écarte que les joueurs archivés, retirés de l'effectif ou absents, et ne modifie jamais le match source.
++- **RG-CVC-04** : la proposition de composition d'une équipe tient compte du poste préféré puis du niveau perçu, et peut favoriser ceux qui ont le moins été titulaires ; elle ne remplace jamais une composition existante sans confirmation.
++- **RG-SAI-01** : une saison a un nom, un type, une équipe, des dates facultatives, une règle de points (3, 1, 0 par défaut) et un état (en cours, terminée).
++- **RG-SAI-02** : un match appartient à une saison au plus ; supprimer une saison détache ses matchs.
++- **RG-SAI-03** : le bilan d'une saison est calculé à partir de ses matchs terminés (points, matchs, victoires, nuls, défaites, buts) ; aucun classement des autres équipes n'est tenu en R0 (R4).
++- **RG-SAI-04** : une rencontre du calendrier est un match planifié en mode une équipe, avec domicile, extérieur ou terrain neutre et un libellé facultatif.
++- **RG-PAR-01** : le partage d'une composition d'une seule équipe ne montre que cette équipe, l'adversaire par son nom, et jamais les niveaux perçus ; le partage d'un calendrier montre les prochaines rencontres, les derniers résultats, ou les deux.
++
+ ---
+ 
+ ## 8. Cycles de vie (états)
+@@ -375,6 +397,8 @@ Créée → Utilisée / Expirée / Révoquée
+ | 5 | Les matchs publics reposent-ils sur la ville seule ou sur une géolocalisation précise ? | Vie privée, R6. |
+ | 6 | Faut-il un mode « club » (plusieurs équipes, plusieurs entraîneurs) dès R1 ? | Modèle d'équipe et de droits. |
+ | 7 | Doit-on gérer plusieurs sports par équipe ? | Catalogues de postes et de compétences. |
++| 11 | Plusieurs équipes locales par appareil dès R0 (proposé : oui) ? | Modèle d'équipe, mode « club » (question 6). |
++| 12 | Enregistrer les joueurs de l'adversaire ? (proposé : non) | Modèle de match, statistiques, vie privée. |
+ | 8 | Quel mode d'authentification en priorité (lien magique, mot de passe, Google) ? | Friction à l'inscription. |
+ | 9 | La promotion depuis la liste d'attente est-elle automatique par défaut ? | Expérience des organisateurs. |
+ | 10 | Autorise-t-on un match sans date précise (« à fixer ») ? | Modèle de match, sondage de dates (idée future). |
+diff --git a/docs/specifications-techniques.md b/docs/specifications-techniques.md
+index 560b26a..e75f4cb 100644
+--- a/docs/specifications-techniques.md
++++ b/docs/specifications-techniques.md
+@@ -217,6 +217,8 @@ erDiagram
+   MATCH ||--o| RESERVATION : "associé à"
+   COMPETITION ||--o{ MATCH : "regroupe"
+   TEAM ||--o{ TRAINING_SESSION : "organise"
++  TEAM ||--o{ SEASON : "suit"
++  SEASON ||--o{ MATCH : "regroupe"
+   MATCH ||--o{ INVITATION : "invite à"
+   TEAM ||--o{ INVITATION : "invite à"
+   PLAYER ||--o{ RATING : "est évalué"
+@@ -231,12 +233,13 @@ erDiagram
+ | `profile` | user_id (compte), nom affiché, sport par défaut, poste préféré, bio, visibilité, niveau de validation | R0 (local) / R1 |
+ | `player` | propriétaire, profil lié (nullable), nom, poste préféré, niveau perçu, archivé | R0 |
+ | `position` | sport, code, nom, zone (gardien, défense, milieu, attaque) | R0 |
+-| `match` | sport, organisateur, date et heure, durée, format, lieu (texte), terrain (nullable), statut, visibilité, capacité, compétition (nullable), notes, chronomètre (démarrage, pauses, arrêt ; nullable) | R0 |
++| `match` | sport, organisateur, date et heure, durée, format, lieu (texte), terrain (nullable), statut, visibilité, capacité, mode (deux équipes ou une seule), saison (nullable), domicile ou extérieur, libellé de la rencontre, compétition (nullable), notes, chronomètre (démarrage, pauses, arrêt ; nullable) | R0 |
+ | `match_side` | match, libellé (A/B), nom, couleur, équipe (nullable), formation, score | R0 |
+ | `match_participant` | match, joueur ou profil, statut, côté (nullable), poste, emplacement, remplaçant, rang d'attente | R0 (simplifié) / R1 |
+ | `match_event` | match, participant, type (but, passe, but contre son camp, carton jaune, carton rouge, remplacement), minute, second participant (remplacement) | R0 |
+-| `team` | nom, sport, couleur, créateur | R1 |
+-| `team_member` | équipe, profil ou joueur, rôles | R1 |
++| `team` | nom, sport, couleur, format habituel, principale, archivée, créateur | R0 (local) / R1 |
++| `team_member` | équipe, profil ou joueur, rôles (R1) | R0 (effectif) / R1 |
++| `season` | équipe, nom, type, dates, règle de points, état | R0 |
+ | `invitation` | cible (équipe ou match), jeton (haché), expiration, utilisations max, statut | R1 |
+ | `notification` | destinataire, type, charge utile, lue le | R1 |
+ | `venue`, `pitch` | adresse, coordonnées, surface, format, coût horaire, horaires | R2 |
+@@ -245,7 +248,7 @@ erDiagram
+ | `rating` | auteur, joueur évalué, contexte (match, compétition, global), dimension (poste, compétence, globale), note, commentaire, visibilité | R3 |
+ | `report` | élément signalé, auteur, motif, statut | R3 |
+ | `training_session`, `training_attendance` | équipe, date, lieu, objectif ; présences | R4 |
+-| `competition`, `competition_team` | format, règles de points, équipes, statut | R4 |
++| `competition`, `competition_team` | format, règles de points, équipes, statut (reprend `season`) | R4 |
+ | `photo` | propriétaire, cible, chemin de stockage, taille | R5 |
+ | `profile_verification` | profil, type, statut, vérificateur | R5 |
+ | `sync_change` | séquence, entité, type d'opération (table de suivi des changements) | R1 |
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index b3ee45e..2478ed0 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -9,7 +9,7 @@ Statut : brouillon à valider
+ 
+ ### 1.1 Principes de découpage
+ 
+-- Les user stories (US) sont **numérotées et classées dans l'ordre de développement prévu**. Une US ne dépend que d'US de numéro inférieur (sauf mention contraire).
++- Les user stories (US) sont **numérotées et classées dans l'ordre de développement prévu**. Une US ne dépend que d'US de numéro inférieur (sauf mention contraire). Exception : les US-033 à US-039 (équipe, convocations, saisons) ont reçu les premiers numéros libres mais se développent en R0, avant R1 ; l'US-025 en dépend.
+ - Le développement avance par **releases (R0 à R6)**. Chaque release est utilisable seule et apporte de la valeur.
+ - **R0 est un MVP 100 % hors ligne** : aucun compte, aucun serveur, les données restent sur l'appareil. Il permet de tester l'utilité réelle du produit auprès de vrais utilisateurs sans dépendre de l'infrastructure.
+ - **R1 ajoute les comptes, la synchronisation et les invitations de joueurs réels** : c'est le vrai début du côté « social » de l'appli.
+@@ -54,7 +54,7 @@ Les rôles ne sont pas des types de compte fixes mais des **rôles contextuels**
+ 
+ | Release | Thème | Contenu principal | Connexion requise |
+ |---|---|---|---|
+-| **R0** | MVP hors ligne « Match entre potes » | Joueurs, match, équipes, score, historique, stats simples, partage WhatsApp, sauvegarde, langues (français, anglais, arabe), cartons, remplacements, buts contre son camp et chronomètre facultatif | Non |
++| **R0** | MVP hors ligne « Match entre potes » | Joueurs, match, équipes, score, historique, stats simples, partage WhatsApp, sauvegarde, langues (français, anglais, arabe), cartons, remplacements, buts contre son camp et chronomètre facultatif, match d'une seule équipe, équipe locale avec convocations, composition, statistiques, saison et calendrier (US-033 à US-039) | Non |
+ | **R1** | Comptes et invitations | Compte, synchronisation, équipes, invitations, RSVP, liste d'attente, remplaçants | Oui (avec repli hors ligne) |
+ | **R2** | Organisation | Terrains, réservations, matchs privés/publics, rappels | Oui |
+ | **R3** | Évaluations et retours | Postes, compétences, notes et commentaires, retours entre joueurs | Oui |
+@@ -320,6 +320,117 @@ Critères d'acceptation :
+ 
+ **Note (US-019, lot 3)** : le chronomètre est enregistré avec le match (`Match.Clock`, un `MatchClock`) sous forme de périodes de marche (heure de démarrage, heure de pause) : aucun compteur ne tourne, le temps écoulé est calculé à l'affichage, donc il reste juste en arrière-plan, écran verrouillé ou appli rouverte, et fonctionne hors ligne. États : jamais lancé (état de départ), en cours, en pause, arrêté ; un chrono arrêté ne se reprend pas, il se remet à zéro. `MatchClockService` porte les commandes ; elles ne changent pas le statut du match. La minute N est la N-ième minute de jeu (0 min 00 s à 0 min 59 s : minute 1) ; tant que le chrono tourne, `MatchEvents.SuggestedMinute` la propose, plafonnée à la dernière minute acceptée, et elle suit le chrono tant qu'on ne l'a pas modifiée (la changer, l'effacer ou utiliser + et − la fixe). « Effacer le résultat » remet le chrono à zéro ; remettre le chrono à zéro ne touche pas aux minutes déjà notées. La sauvegarde (format 2) contient le chrono ; un chrono incohérent est refusé à l'import. Modifier le chrono réécrit le match, donc date sa dernière modification.
+ 
++### US-033 — Match d'une seule équipe contre un adversaire
++En tant qu'organisateur ou entraîneur, je veux créer un match où seule mon équipe est composée, face à un adversaire dont je ne gère pas les joueurs, afin de suivre mes matchs sans équipe B vide.
++Priorité : M — Taille : M — Dépend de : US-008, US-012, US-019
++Critères d'acceptation :
++- À la création d'un match, je choisis entre « Deux équipes » (comme aujourd'hui, par défaut) et « Mon équipe contre un adversaire ». Dans le second cas, je peux nommer et colorer l'adversaire ; sans nom, il s'appelle « Adversaire ».
++- En mode « une équipe », seule l'équipe A a des joueurs : l'adversaire n'en a pas et on ne peut pas lui en affecter. Le nombre de joueurs attendus est celui du format (et non son double).
++- L'écran des équipes n'affiche que mon équipe (composition, formation, postes, remplaçants de l'US-010) ; la répartition en deux équipes, l'équilibrage automatique (US-009) et le déplacement entre équipes ne sont pas proposés.
++- Le score des deux côtés se saisit (US-012). Les buts, passes, buts contre son camp, cartons, remplacements, minutes et le chronomètre (US-019) ne concernent que mes joueurs ; un but contre son camp d'un de mes joueurs compte pour l'adversaire. L'avertissement d'écart entre score et buteurs ne porte que sur mon équipe.
++- Le résultat, l'historique, la recherche par joueur (US-013) et les statistiques individuelles (US-014) comptent ces matchs comme les autres : mes joueurs ont joué, gagné ou perdu selon le score.
++- Un match peut passer de « Deux équipes » à « Mon équipe contre un adversaire » seulement si l'équipe B n'a aucun joueur ; sinon un message demande de les retirer d'abord. Le passage inverse est toujours possible.
++- Dupliquer un match (US-006) garde le mode ; le nom de l'adversaire n'est pas repris.
++- Tant que l'US-039 n'est pas livrée, le partage de la composition (US-011) n'est pas proposé pour ces matchs, plutôt que d'afficher une équipe B vide.
++- Les matchs existants restent des matchs à deux équipes, sans changement. La sauvegarde (US-015) contient le mode ; un fichier sans ce champ s'importe comme un match à deux équipes.
++- Tous les textes existent en français, en anglais et en arabe ; l'écran est utilisable sur 320 px, avec des cibles d'au moins 44 px, et en écriture de droite à gauche.
++
++### US-034 — Créer et gérer mon équipe
++En tant qu'entraîneur ou président d'équipe, je veux créer mon équipe et son effectif afin de retrouver le même groupe d'un match à l'autre.
++Priorité : M — Taille : M — Dépend de : US-005, US-006, US-033
++Critères d'acceptation :
++- Je crée une équipe avec un nom (obligatoire), un sport (celui des paramètres par défaut), une couleur et un format habituel (joueurs par équipe). Un nom déjà pris par une équipe active déclenche un avertissement, sans blocage.
++- Son effectif est choisi dans mon répertoire (cases à cocher, recherche) ; je peux ajouter un nouveau joueur à la volée, qui rejoint aussi le répertoire. Un joueur peut être dans plusieurs équipes.
++- La fiche de l'équipe liste l'effectif avec le poste préféré de chacun, et donne accès à ses matchs et à ses statistiques (US-037).
++- Retirer un joueur de l'effectif ne le supprime ni du répertoire ni des matchs passés.
++- Je peux modifier, archiver et restaurer une équipe. Une équipe archivée n'est plus proposée à la création d'un match mais reste dans l'historique. La suppression logique n'est possible que sans match associé.
++- Je peux désigner une équipe principale, présélectionnée à la création d'un match.
++- À la création d'un match, je peux choisir une de mes équipes : le côté A reprend son nom, sa couleur et son format. Le mode « Mon équipe contre un adversaire » (US-033) est alors proposé d'office, sans l'imposer.
++- Un match garde le nom et la couleur de l'équipe tels qu'ils étaient au moment du match si l'équipe est renommée ensuite.
++- Les équipes font partie de la sauvegarde (US-015) : le format passe à la version 3, les versions 1 et 2 restent importables, et la fusion se fait par identifiant, la modification la plus récente l'emportant.
++- Tous les textes existent en trois langues ; l'écran est utilisable sur 320 px, avec des cibles d'au moins 44 px, et en écriture de droite à gauche.
++
++### US-035 — Convoquer les joueurs d'un match et reprendre la convocation
++En tant qu'entraîneur, je veux convoquer des joueurs de mon équipe pour un match, garder l'historique de mes convocations et reprendre au besoin la même convocation et la même composition pour le match suivant afin de gagner du temps.
++Priorité : M — Taille : M — Dépend de : US-034, US-033
++Critères d'acceptation :
++- Sur un match lié à mon équipe, « Convoquer » liste l'effectif avec des cases à cocher et un bouton « Tout l'effectif ». Un joueur hors effectif peut être ajouté (il rejoint alors l'effectif si je le souhaite).
++- Un compteur indique « X convoqués pour Y joueurs du format » ; un avertissement apparaît s'il y en a moins que le format, sans bloquer.
++- Les convoqués sont les joueurs inscrits au match du côté de mon équipe : la convocation se retrouve dans l'écran des joueurs (US-007) et dans la composition.
++- Après le match, je peux marquer chaque convoqué « Présent » ou « Absent » ; sans marque, il reste « Convoqué ». Les réponses des joueurs eux-mêmes viendront avec les invitations (US-027).
++- L'historique est conservé : la fiche d'un joueur et celle de l'équipe indiquent combien de fois il a été convoqué, présent, absent, titulaire, remplaçant ou non utilisé.
++- « Reprendre depuis un match précédent » (le dernier par défaut, ou un match choisi) est proposé à la création et à la duplication d'un match, et depuis un match sans convocation. Je coche ce que je reprends : la convocation, la formation et les postes, les remplaçants. Rien n'est repris sans que je l'aie coché.
++- Les joueurs archivés, retirés de l'effectif ou marqués « Absent » au match source ne sont pas repris ; la liste de ceux qui sont écartés est affichée.
++- Reprendre ne modifie jamais le match source, et le résultat reste modifiable ensuite.
++- Retirer un convoqué qui a des événements (US-019) demande une confirmation : ses événements ne sont plus comptés tant qu'il n'est pas reconvoqué, et ils reviennent avec lui.
++- Tous les textes existent en trois langues ; écran utilisable sur 320 px, cibles d'au moins 44 px, écriture de droite à gauche.
++
++### US-036 — Générer et gérer la composition de mon équipe
++En tant qu'entraîneur, je veux qu'on me propose une composition pour mon équipe puis l'ajuster à ma guise afin de préparer un match sans équipe B.
++Priorité : S — Taille : M — Dépend de : US-010, US-033, US-035
++Critères d'acceptation :
++- « Proposer une composition » répartit les convoqués entre titulaires, placés sur la formation choisie, et remplaçants, dans le sens de l'US-010. Elle tient compte du poste préféré de chacun, avec un gardien au poste de gardien quand il y en a un, puis du niveau perçu.
++- Un réglage facultatif « Faire tourner » favorise comme titulaires les joueurs qui ont été le moins titulaires sur les derniers matchs de l'équipe.
++- Je peux verrouiller des joueurs à leur place avant de relancer la proposition, et demander « Une autre proposition ».
++- Une proposition ne remplace jamais une composition existante sans confirmation, et la dernière action s'annule (RG-COM-06).
++- J'ajuste ensuite à la main : déplacer un joueur d'un emplacement à l'autre, le passer remplaçant, ordonner les remplaçants, changer la formation, attribuer un poste.
++- Les avertissements non bloquants signalent un poste de gardien vide, un effectif convoqué inférieur au nombre d'emplacements, ou un joueur placé deux fois.
++- Les remplaçants de la composition sont les joueurs proposés pour les remplacements de l'US-019.
++- La composition est enregistrée au fur et à mesure et reste modifiable après le début du match (RG-COM-07).
++- Tous les textes existent en trois langues ; écran utilisable sur 320 px, cibles d'au moins 44 px, écriture de droite à gauche.
++
++### US-037 — Suivre les statistiques de mon équipe
++En tant qu'entraîneur, je veux suivre les résultats de mon équipe et les chiffres de ses joueurs afin de comprendre sa progression.
++Priorité : S — Taille : M — Dépend de : US-014, US-019, US-033, US-034
++Critères d'acceptation :
++- La fiche de l'équipe affiche, pour une période au choix (mois, saison, depuis le début, dates, ou une saison de l'US-038) : matchs joués, victoires, nuls, défaites, buts pour et contre, différence de buts, et la forme récente (les cinq derniers résultats, en lettres et en texte, jamais en couleur seule).
++- Un classement des buteurs et des passeurs de l'équipe, avec les buts contre son camp à part (ils ne sont pas des buts du joueur).
++- Les cartons jaunes et rouges, les remplacements (entrées et sorties) et les buts contre son camp sont comptés par joueur et pour l'équipe.
++- La présence est donnée par joueur : convoqué, présent, absent, joué, d'après l'US-035.
++- Seuls les matchs « Terminés » comptent ; ceux d'une équipe sans joueur convoqué comptent pour le bilan, mais pas pour les chiffres individuels.
++- Tout est calculé à partir des matchs, jamais saisi à la main (RG-STA-01) ; un chiffre à zéro s'affiche à zéro.
++- Les statistiques individuelles de l'US-014 restent disponibles et incluent ces matchs.
++- Tous les textes existent en trois langues ; écran utilisable sur 320 px, cibles d'au moins 44 px, écriture de droite à gauche.
++
++### US-038 — Créer une saison ou une compétition pour mon équipe
++En tant qu'entraîneur, je veux créer une saison ou une compétition pour mon équipe, planifier son calendrier et suivre ses résultats afin de garder la trace d'un championnat, d'une coupe ou d'une année.
++Priorité : S — Taille : L (à livrer en deux lots : 1. saison et bilan, 2. calendrier) — Dépend de : US-033, US-034
++Critères d'acceptation :
++- Je crée une saison ou une compétition avec un nom, un type (saison, championnat, coupe, tournoi ou amical), une équipe, des dates de début et de fin facultatives et une règle de points (victoire 3, nul 1, défaite 0 par défaut, réglable).
++- Un match d'une équipe peut être rattaché à une saison : à sa création, ou après coup depuis sa fiche. Un match appartient à une saison au plus.
++- La fiche de la saison donne son bilan : points, matchs joués, victoires, nuls, défaites, buts pour et contre, différence de buts, et la liste de ses rencontres avec leur résultat.
++- Le calendrier est la liste des rencontres, passées et à venir. J'ajoute une rencontre avec une date, une heure, l'adversaire, domicile, extérieur ou terrain neutre, un lieu, et un libellé facultatif (journée 5, quart de finale). Elle crée un match « Planifié » en mode « Mon équipe contre un adversaire ».
++- Je peux ajouter plusieurs rencontres à la suite, déplacer ou annuler une rencontre, et la retrouver dans la liste des matchs (US-013).
++- L'adversaire se choisit parmi ceux déjà saisis ou se tape librement.
++- Une saison est « En cours » ou « Terminée » ; terminée, elle est affichée en lecture et ses matchs restent modifiables avec un avertissement.
++- La prochaine rencontre d'une saison en cours apparaît sur l'accueil, comme tout match à venir.
++- Un match ou une saison supprimés n'enlèvent rien à l'autre : supprimer une saison détache ses matchs sans les supprimer.
++- Les saisons font partie de la sauvegarde (US-015), dans le même format que les équipes (version 3) ; la fusion se fait par identifiant.
++- Le classement de plusieurs équipes, la génération automatique d'un calendrier et les prolongations ou tirs au but restent dans R4 (US-061 à US-063), qui reprennent cette saison.
++- Tous les textes existent en trois langues ; écran utilisable sur 320 px, cibles d'au moins 44 px, écriture de droite à gauche.
++
++### US-039 — Partager la composition de mon équipe, la saison et le calendrier
++En tant qu'entraîneur, je veux partager la composition de mon équipe, ainsi que le calendrier et les résultats d'une saison, vers WhatsApp ou une autre application afin de tenir mon groupe informé.
++Priorité : S — Taille : M — Dépend de : US-011, US-036, US-038
++Critères d'acceptation :
++- Pour un match d'une seule équipe, la carte de partage (US-011) montre mon équipe seule, avec le nom de l'adversaire, la date, l'heure, le lieu, la formation, les titulaires et les remplaçants. Aucune équipe B vide n'est affichée.
++- Le partage de la composition est de nouveau proposé pour ces matchs (voir US-033) ; il ne contient ni les niveaux perçus (RG-JOU-06) ni les notes.
++- Depuis une saison, je partage son calendrier : les prochaines rencontres (date, adversaire, domicile ou extérieur, lieu), ses derniers résultats, ou les deux, au choix.
++- Chaque partage existe en texte (message prêt pour WhatsApp) et en image, avec aperçu avant envoi, comme à l'US-011 ; à défaut de partage natif, la copie dans le presse-papiers est proposée.
++- Le texte et l'image sont dans la langue de l'appli et respectent le sens de lecture de l'arabe ; les dates suivent le calendrier choisi (grégorien ou hijri).
++- Le partage fonctionne hors ligne ; il ne crée aucun lien public (les liens partageables sont l'objet de l'US-030).
++- Tous les textes existent en trois langues ; écran utilisable sur 320 px, cibles d'au moins 44 px, écriture de droite à gauche.
++
++**Analyse (US-033 à US-039)**
++- *Existant :* un match a toujours deux côtés, mais le modèle les sépare déjà (`MatchSide`, participants rattachés à un côté ou « non assignés ») et tout ce qui compte les joueurs, y compris les événements, les remplacements et les statistiques, est par joueur. Un match d'une seule équipe est donc surtout une question de mode et d'écrans : la composition et les statistiques existent. Les équipes durables de l'US-025 (R1) n'existent pas encore.
++- *Numérotation :* les numéros 020 à 032 sont pris par R1, donc ces sept US reçoivent les premiers numéros libres (033 à 039) bien qu'elles se développent en R0, avant R1. Elles ne dépendent que d'US de numéro inférieur ; l'US-025 reprend l'équipe de l'US-034 et la mentionne (§ 1.1).
++- *Ordre :* 033 d'abord (le mode), puis 034 (l'équipe), 035 (convocation), 036 (composition), 037 (statistiques), 038 (saison) et 039 (partage). Chacune apporte de la valeur seule : après 033, le contournement « équipe B vide » disparaît ; après 034, l'équipe se retrouve d'un match à l'autre.
++- *Modèle :* le mode du match, l'équipe et la saison rattachée sont des champs facultatifs ; l'équipe et la saison sont de nouvelles entités avec les mêmes champs communs (identifiant local conservé à la migration, date de modification, suppression logique). La convocation réutilise les inscriptions au match. Le format de sauvegarde passe à la version 3 ; les versions 1 et 2 restent importables.
++- *Migration R1 :* l'équipe de l'US-034 devient l'équipe du compte à la migration (US-023) ; les rôles, les membres avec compte et les invitations s'y ajoutent (US-025 à US-028). La saison de l'US-038 devient une compétition à plusieurs équipes en R4.
++- *Choix à valider :* (1) plusieurs équipes sur un même appareil sont permises dès R0 (réponse partielle à la question 6 des spécifications sur le mode « club ») ; (2) la présence se note à la main (présent, absent) en attendant les réponses des joueurs de R1 ; (3) un match garde le nom et la couleur de l'équipe tels qu'ils étaient ; (4) la saison de R0 n'a qu'une équipe suivie et ne calcule pas de classement des autres équipes.
++- *Hors périmètre :* joueurs de l'adversaire et leurs statistiques, classement de plusieurs équipes, prolongations et tirs au but, temps de jeu en minutes, numéro de maillot, liens publics partageables, rôles et droits (R1).
++- *Risques :* l'écran de composition d'une équipe seule doit rester lisible sur 320 px ; la proposition de composition ne doit pas donner l'impression d'une vérité (le niveau est perçu, pas mesuré) ; le nombre d'écrans nouveaux est important, d'où le découpage en sept US et en deux lots pour l'US-038.
++
+ **Fin de R0 — point de décision :** avant de lancer R1, analyser l'usage réel (matchs créés, retours des testeurs). Les US de R1 peuvent être réordonnées.
+ 
+ ---
+@@ -364,7 +475,7 @@ Priorité : M — Taille : M — Dépend de : US-021, US-022
+ Critères d'acceptation :
+ - Au premier login, l'appli propose de rattacher les données locales au compte.
+ - Aucun doublon n'est créé si l'opération est relancée.
+-- Les identifiants GUID existants sont conservés.
++- Les identifiants GUID existants sont conservés, ceux des équipes (US-034) et des saisons (US-038) comme les autres.
+ - En cas d'échec partiel, les données locales restent intactes.
+ 
+ ### US-024 — Profil complet et rôles contextuels
+@@ -377,8 +488,9 @@ Critères d'acceptation :
+ 
+ ### US-025 — Créer et gérer une équipe
+ En tant que président d'équipe, je veux créer une équipe, définir ses membres et leurs rôles afin d'organiser plusieurs matchs avec le même groupe.
+-Priorité : M — Taille : M — Dépend de : US-021
++Priorité : M — Taille : M — Dépend de : US-021, US-034 (voir § 1.1 pour la numérotation)
+ Critères d'acceptation :
++- L'équipe locale créée en R0 (US-034) devient l'équipe du compte à la migration (US-023), avec ses joueurs, ses convocations et ses saisons.
+ - Une équipe a un nom, un sport, une couleur et un créateur qui en est président.
+ - Les rôles possibles sont président, entraîneur, organisateur, joueur.
+ - Un membre peut être un joueur invité (sans compte) ou un utilisateur réel.
+@@ -487,7 +599,7 @@ Objectif : donner de la valeur à long terme via les notes, les commentaires et
+ ## 7. Release R4 — Entraînements et compétitions
+ 
+ - **US-060 — Gérer une séance d'entraînement.** Date, lieu, objectifs, convocation, présences, notes. Priorité : S — Taille : M — Dépend de : US-025.
+-- **US-061 — Créer une compétition (ligue ou coupe).** Nom, format, règles de points, équipes participantes. Priorité : S — Taille : L.
++- **US-061 — Créer une compétition (ligue ou coupe).** Nom, format, règles de points, équipes participantes. Elle reprend la saison d'une équipe de l'US-038 en l'ouvrant à plusieurs équipes. Priorité : S — Taille : L — Dépend de : US-038.
+ - **US-062 — Générer un calendrier.** Championnat aller simple/aller-retour et élimination directe, avec réglage des dates. Priorité : S — Taille : L — Dépend de : US-061.
+ - **US-063 — Saisir les résultats et obtenir le classement.** Classement automatique avec règles de départage paramétrables. Priorité : S — Taille : M — Dépend de : US-062.
+ - **US-064 — Note et commentaire par compétition.** Priorité : C — Taille : S — Dépend de : US-063.
+@@ -521,6 +633,7 @@ Objectif : donner de la valeur à long terme via les notes, les commentaires et
+ | Partage de la composition (US-011) | Les groupes de joueurs vivent dans WhatsApp : c'est le moyen le plus rapide de démontrer la valeur dès R0. |
+ | Équilibrage automatique (US-009) | Fonctionnalité visible et amusante dès le MVP, qui incite à renseigner le niveau des joueurs. |
+ | Joueur invité lié ensuite à un compte (US-028) | Permet de démarrer sans exiger que chaque joueur crée un compte. |
++| Équipe locale, convocations, composition et saisons (US-033 à US-039) | Un entraîneur ou un président suit sa propre équipe contre des adversaires extérieurs : c'est le cas le plus courant du foot amateur, et il prépare les équipes de R1 et les compétitions de R4. |
+ | Rôles contextuels (US-024) | Une même personne est organisatrice d'un match et simple joueuse d'un autre. |
+ | Suppression de compte et export de données (US-032) | Obligation RGPD pour des utilisateurs dans l'Union européenne, et condition des boutiques d'applications en R6. |
+ | Modération avant les retours entre joueurs (US-058) | Les commentaires sur autrui sont le principal risque de conflit et d'abus. |
+@@ -535,3 +648,5 @@ Objectif : donner de la valeur à long terme via les notes, les commentaires et
+ 5. **Paiement** : partage de coûts déclaratif suffisant, ou paiement en ligne à terme ?
+ 6. **Modèle économique** : gratuit au démarrage, puis offre pour clubs et organisateurs ? Cela peut influencer les US de R4 à R6.
+ 7. **Langue de départ** : *tranché* — français, anglais et arabe dès R0 (US-018), calendrier grégorien ou hijri.
++8. **Plusieurs équipes par appareil** : *proposé* — oui dès R0 (US-034), une équipe principale étant présélectionnée ; à confirmer avec le mode « club » de R1.
++9. **Joueurs de l'adversaire** : faut-il pouvoir enregistrer ceux de l'adversaire (buteurs, cartons) ? Cette version suppose que non : seul le score de l'adversaire est saisi (US-033).

@@ -1,0 +1,519 @@
+@page "/matchs/{Id:guid}/evenements"
+@using AlFariq.Application
+@inject IStringLocalizer<Strings> L
+@implements IDisposable
+@inject ResultService Results
+@inject MatchClockService Clocks
+@inject IStoragePersistence StoragePersistence
+@inject TimeProvider Clock
+
+<PageTitle>@L["Events_PageTitle"] · @L["App_Name"]</PageTitle>
+
+<section class="page">
+    <h1>@L["Events_PageTitle"]</h1>
+
+    @if (_loadFailed)
+    {
+        <div class="card" role="alert">
+            <p>@L["Storage_Unavailable"]</p>
+        </div>
+    }
+    else if (_notFound)
+    {
+        <div class="card card--empty">
+            <p>@L["Match_NotFound"]</p>
+        </div>
+        <div class="actions">
+            <a class="button button--ghost" href="matchs">@L["Match_Back"]</a>
+        </div>
+    }
+    else if (_sheet is not null)
+    {
+        var match = _sheet.Match;
+        TeamLineup[] teams = [_sheet.Lineup.TeamA, _sheet.Lineup.TeamB];
+        var maxMinute = MatchEvents.MaxMinute(match);
+
+        if (match.Status == MatchStatus.Cancelled)
+        {
+            <div class="card card--empty">
+                <p>@L["Events_Cancelled"]</p>
+            </div>
+        }
+        else if (!SportCatalog.CountsGoals(match.SportCode))
+        {
+            <div class="card card--empty">
+                <p>@L["Events_UnsupportedSport"]</p>
+            </div>
+        }
+        else if (teams.All(team => team.Players.Count == 0))
+        {
+            <div class="card card--empty">
+                <p>@L["Events_NoTeams"]</p>
+            </div>
+            <div class="actions">
+                <a class="button" href="matchs/@Id/equipes">@L["Teams_Compose"]</a>
+            </div>
+        }
+        else
+        {
+            var clock = match.Clock;
+            <div class="card clock">
+                <h2>@L["Clock_Title"]</h2>
+                <p class="clock__time" role="timer" aria-label="@L["Clock_Elapsed"]" dir="ltr">@ClockText(clock)</p>
+                <p class="hint clock__state" role="status">@L[ClockStateKey(clock.State)]</p>
+                <div class="actions clock__actions">
+                    @if (clock.State == ClockState.NotStarted)
+                    {
+                        <button type="button" class="button" disabled="@_clockBusy"
+                                @onclick="() => ChangeClockAsync(() => Clocks.StartAsync(Id))">
+                            @L["Clock_Start"]
+                        </button>
+                    }
+                    @if (clock.State == ClockState.Running)
+                    {
+                        <button type="button" class="button" disabled="@_clockBusy"
+                                @onclick="() => ChangeClockAsync(() => Clocks.PauseAsync(Id))">
+                            @L["Clock_Pause"]
+                        </button>
+                    }
+                    @if (clock.State == ClockState.Paused)
+                    {
+                        <button type="button" class="button" disabled="@_clockBusy"
+                                @onclick="() => ChangeClockAsync(() => Clocks.ResumeAsync(Id))">
+                            @L["Clock_Resume"]
+                        </button>
+                    }
+                    @if (clock.State is ClockState.Running or ClockState.Paused)
+                    {
+                        <button type="button" class="button button--ghost" disabled="@_clockBusy"
+                                @onclick="() => ChangeClockAsync(() => Clocks.StopAsync(Id))">
+                            @L["Clock_Stop"]
+                        </button>
+                    }
+                    @if (clock.State is ClockState.Paused or ClockState.Stopped && !_confirmingReset)
+                    {
+                        <button type="button" class="button button--ghost button--danger" disabled="@_clockBusy"
+                                @onclick="() => _confirmingReset = true">
+                            @L["Clock_Reset"]
+                        </button>
+                    }
+                </div>
+                @if (_confirmingReset)
+                {
+                    <div role="alert">
+                        <p>@L["Clock_ResetConfirm"]</p>
+                        <div class="actions">
+                            <button type="button" class="button button--ghost button--danger" disabled="@_clockBusy"
+                                    @onclick="ResetClockAsync">@L["Clock_ResetYes"]</button>
+                            <button type="button" class="button button--ghost" disabled="@_clockBusy"
+                                    @onclick="() => _confirmingReset = false">@L["Clock_ResetNo"]</button>
+                        </div>
+                    </div>
+                }
+                @if (_clockFailed)
+                {
+                    <p class="field__error" role="alert">@L["Clock_Failed"]</p>
+                }
+            </div>
+
+            <form class="card event-form" @onsubmit="SubmitAsync">
+                <h2>@(_editing is null ? L["Events_Add"] : L["Events_Edit"])</h2>
+
+                <fieldset class="segmented event-types">
+                    <legend>@L["Events_Type"]</legend>
+                    @foreach (var type in EventLabels.All)
+                    {
+                        <label @key="type" class="segmented__option">
+                            <input type="radio" name="event-type" checked="@(_type == type)"
+                                   @onchange="() => _type = type" />
+                            <span><span aria-hidden="true">@EventLabels.Symbol(type)</span>&nbsp;@L[EventLabels.Key(type)]</span>
+                        </label>
+                    }
+                </fieldset>
+
+                <div class="field">
+                    <label for="event-player">
+                        @(_type == MatchEventType.Substitution ? L["Events_PlayerOut"] : L["Events_Player"])
+                    </label>
+                    <select id="event-player" @bind="_player" @bind:after="ResetReplacement"
+                            aria-invalid="@(_playerMissing ? "true" : null)">
+                        <option value="">@L["Events_PlayerChoose"]</option>
+                        @foreach (var team in teams)
+                        {
+                            var choices = PlayersFor(team);
+                            if (choices.Count > 0)
+                            {
+                                <optgroup @key="team.Side" label="@TeamLabels.Name(L, team.Side, team.Name)">
+                                    @foreach (var player in choices)
+                                    {
+                                        <option @key="player.Id" value="@player.Id">@player.Name</option>
+                                    }
+                                </optgroup>
+                            }
+                        }
+                    </select>
+                    @if (_playerMissing)
+                    {
+                        <p class="field__error" role="alert">@L["Events_PlayerRequired"]</p>
+                    }
+                </div>
+
+                @if (_type == MatchEventType.Substitution)
+                {
+                    var entering = EnteringChoices();
+                    <div class="field">
+                        <label for="event-replacement">@L["Events_PlayerIn"]</label>
+                        <select id="event-replacement" @bind="_replacement" disabled="@(entering.Count == 0)"
+                                aria-invalid="@(_replacementMissing ? "true" : null)">
+                            <option value="">@L["Events_PlayerChoose"]</option>
+                            @foreach (var player in entering)
+                            {
+                                <option @key="player.Id" value="@player.Id">@player.Name</option>
+                            }
+                        </select>
+                        @if (TeamOfSelected() is not null && entering.Count == 0)
+                        {
+                            <p class="hint">@L["Events_NoSubstitute"]</p>
+                        }
+                        @if (_replacementMissing)
+                        {
+                            <p class="field__error" role="alert">@L["Events_PlayerInRequired"]</p>
+                        }
+                    </div>
+                }
+
+                <div class="field">
+                    <label for="event-minute">@L["Events_Minute"]</label>
+                    <div class="minute-input">
+                        <button type="button" class="stepper__button" aria-label="@L["Events_MinuteLess"]"
+                                @onclick="() => StepMinute(-1)">−</button>
+                        <input id="event-minute" type="number" inputmode="numeric" min="1" max="@maxMinute"
+                               @bind="_minute" @bind:event="oninput" @bind:after="MinuteTyped"
+                               aria-describedby="event-minute-hint"
+                               aria-invalid="@(_minuteInvalid ? "true" : null)" />
+                        <button type="button" class="stepper__button" aria-label="@L["Events_MinuteMore"]"
+                                @onclick="() => StepMinute(1)">+</button>
+                    </div>
+                    <p id="event-minute-hint" class="hint">@L["Events_MinuteHint", maxMinute]</p>
+                    @if (clock.State == ClockState.Running)
+                    {
+                        if (_minuteTouched)
+                        {
+                            <button type="button" class="button button--small button--ghost" @onclick="UseClockMinute">
+                                @L["Events_MinuteUseClock"]
+                            </button>
+                        }
+                        else
+                        {
+                            <p class="hint" role="status">@L["Events_MinuteFromClock"]</p>
+                        }
+                    }
+                    @if (_minuteInvalid)
+                    {
+                        <p class="field__error" role="alert">@L["Events_MinuteInvalid", maxMinute]</p>
+                    }
+                </div>
+
+                @if (_failed)
+                {
+                    <p class="field__error" role="alert">@L["Events_Failed"]</p>
+                }
+                <div class="actions">
+                    <button type="submit" class="button" disabled="@_busy">
+                        @(_editing is null ? L["Events_AddButton"] : L["Events_SaveButton"])
+                    </button>
+                    @if (_editing is not null)
+                    {
+                        <button type="button" class="button button--ghost" disabled="@_busy" @onclick="CancelEdit">
+                            @L["Events_Cancel"]
+                        </button>
+                    }
+                </div>
+            </form>
+
+            if (_message is not null)
+            {
+                <p class="hint" role="status">@L[_message]</p>
+            }
+
+            <h2 class="lineup__title">@L["Events_Title"]</h2>
+            <MatchEventList Sheet="_sheet" OnEdit="StartEdit" OnDelete="DeleteAsync" />
+        }
+
+        <div class="actions">
+            <a class="button button--ghost" href="matchs/@Id">@L["Events_Back"]</a>
+        </div>
+    }
+</section>
+
+@code {
+    private MatchSheet? _sheet;
+    private Guid _loadedId;
+    private MatchEvent? _editing;
+    private MatchEventType _type = MatchEventType.Goal;
+    private string _player = "";
+    private string _replacement = "";
+    private int? _minute;
+    private string? _message;
+    private bool _loadFailed;
+    private bool _notFound;
+    private bool _busy;
+    private bool _failed;
+    private bool _minuteTouched;
+    private bool _clockBusy;
+    private bool _clockFailed;
+    private bool _confirmingReset;
+    private CancellationTokenSource? _ticks;
+    private bool _playerMissing;
+    private bool _replacementMissing;
+    private bool _minuteInvalid;
+
+    [Parameter] public Guid Id { get; set; }
+
+    protected override void OnInitialized()
+    {
+        _ticks = new CancellationTokenSource();
+        _ = TickAsync(_ticks.Token);
+    }
+
+    public void Dispose()
+    {
+        _ticks?.Cancel();
+        _ticks?.Dispose();
+    }
+
+    /// <summary>Rafraîchit l'affichage chaque seconde tant que le chrono tourne ; le temps, lui, est calculé.</summary>
+    private async Task TickAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                if (_sheet?.Match.Clock.State == ClockState.Running)
+                {
+                    SuggestMinute();
+                    await InvokeAsync(StateHasChanged);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // La page est quittée.
+        }
+    }
+
+    private string ClockText(MatchClock clock)
+    {
+        var elapsed = clock.Elapsed(Clock.GetUtcNow());
+        return $"{(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}";
+    }
+
+    private static string ClockStateKey(ClockState state) => state switch
+    {
+        ClockState.Running => "Clock_Running",
+        ClockState.Paused => "Clock_Paused",
+        ClockState.Stopped => "Clock_Stopped",
+        _ => "Clock_NotStarted",
+    };
+
+    /// <summary>Tant que le chrono tourne et que la minute n'a pas été touchée, elle suit le chrono.</summary>
+    private void SuggestMinute()
+    {
+        if (_sheet is not null && !_minuteTouched && _editing is null)
+        {
+            _minute = MatchEvents.SuggestedMinute(_sheet.Match, Clock.GetUtcNow());
+        }
+    }
+
+    private void MinuteTyped() => _minuteTouched = true;
+
+    private void UseClockMinute()
+    {
+        _minuteTouched = false;
+        SuggestMinute();
+    }
+
+    private void StepMinute(int delta)
+    {
+        if (_sheet is null)
+        {
+            return;
+        }
+
+        _minuteTouched = true;
+        _minute = Math.Clamp((_minute ?? (delta > 0 ? 0 : 2)) + delta, 1, MatchEvents.MaxMinute(_sheet.Match));
+    }
+
+    private async Task ResetClockAsync()
+    {
+        _confirmingReset = false;
+        await ChangeClockAsync(() => Clocks.ResetAsync(Id));
+    }
+
+    private async Task ChangeClockAsync(Func<Task<MatchClock>> change)
+    {
+        if (_clockBusy)
+        {
+            return;
+        }
+
+        _clockBusy = true;
+        _clockFailed = false;
+        try
+        {
+            await change();
+            _sheet = await Results.GetAsync(Id);
+            SuggestMinute();
+
+            // US-002 : des données viennent d'être saisies, on redemande au navigateur de les conserver.
+            await StoragePersistence.RequestAsync();
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+            _clockFailed = true;
+            _sheet = await Results.GetAsync(Id);
+        }
+        finally
+        {
+            _clockBusy = false;
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId == Id)
+        {
+            return;
+        }
+
+        _loadedId = Id;
+        _sheet = null;
+        _loadFailed = _notFound = false;
+        ResetForm();
+
+        try
+        {
+            _sheet = await Results.GetAsync(Id);
+            _notFound = _sheet is null;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+            _loadFailed = true;
+        }
+    }
+
+    private void ResetForm()
+    {
+        _editing = null;
+        _player = _replacement = "";
+        _minute = null;
+        _minuteTouched = false;
+        _failed = _playerMissing = _replacementMissing = _minuteInvalid = false;
+        SuggestMinute();
+    }
+
+    private void StartEdit(MatchEvent item)
+    {
+        _editing = item;
+        _type = item.Type;
+        _player = item.PlayerId.ToString();
+        _replacement = item.ReplacementPlayerId?.ToString() ?? "";
+        _minute = item.Minute;
+        _minuteTouched = true;
+        _message = null;
+        _failed = _playerMissing = _replacementMissing = _minuteInvalid = false;
+    }
+
+    private void CancelEdit() => ResetForm();
+
+    /// <summary>Un autre sortant, une autre équipe : l'entrant choisi n'est plus forcément valable.</summary>
+    private void ResetReplacement() => _replacement = "";
+
+    /// <summary>L'équipe du joueur choisi (le sortant pour un remplacement).</summary>
+    private TeamLineup? TeamOfSelected()
+    {
+        if (_sheet is null || !Guid.TryParse(_player, out var id))
+        {
+            return null;
+        }
+
+        return _sheet.Lineup.TeamA.Players.Any(player => player.Id == id) ? _sheet.Lineup.TeamA
+            : _sheet.Lineup.TeamB.Players.Any(player => player.Id == id) ? _sheet.Lineup.TeamB
+            : null;
+    }
+
+    /// <summary>
+    /// Les joueurs proposés : pour un remplacement, ceux qui sont sur le terrain quand l'équipe est placée.
+    /// </summary>
+    private List<Player> PlayersFor(TeamLineup team) =>
+        _type == MatchEventType.Substitution && team.OnPitch.Count > 0
+            ? team.Players.Where(player => team.OnPitch.Values.Any(placed => placed.Id == player.Id)).ToList()
+            : team.Players.ToList();
+
+    /// <summary>Les entrants possibles : les remplaçants de l'équipe du sortant, ou ses autres joueurs sans placement.</summary>
+    private List<Player> EnteringChoices() => TeamOfSelected() is { } team
+        ? (team.OnPitch.Count > 0 ? team.OffPitch : team.Players.Where(player => player.Id.ToString() != _player))
+            .ToList()
+        : [];
+
+    private async Task SubmitAsync()
+    {
+        if (_busy || _sheet is null)
+        {
+            return;
+        }
+
+        _playerMissing = !Guid.TryParse(_player, out var playerId);
+        _minuteInvalid = !MatchEvents.IsValidMinute(_sheet.Match, _minute);
+        var substitution = _type == MatchEventType.Substitution;
+        _replacementMissing = substitution && !Guid.TryParse(_replacement, out _);
+        _failed = false;
+        if (_playerMissing || _replacementMissing || _minuteInvalid)
+        {
+            return;
+        }
+
+        Guid? entering = substitution ? Guid.Parse(_replacement) : null;
+        var input = new EventInput(_type, playerId, _minute, entering);
+        var key = _editing is null ? "Events_Added" : "Events_Updated";
+        await RunAsync(
+            () => _editing is null ? Results.AddEventAsync(Id, input) : Results.UpdateEventAsync(_editing.Id, input),
+            key,
+            resetForm: true);
+    }
+
+    private Task DeleteAsync(MatchEvent item) =>
+        RunAsync(() => Results.DeleteEventAsync(item.Id), "Events_Deleted", resetForm: _editing?.Id == item.Id);
+
+    /// <summary>Écrit, relit le match, et garde la saisie à l'écran avec un message en cas d'échec.</summary>
+    private async Task RunAsync(Func<Task> write, string messageKey, bool resetForm)
+    {
+        _busy = true;
+        try
+        {
+            await write();
+            _sheet = await Results.GetAsync(Id);
+            _message = messageKey;
+            if (resetForm)
+            {
+                // Le type reste : on enchaîne souvent plusieurs événements du même genre.
+                ResetForm();
+            }
+
+            // US-002 : des données viennent d'être saisies, on redemande au navigateur de les conserver.
+            await StoragePersistence.RequestAsync();
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+            _failed = true;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

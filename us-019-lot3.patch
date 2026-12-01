@@ -1,0 +1,1045 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index faf61e0..c8176db 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.20.0</Version>
++    <Version>0.21.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 168d54c..b3ee45e 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -318,6 +318,8 @@ Critères d'acceptation :
+ 
+ **Note (US-019, lot 2)** : le remplacement est un `MatchEvent` de type `Substitution` : `PlayerId` est le sortant et `ReplacementPlayerId` l'entrant. Les deux doivent jouer dans la même équipe ; quand l'équipe a des joueurs placés sur le terrain (US-010), le sortant doit être placé et l'entrant doit être un remplaçant ; sans placement, tous les joueurs de l'équipe sont admis. L'événement ne modifie jamais la composition. Si l'un des deux quitte les équipes, l'événement n'est plus listé. Les statistiques (`Appearance`, `PlayerStats`) comptent cartons jaunes et rouges, buts contre son camp, sorties et entrées ; un but contre son camp n'est toujours pas un but du joueur. Le format de sauvegarde reste en version 2 (un remplacement sans entrant est refusé à l'import). Reste à faire : chronomètre (lot 3).
+ 
++**Note (US-019, lot 3)** : le chronomètre est enregistré avec le match (`Match.Clock`, un `MatchClock`) sous forme de périodes de marche (heure de démarrage, heure de pause) : aucun compteur ne tourne, le temps écoulé est calculé à l'affichage, donc il reste juste en arrière-plan, écran verrouillé ou appli rouverte, et fonctionne hors ligne. États : jamais lancé (état de départ), en cours, en pause, arrêté ; un chrono arrêté ne se reprend pas, il se remet à zéro. `MatchClockService` porte les commandes ; elles ne changent pas le statut du match. La minute N est la N-ième minute de jeu (0 min 00 s à 0 min 59 s : minute 1) ; tant que le chrono tourne, `MatchEvents.SuggestedMinute` la propose, plafonnée à la dernière minute acceptée, et elle suit le chrono tant qu'on ne l'a pas modifiée (la changer, l'effacer ou utiliser + et − la fixe). « Effacer le résultat » remet le chrono à zéro ; remettre le chrono à zéro ne touche pas aux minutes déjà notées. La sauvegarde (format 2) contient le chrono ; un chrono incohérent est refusé à l'import. Modifier le chrono réécrit le match, donc date sa dernière modification.
++
+ **Fin de R0 — point de décision :** avant de lancer R1, analyser l'usage réel (matchs créés, retours des testeurs). Les US de R1 peuvent être réordonnées.
+ 
+ ---
+diff --git a/src/AlFariq.Application/BackupCodec.cs b/src/AlFariq.Application/BackupCodec.cs
+index a60c686..9df25f4 100644
+--- a/src/AlFariq.Application/BackupCodec.cs
++++ b/src/AlFariq.Application/BackupCodec.cs
+@@ -193,7 +193,8 @@ public static class BackupCodec
+         && Enum.IsDefined(match.Status)
+         && match.StartsAt.Year is >= Match.MinYear and <= Match.MaxYear
+         && match.PlayersPerSide is >= Match.MinPlayersPerSide and <= Match.MaxPlayersPerSide
+-        && match.DurationMinutes is >= Match.MinDurationMinutes and <= Match.MaxDurationMinutes;
++        && match.DurationMinutes is >= Match.MinDurationMinutes and <= Match.MaxDurationMinutes
++        && match.Clock is { } clock && clock.IsConsistent();
+ 
+     private static bool IsValid(MatchParticipant participant) =>
+         participant.MatchId != Guid.Empty
+diff --git a/src/AlFariq.Application/DependencyInjection.cs b/src/AlFariq.Application/DependencyInjection.cs
+index 59ea3a5..9b656ed 100644
+--- a/src/AlFariq.Application/DependencyInjection.cs
++++ b/src/AlFariq.Application/DependencyInjection.cs
+@@ -16,6 +16,7 @@ public static class DependencyInjection
+         services.TryAddSingleton<SquadService>();
+         services.TryAddSingleton<LineupService>();
+         services.TryAddSingleton<ResultService>();
++        services.TryAddSingleton<MatchClockService>();
+         services.TryAddSingleton<MatchHistoryService>();
+         services.TryAddSingleton<StatisticsService>();
+         services.TryAddSingleton<BackupService>();
+diff --git a/src/AlFariq.Application/MatchClockService.cs b/src/AlFariq.Application/MatchClockService.cs
+new file mode 100644
+index 0000000..93da310
+--- /dev/null
++++ b/src/AlFariq.Application/MatchClockService.cs
+@@ -0,0 +1,71 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Application;
++
++/// <summary>
++/// Commandes du chronomètre d'un match (US-019). Le chrono n'est jamais lancé automatiquement et ne change jamais le
++/// statut du match (RG-RES-05). Seuls les matchs de sports à événements ont un chrono.
++/// </summary>
++public sealed class MatchClockService
++{
++    private readonly IRepository<Match> _matches;
++    private readonly TimeProvider _clock;
++    private readonly SemaphoreSlim _writeGate = new(1, 1);
++
++    public MatchClockService(IRepository<Match> matches, TimeProvider clock)
++    {
++        _matches = matches;
++        _clock = clock;
++    }
++
++    /// <summary>Lance le chrono.</summary>
++    public Task<MatchClock> StartAsync(Guid matchId, CancellationToken cancellationToken = default) =>
++        ChangeAsync(matchId, (clock, now) => clock.Start(now), cancellationToken);
++
++    /// <summary>Met le chrono en pause.</summary>
++    public Task<MatchClock> PauseAsync(Guid matchId, CancellationToken cancellationToken = default) =>
++        ChangeAsync(matchId, (clock, now) => clock.Pause(now), cancellationToken);
++
++    /// <summary>Reprend le chrono après une pause.</summary>
++    public Task<MatchClock> ResumeAsync(Guid matchId, CancellationToken cancellationToken = default) =>
++        ChangeAsync(matchId, (clock, now) => clock.Resume(now), cancellationToken);
++
++    /// <summary>Arrête le chrono.</summary>
++    public Task<MatchClock> StopAsync(Guid matchId, CancellationToken cancellationToken = default) =>
++        ChangeAsync(matchId, (clock, now) => clock.Stop(now), cancellationToken);
++
++    /// <summary>Remet le chrono à zéro ; les minutes déjà notées ne changent pas.</summary>
++    public Task<MatchClock> ResetAsync(Guid matchId, CancellationToken cancellationToken = default) =>
++        ChangeAsync(matchId, (_, _) => MatchClock.Empty, cancellationToken);
++
++    /// <exception cref="KeyNotFoundException">Le match est introuvable.</exception>
++    /// <exception cref="InvalidOperationException">Match annulé, ou commande impossible dans cet état.</exception>
++    /// <exception cref="ArgumentException">Ce sport n'a pas de chronomètre.</exception>
++    private async Task<MatchClock> ChangeAsync(
++        Guid matchId, Func<MatchClock, DateTimeOffset, MatchClock> change, CancellationToken cancellationToken)
++    {
++        await _writeGate.WaitAsync(cancellationToken);
++        try
++        {
++            var match = await _matches.GetAsync(matchId, cancellationToken: cancellationToken)
++                ?? throw new KeyNotFoundException($"Aucun match actif avec l'identifiant {matchId}.");
++            if (match.Status == MatchStatus.Cancelled)
++            {
++                throw new InvalidOperationException("Un match annulé n'a pas de chrono.");
++            }
++
++            if (!SportCatalog.CountsGoals(match.SportCode))
++            {
++                throw new ArgumentException("Ce sport n'a pas de chrono.", nameof(matchId));
++            }
++
++            match.Clock = change(match.Clock, _clock.GetUtcNow());
++            await _matches.UpdateAsync(match, cancellationToken);
++            return match.Clock;
++        }
++        finally
++        {
++            _writeGate.Release();
++        }
++    }
++}
+diff --git a/src/AlFariq.Application/ResultService.cs b/src/AlFariq.Application/ResultService.cs
+index a51ea1c..b86a28f 100644
+--- a/src/AlFariq.Application/ResultService.cs
++++ b/src/AlFariq.Application/ResultService.cs
+@@ -340,6 +340,7 @@ public sealed class ResultService
+             }
+ 
+             match.Status = MatchStatus.Planned;
++            match.Clock = MatchClock.Empty;
+             await _matches.UpdateAsync(match, cancellationToken);
+             await _lineups.SetScoresAsync(matchId, null, null, cancellationToken);
+ 
+diff --git a/src/AlFariq.Domain/Matches/Match.cs b/src/AlFariq.Domain/Matches/Match.cs
+index 2f08550..d5d46bb 100644
+--- a/src/AlFariq.Domain/Matches/Match.cs
++++ b/src/AlFariq.Domain/Matches/Match.cs
+@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
+ 
+ namespace AlFariq.Domain;
+ 
+-/// <summary>État enregistré d'un match, stocké en texte (« En cours » se déduit de l'heure, il n'est pas saisi).</summary>
++/// <summary>État enregistré d'un match, en texte (« En cours » se déduit de l'heure, il n'est pas saisi).</summary>
+ [JsonConverter(typeof(JsonStringEnumConverter<MatchStatus>))]
+ public enum MatchStatus
+ {
+@@ -48,6 +48,9 @@ public sealed class Match : Entity
+     /// <summary>Motif facultatif d'un match annulé ; null dans les autres états.</summary>
+     public string? CancellationReason { get; set; }
+ 
++    /// <summary>Le chronomètre (US-019), jamais lancé tant que l'organisateur ne le décide pas.</summary>
++    public MatchClock Clock { get; set; } = MatchClock.Empty;
++
+     /// <summary>Nombre de joueurs attendus : les deux équipes au format du match.</summary>
+     [JsonIgnore]
+     public int ExpectedPlayers => 2 * PlayersPerSide;
+diff --git a/src/AlFariq.Domain/Matches/MatchClock.cs b/src/AlFariq.Domain/Matches/MatchClock.cs
+new file mode 100644
+index 0000000..d0c555e
+--- /dev/null
++++ b/src/AlFariq.Domain/Matches/MatchClock.cs
+@@ -0,0 +1,109 @@
++using System.Text.Json.Serialization;
++
++namespace AlFariq.Domain;
++
++/// <summary>Où en est le chronomètre d'un match (US-019).</summary>
++public enum ClockState
++{
++    /// <summary>Jamais lancé : c'est l'état de départ, le chrono ne démarre pas tout seul.</summary>
++    NotStarted,
++
++    Running,
++
++    /// <summary>En pause (mi-temps, par exemple) : on peut le reprendre.</summary>
++    Paused,
++
++    /// <summary>Arrêté pour de bon ; on ne peut plus que le remettre à zéro.</summary>
++    Stopped,
++}
++
++/// <summary>Une période pendant laquelle le chrono a tourné ; sans fin, il tourne encore.</summary>
++public sealed record ClockRun(DateTimeOffset Start, DateTimeOffset? End = null);
++
++/// <summary>
++/// Le chronomètre d'un match (US-019). Rien ne compte les secondes : l'état se réduit aux heures de démarrage et de
++/// pause, et le temps écoulé se calcule à l'affichage. Il reste donc juste si l'écran se verrouille, si l'appli passe
++/// en arrière-plan ou est fermée, et il ne demande aucune connexion. Un chrono se remplace par un autre, il ne se
++/// modifie pas.
++/// </summary>
++/// <param name="Runs">Les périodes de marche, de la plus ancienne à la plus récente.</param>
++/// <param name="Stopped">Vrai une fois arrêté.</param>
++public sealed record MatchClock(IReadOnlyList<ClockRun> Runs, bool Stopped = false)
++{
++    /// <summary>Le plus grand nombre de périodes (une par reprise) : garde-fou contre un fichier abîmé.</summary>
++    public const int MaxRuns = 100;
++
++    /// <summary>Un chrono jamais lancé.</summary>
++    public static MatchClock Empty { get; } = new([]);
++
++    [JsonIgnore]
++    public ClockState State => Stopped ? ClockState.Stopped
++        : Runs.Count == 0 ? ClockState.NotStarted
++        : Last.End is null ? ClockState.Running
++        : ClockState.Paused;
++
++    private ClockRun Last => Runs[Runs.Count - 1];
++
++    /// <summary>Le temps de jeu écoulé ; jamais négatif, même si l'heure de l'appareil a été reculée.</summary>
++    public TimeSpan Elapsed(DateTimeOffset now) => Runs.Aggregate(
++        TimeSpan.Zero,
++        (total, run) => total + TimeSpan.FromTicks(Math.Max(0, ((run.End ?? now) - run.Start).Ticks)));
++
++    /// <summary>La minute de jeu en cours : de 0 min 00 s à 0 min 59 s, c'est la minute 1.</summary>
++    public int Minute(DateTimeOffset now) => (int)Elapsed(now).TotalMinutes + 1;
++
++    /// <summary>Lance un chrono jamais lancé.</summary>
++    /// <exception cref="InvalidOperationException">Le chrono n'est pas dans l'état de départ.</exception>
++    public MatchClock Start(DateTimeOffset now) =>
++        State == ClockState.NotStarted ? new MatchClock([new ClockRun(now)]) : throw Invalid("lancé");
++
++    /// <summary>Met en pause un chrono qui tourne.</summary>
++    public MatchClock Pause(DateTimeOffset now) =>
++        State == ClockState.Running ? this with { Runs = Closed(now) } : throw Invalid("mis en pause");
++
++    /// <summary>Reprend un chrono en pause.</summary>
++    public MatchClock Resume(DateTimeOffset now) =>
++        State == ClockState.Paused && Runs.Count < MaxRuns ? this with { Runs = [.. Runs, new ClockRun(now)] }
++            : throw Invalid("repris");
++
++    /// <summary>Arrête un chrono qui tourne ou qui est en pause.</summary>
++    public MatchClock Stop(DateTimeOffset now) => State switch
++    {
++        ClockState.Running => this with { Runs = Closed(now), Stopped = true },
++        ClockState.Paused => this with { Stopped = true },
++        _ => throw Invalid("arrêté"),
++    };
++
++    /// <summary>
++    /// Vrai si les périodes se suivent sans se chevaucher et si seule la dernière est ouverte : ce que produisent
++    /// les commandes ci-dessus.
++    /// </summary>
++    public bool IsConsistent()
++    {
++        if (Runs is null || Runs.Count > MaxRuns)
++        {
++            return false;
++        }
++
++        for (var index = 0; index < Runs.Count; index++)
++        {
++            var run = Runs[index];
++            var last = index == Runs.Count - 1;
++            if ((run.End is null && !last)
++                || (run.End is { } end && end < run.Start)
++                || (index > 0 && Runs[index - 1].End is { } previous && run.Start < previous))
++            {
++                return false;
++            }
++        }
++
++        // Un chrono arrêté n'a plus de période ouverte.
++        return !(Stopped && Runs.Count > 0 && Last.End is null) && !(Stopped && Runs.Count == 0);
++    }
++
++    /// <summary>Les périodes, la dernière fermée à cette heure.</summary>
++    private List<ClockRun> Closed(DateTimeOffset now) => [.. Runs.Take(Runs.Count - 1), Last with { End = now }];
++
++    private static InvalidOperationException Invalid(string action) =>
++        new($"Le chrono ne peut pas être {action} dans son état actuel.");
++}
+diff --git a/src/AlFariq.Domain/Matches/MatchEvents.cs b/src/AlFariq.Domain/Matches/MatchEvents.cs
+index 00a6a02..7bcf833 100644
+--- a/src/AlFariq.Domain/Matches/MatchEvents.cs
++++ b/src/AlFariq.Domain/Matches/MatchEvents.cs
+@@ -33,6 +33,16 @@ public static class MatchEvents
+     public static bool IsValidMinute(Match match, int? minute) =>
+         minute is null || (minute >= 1 && minute <= MaxMinute(match));
+ 
++    /// <summary>
++    /// La minute à proposer pour un nouvel événement : celle du chrono tant qu'il tourne, sinon rien. Elle ne dépasse
++    /// pas la dernière minute acceptée.
++    /// </summary>
++    public static int? SuggestedMinute(Match match, DateTimeOffset now)
++    {
++        ArgumentNullException.ThrowIfNull(match);
++        return match.Clock.State == ClockState.Running ? Math.Min(match.Clock.Minute(now), MaxMinute(match)) : null;
++    }
++
+     public static bool IsCard(MatchEventType type) => type is MatchEventType.YellowCard or MatchEventType.RedCard;
+ 
+     /// <summary>Du plus tôt au plus tard ; ceux sans minute viennent ensuite, dans l'ordre de saisie.</summary>
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index 6b92cc8..b7acc73 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,27 @@
+ {
+   "entries": [
++    {
++      "version": "0.21.0",
++      "date": "2026-11-30",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Chronomètre : lance-le si tu veux, mets-le en pause à la mi-temps, reprends-le ou arrête-le. Il ne démarre jamais tout seul et reste juste même si l'écran se verrouille ou si tu fermes l'appli.",
++            "en": "Stopwatch: start it if you want, pause it at half-time, resume or stop it. It never starts by itself and stays accurate even if the screen locks or you close the app.",
++            "ar": "المؤقت: شغّله إن أردت، وأوقفه مؤقتًا عند الاستراحة، واستأنفه أو أوقفه. لا يبدأ من تلقاء نفسه ويبقى دقيقًا حتى لو قُفلت الشاشة أو أُغلق التطبيق."
++          }
++        },
++        {
++          "type": "changed",
++          "text": {
++            "fr": "Quand le chrono tourne, sa minute est proposée pour chaque événement ; tu peux la changer ou l'effacer. Des boutons + et − règlent aussi la minute à la main.",
++            "en": "While the clock runs, its minute is suggested for each event; you can change or clear it. + and − buttons also adjust the minute by hand.",
++            "ar": "أثناء عمل المؤقت تُقترح دقيقته لكل حدث، ويمكنك تغييرها أو مسحها. كما تضبط الأزرار + و− الدقيقة يدويًا."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.20.0",
+       "date": "2026-11-30",
+diff --git a/src/AlFariq.UI/Pages/MatchEvents.razor b/src/AlFariq.UI/Pages/MatchEvents.razor
+index 72e1d2c..0745b48 100644
+--- a/src/AlFariq.UI/Pages/MatchEvents.razor
++++ b/src/AlFariq.UI/Pages/MatchEvents.razor
+@@ -1,8 +1,11 @@
+ @page "/matchs/{Id:guid}/evenements"
+ @using AlFariq.Application
+ @inject IStringLocalizer<Strings> L
++@implements IDisposable
+ @inject ResultService Results
++@inject MatchClockService Clocks
+ @inject IStoragePersistence StoragePersistence
++@inject TimeProvider Clock
+ 
+ <PageTitle>@L["Events_PageTitle"] · @L["App_Name"]</PageTitle>
+ 
+@@ -53,6 +56,66 @@
+         }
+         else
+         {
++            var clock = match.Clock;
++            <div class="card clock">
++                <h2>@L["Clock_Title"]</h2>
++                <p class="clock__time" role="timer" aria-label="@L["Clock_Elapsed"]" dir="ltr">@ClockText(clock)</p>
++                <p class="hint clock__state" role="status">@L[ClockStateKey(clock.State)]</p>
++                <div class="actions clock__actions">
++                    @if (clock.State == ClockState.NotStarted)
++                    {
++                        <button type="button" class="button" disabled="@_clockBusy"
++                                @onclick="() => ChangeClockAsync(() => Clocks.StartAsync(Id))">
++                            @L["Clock_Start"]
++                        </button>
++                    }
++                    @if (clock.State == ClockState.Running)
++                    {
++                        <button type="button" class="button" disabled="@_clockBusy"
++                                @onclick="() => ChangeClockAsync(() => Clocks.PauseAsync(Id))">
++                            @L["Clock_Pause"]
++                        </button>
++                    }
++                    @if (clock.State == ClockState.Paused)
++                    {
++                        <button type="button" class="button" disabled="@_clockBusy"
++                                @onclick="() => ChangeClockAsync(() => Clocks.ResumeAsync(Id))">
++                            @L["Clock_Resume"]
++                        </button>
++                    }
++                    @if (clock.State is ClockState.Running or ClockState.Paused)
++                    {
++                        <button type="button" class="button button--ghost" disabled="@_clockBusy"
++                                @onclick="() => ChangeClockAsync(() => Clocks.StopAsync(Id))">
++                            @L["Clock_Stop"]
++                        </button>
++                    }
++                    @if (clock.State is ClockState.Paused or ClockState.Stopped && !_confirmingReset)
++                    {
++                        <button type="button" class="button button--ghost button--danger" disabled="@_clockBusy"
++                                @onclick="() => _confirmingReset = true">
++                            @L["Clock_Reset"]
++                        </button>
++                    }
++                </div>
++                @if (_confirmingReset)
++                {
++                    <div role="alert">
++                        <p>@L["Clock_ResetConfirm"]</p>
++                        <div class="actions">
++                            <button type="button" class="button button--ghost button--danger" disabled="@_clockBusy"
++                                    @onclick="ResetClockAsync">@L["Clock_ResetYes"]</button>
++                            <button type="button" class="button button--ghost" disabled="@_clockBusy"
++                                    @onclick="() => _confirmingReset = false">@L["Clock_ResetNo"]</button>
++                        </div>
++                    </div>
++                }
++                @if (_clockFailed)
++                {
++                    <p class="field__error" role="alert">@L["Clock_Failed"]</p>
++                }
++            </div>
++
+             <form class="card event-form" @onsubmit="SubmitAsync">
+                 <h2>@(_editing is null ? L["Events_Add"] : L["Events_Edit"])</h2>
+ 
+@@ -121,10 +184,30 @@
+ 
+                 <div class="field">
+                     <label for="event-minute">@L["Events_Minute"]</label>
+-                    <input id="event-minute" type="number" inputmode="numeric" min="1" max="@maxMinute"
+-                           @bind="_minute" aria-describedby="event-minute-hint"
+-                           aria-invalid="@(_minuteInvalid ? "true" : null)" />
++                    <div class="minute-input">
++                        <button type="button" class="stepper__button" aria-label="@L["Events_MinuteLess"]"
++                                @onclick="() => StepMinute(-1)">−</button>
++                        <input id="event-minute" type="number" inputmode="numeric" min="1" max="@maxMinute"
++                               @bind="_minute" @bind:event="oninput" @bind:after="MinuteTyped"
++                               aria-describedby="event-minute-hint"
++                               aria-invalid="@(_minuteInvalid ? "true" : null)" />
++                        <button type="button" class="stepper__button" aria-label="@L["Events_MinuteMore"]"
++                                @onclick="() => StepMinute(1)">+</button>
++                    </div>
+                     <p id="event-minute-hint" class="hint">@L["Events_MinuteHint", maxMinute]</p>
++                    @if (clock.State == ClockState.Running)
++                    {
++                        if (_minuteTouched)
++                        {
++                            <button type="button" class="button button--small button--ghost" @onclick="UseClockMinute">
++                                @L["Events_MinuteUseClock"]
++                            </button>
++                        }
++                        else
++                        {
++                            <p class="hint" role="status">@L["Events_MinuteFromClock"]</p>
++                        }
++                    }
+                     @if (_minuteInvalid)
+                     {
+                         <p class="field__error" role="alert">@L["Events_MinuteInvalid", maxMinute]</p>
+@@ -176,12 +259,128 @@
+     private bool _notFound;
+     private bool _busy;
+     private bool _failed;
++    private bool _minuteTouched;
++    private bool _clockBusy;
++    private bool _clockFailed;
++    private bool _confirmingReset;
++    private CancellationTokenSource? _ticks;
+     private bool _playerMissing;
+     private bool _replacementMissing;
+     private bool _minuteInvalid;
+ 
+     [Parameter] public Guid Id { get; set; }
+ 
++    protected override void OnInitialized()
++    {
++        _ticks = new CancellationTokenSource();
++        _ = TickAsync(_ticks.Token);
++    }
++
++    public void Dispose()
++    {
++        _ticks?.Cancel();
++        _ticks?.Dispose();
++    }
++
++    /// <summary>Rafraîchit l'affichage chaque seconde tant que le chrono tourne ; le temps, lui, est calculé.</summary>
++    private async Task TickAsync(CancellationToken cancellationToken)
++    {
++        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
++        try
++        {
++            while (await timer.WaitForNextTickAsync(cancellationToken))
++            {
++                if (_sheet?.Match.Clock.State == ClockState.Running)
++                {
++                    SuggestMinute();
++                    await InvokeAsync(StateHasChanged);
++                }
++            }
++        }
++        catch (OperationCanceledException)
++        {
++            // La page est quittée.
++        }
++    }
++
++    private string ClockText(MatchClock clock)
++    {
++        var elapsed = clock.Elapsed(Clock.GetUtcNow());
++        return $"{(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}";
++    }
++
++    private static string ClockStateKey(ClockState state) => state switch
++    {
++        ClockState.Running => "Clock_Running",
++        ClockState.Paused => "Clock_Paused",
++        ClockState.Stopped => "Clock_Stopped",
++        _ => "Clock_NotStarted",
++    };
++
++    /// <summary>Tant que le chrono tourne et que la minute n'a pas été touchée, elle suit le chrono.</summary>
++    private void SuggestMinute()
++    {
++        if (_sheet is not null && !_minuteTouched && _editing is null)
++        {
++            _minute = MatchEvents.SuggestedMinute(_sheet.Match, Clock.GetUtcNow());
++        }
++    }
++
++    private void MinuteTyped() => _minuteTouched = true;
++
++    private void UseClockMinute()
++    {
++        _minuteTouched = false;
++        SuggestMinute();
++    }
++
++    private void StepMinute(int delta)
++    {
++        if (_sheet is null)
++        {
++            return;
++        }
++
++        _minuteTouched = true;
++        _minute = Math.Clamp((_minute ?? (delta > 0 ? 0 : 2)) + delta, 1, MatchEvents.MaxMinute(_sheet.Match));
++    }
++
++    private async Task ResetClockAsync()
++    {
++        _confirmingReset = false;
++        await ChangeClockAsync(() => Clocks.ResetAsync(Id));
++    }
++
++    private async Task ChangeClockAsync(Func<Task<MatchClock>> change)
++    {
++        if (_clockBusy)
++        {
++            return;
++        }
++
++        _clockBusy = true;
++        _clockFailed = false;
++        try
++        {
++            await change();
++            _sheet = await Results.GetAsync(Id);
++            SuggestMinute();
++
++            // US-002 : des données viennent d'être saisies, on redemande au navigateur de les conserver.
++            await StoragePersistence.RequestAsync();
++        }
++        catch (Exception exception)
++        {
++            Console.Error.WriteLine(exception);
++            _clockFailed = true;
++            _sheet = await Results.GetAsync(Id);
++        }
++        finally
++        {
++            _clockBusy = false;
++        }
++    }
++
+     protected override async Task OnParametersSetAsync()
+     {
+         if (_loadedId == Id)
+@@ -211,7 +410,9 @@
+         _editing = null;
+         _player = _replacement = "";
+         _minute = null;
++        _minuteTouched = false;
+         _failed = _playerMissing = _replacementMissing = _minuteInvalid = false;
++        SuggestMinute();
+     }
+ 
+     private void StartEdit(MatchEvent item)
+@@ -221,6 +422,7 @@
+         _player = item.PlayerId.ToString();
+         _replacement = item.ReplacementPlayerId?.ToString() ?? "";
+         _minute = item.Minute;
++        _minuteTouched = true;
+         _message = null;
+         _failed = _playerMissing = _replacementMissing = _minuteInvalid = false;
+     }
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index 0b4a464..b90ff21 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -353,6 +353,25 @@
+   <data name="Stats_OwnGoals" xml:space="preserve"><value>أهداف في مرماه</value></data>
+   <data name="Stats_SubbedOff" xml:space="preserve"><value>مرات الخروج</value></data>
+   <data name="Stats_SubbedOn" xml:space="preserve"><value>مرات الدخول</value></data>
++  <data name="Clock_Title" xml:space="preserve"><value>المؤقت</value></data>
++  <data name="Clock_Elapsed" xml:space="preserve"><value>وقت اللعب المنقضي</value></data>
++  <data name="Clock_NotStarted" xml:space="preserve"><value>لم يبدأ. لا يبدأ أبدًا من تلقاء نفسه.</value></data>
++  <data name="Clock_Running" xml:space="preserve"><value>جارٍ</value></data>
++  <data name="Clock_Paused" xml:space="preserve"><value>متوقف مؤقتًا</value></data>
++  <data name="Clock_Stopped" xml:space="preserve"><value>متوقف</value></data>
++  <data name="Clock_Start" xml:space="preserve"><value>تشغيل المؤقت</value></data>
++  <data name="Clock_Pause" xml:space="preserve"><value>إيقاف مؤقت</value></data>
++  <data name="Clock_Resume" xml:space="preserve"><value>استئناف</value></data>
++  <data name="Clock_Stop" xml:space="preserve"><value>إيقاف</value></data>
++  <data name="Clock_Reset" xml:space="preserve"><value>تصفير</value></data>
++  <data name="Clock_ResetConfirm" xml:space="preserve"><value>تصفير المؤقت؟ لا تتغير الدقائق المسجلة سابقًا.</value></data>
++  <data name="Clock_ResetYes" xml:space="preserve"><value>نعم، صفّر</value></data>
++  <data name="Clock_ResetNo" xml:space="preserve"><value>إبقاء المؤقت</value></data>
++  <data name="Clock_Failed" xml:space="preserve"><value>تعذّر تغيير المؤقت. حاول مجددًا.</value></data>
++  <data name="Events_MinuteLess" xml:space="preserve"><value>الدقيقة، أقل بواحدة</value></data>
++  <data name="Events_MinuteMore" xml:space="preserve"><value>الدقيقة، أكثر بواحدة</value></data>
++  <data name="Events_MinuteFromClock" xml:space="preserve"><value>الدقيقة مقترحة من المؤقت: غيّرها أو امسحها عند الحاجة.</value></data>
++  <data name="Events_MinuteUseClock" xml:space="preserve"><value>استخدام دقيقة المؤقت</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>المظهر</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>تلقائي</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>فاتح</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index 2a6b862..62d96ca 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -353,6 +353,25 @@
+   <data name="Stats_OwnGoals" xml:space="preserve"><value>Own goals</value></data>
+   <data name="Stats_SubbedOff" xml:space="preserve"><value>Subbed off</value></data>
+   <data name="Stats_SubbedOn" xml:space="preserve"><value>Subbed on</value></data>
++  <data name="Clock_Title" xml:space="preserve"><value>Stopwatch</value></data>
++  <data name="Clock_Elapsed" xml:space="preserve"><value>Elapsed playing time</value></data>
++  <data name="Clock_NotStarted" xml:space="preserve"><value>Not started. It never starts by itself.</value></data>
++  <data name="Clock_Running" xml:space="preserve"><value>Running</value></data>
++  <data name="Clock_Paused" xml:space="preserve"><value>Paused</value></data>
++  <data name="Clock_Stopped" xml:space="preserve"><value>Stopped</value></data>
++  <data name="Clock_Start" xml:space="preserve"><value>Start the clock</value></data>
++  <data name="Clock_Pause" xml:space="preserve"><value>Pause</value></data>
++  <data name="Clock_Resume" xml:space="preserve"><value>Resume</value></data>
++  <data name="Clock_Stop" xml:space="preserve"><value>Stop</value></data>
++  <data name="Clock_Reset" xml:space="preserve"><value>Reset</value></data>
++  <data name="Clock_ResetConfirm" xml:space="preserve"><value>Reset the clock to zero? Minutes already recorded do not change.</value></data>
++  <data name="Clock_ResetYes" xml:space="preserve"><value>Yes, reset</value></data>
++  <data name="Clock_ResetNo" xml:space="preserve"><value>Keep the clock</value></data>
++  <data name="Clock_Failed" xml:space="preserve"><value>The clock could not be changed. Try again.</value></data>
++  <data name="Events_MinuteLess" xml:space="preserve"><value>Minute, one less</value></data>
++  <data name="Events_MinuteMore" xml:space="preserve"><value>Minute, one more</value></data>
++  <data name="Events_MinuteFromClock" xml:space="preserve"><value>Minute suggested by the clock: change or clear it if needed.</value></data>
++  <data name="Events_MinuteUseClock" xml:space="preserve"><value>Use the clock's minute</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>Theme</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>Automatic</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>Light</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index 9eb568e..2bfdf9f 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -366,6 +366,25 @@
+   <data name="Stats_OwnGoals" xml:space="preserve"><value>Buts contre son camp</value></data>
+   <data name="Stats_SubbedOff" xml:space="preserve"><value>Sorties</value></data>
+   <data name="Stats_SubbedOn" xml:space="preserve"><value>Entrées</value></data>
++  <data name="Clock_Title" xml:space="preserve"><value>Chronomètre</value></data>
++  <data name="Clock_Elapsed" xml:space="preserve"><value>Temps de jeu écoulé</value></data>
++  <data name="Clock_NotStarted" xml:space="preserve"><value>Pas lancé. Il ne démarre jamais tout seul.</value></data>
++  <data name="Clock_Running" xml:space="preserve"><value>En cours</value></data>
++  <data name="Clock_Paused" xml:space="preserve"><value>En pause</value></data>
++  <data name="Clock_Stopped" xml:space="preserve"><value>Arrêté</value></data>
++  <data name="Clock_Start" xml:space="preserve"><value>Lancer le chrono</value></data>
++  <data name="Clock_Pause" xml:space="preserve"><value>Pause</value></data>
++  <data name="Clock_Resume" xml:space="preserve"><value>Reprendre</value></data>
++  <data name="Clock_Stop" xml:space="preserve"><value>Arrêter</value></data>
++  <data name="Clock_Reset" xml:space="preserve"><value>Remettre à zéro</value></data>
++  <data name="Clock_ResetConfirm" xml:space="preserve"><value>Remettre le chrono à zéro ? Les minutes déjà notées ne changent pas.</value></data>
++  <data name="Clock_ResetYes" xml:space="preserve"><value>Oui, remettre à zéro</value></data>
++  <data name="Clock_ResetNo" xml:space="preserve"><value>Garder le chrono</value></data>
++  <data name="Clock_Failed" xml:space="preserve"><value>Le chrono n'a pas pu être modifié. Réessaie.</value></data>
++  <data name="Events_MinuteLess" xml:space="preserve"><value>Minute, une de moins</value></data>
++  <data name="Events_MinuteMore" xml:space="preserve"><value>Minute, une de plus</value></data>
++  <data name="Events_MinuteFromClock" xml:space="preserve"><value>Minute proposée par le chrono : change-la ou efface-la si besoin.</value></data>
++  <data name="Events_MinuteUseClock" xml:space="preserve"><value>Reprendre la minute du chrono</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>Thème</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>Automatique</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>Clair</value></data>
+diff --git a/src/AlFariq.UI/wwwroot/css/app.css b/src/AlFariq.UI/wwwroot/css/app.css
+index 47ded80..dd26e31 100644
+--- a/src/AlFariq.UI/wwwroot/css/app.css
++++ b/src/AlFariq.UI/wwwroot/css/app.css
+@@ -1664,3 +1664,44 @@ ul.field__warning.backup-losses {
+ .stats-grid.stats-grid--events dd {
+   font-size: 1.375rem;
+ }
++
++/* ---------- Chronomètre (US-019) ---------- */
++
++.clock h2 {
++  margin-top: 0;
++}
++
++.clock__time {
++  margin: 0;
++  font-size: 3rem;
++  font-variant-numeric: tabular-nums;
++  font-weight: 700;
++  line-height: 1.1;
++  text-align: center;
++}
++
++.clock__state {
++  margin: 0.25rem 0 0;
++  text-align: center;
++}
++
++.clock__actions {
++  flex-direction: row;
++  flex-wrap: wrap;
++}
++
++.clock__actions .button {
++  flex: 1 1 8rem;
++}
++
++.minute-input {
++  display: flex;
++  align-items: center;
++  gap: 0.5rem;
++}
++
++.minute-input input {
++  flex: 1;
++  min-width: 0;
++  text-align: center;
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/MatchClockServiceTests.cs b/tests/AlFariq.Client.Core.Tests/MatchClockServiceTests.cs
+new file mode 100644
+index 0000000..0a73d7c
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/MatchClockServiceTests.cs
+@@ -0,0 +1,154 @@
++using System.Text.Json.Nodes;
++using AlFariq.Application;
++using AlFariq.Domain;
++using Microsoft.Extensions.DependencyInjection;
++
++namespace AlFariq.Client.Core.Tests;
++
++public sealed class MatchClockServiceTests : IDisposable
++{
++    private static readonly MatchInput Evening = new(new DateOnly(2026, 12, 2), new TimeOnly(20, 0), 5);
++
++    private readonly FakeClock _clock = new();
++    private readonly ServiceProvider _app;
++
++    public MatchClockServiceTests()
++    {
++        _app = MatchTestHost.Create(_clock);
++    }
++
++    public void Dispose() => _app.Dispose();
++
++    private MatchClockService Clocks => _app.GetRequiredService<MatchClockService>();
++
++    private MatchService Matches => _app.GetRequiredService<MatchService>();
++
++    private ResultService Results => _app.GetRequiredService<ResultService>();
++
++    private async Task<Guid> NewMatchAsync(MatchInput? input = null) =>
++        (await Matches.CreateAsync(input ?? Evening)).Id;
++
++    private async Task<MatchClock> ClockOfAsync(Guid match) => (await Results.GetAsync(match))!.Match.Clock;
++
++    [Fact]
++    public async Task A_new_match_has_a_clock_that_nobody_started()
++    {
++        var match = await NewMatchAsync();
++
++        Assert.Equal(ClockState.NotStarted, (await ClockOfAsync(match)).State);
++        // Saisir un événement ou un résultat ne le lance pas non plus.
++        await Results.SaveAsync(match, new ResultInput(1, 0));
++        Assert.Equal(ClockState.NotStarted, (await ClockOfAsync(match)).State);
++    }
++
++    [Fact]
++    public async Task The_clock_is_started_paused_resumed_and_stopped_by_the_organizer()
++    {
++        var match = await NewMatchAsync();
++
++        await Clocks.StartAsync(match);
++        _clock.Advance(TimeSpan.FromMinutes(45));
++        await Clocks.PauseAsync(match);
++        _clock.Advance(TimeSpan.FromMinutes(15));
++        await Clocks.ResumeAsync(match);
++        _clock.Advance(TimeSpan.FromMinutes(10));
++        var running = await ClockOfAsync(match);
++        await Clocks.StopAsync(match);
++        var stopped = await ClockOfAsync(match);
++
++        Assert.Equal(ClockState.Running, running.State);
++        Assert.Equal(TimeSpan.FromMinutes(55), running.Elapsed(_clock.GetUtcNow()));
++        Assert.Equal(ClockState.Stopped, stopped.State);
++        Assert.Equal(TimeSpan.FromMinutes(55), stopped.Elapsed(_clock.GetUtcNow().AddDays(1)));
++    }
++
++    [Fact]
++    public async Task The_clock_never_changes_the_status_of_the_match()
++    {
++        var match = await NewMatchAsync();
++
++        await Clocks.StartAsync(match);
++        await Clocks.StopAsync(match);
++
++        Assert.Equal(MatchStatus.Planned, (await Results.GetAsync(match))!.Match.Status);
++    }
++
++    [Fact]
++    public async Task A_command_that_does_not_fit_the_state_changes_nothing()
++    {
++        var match = await NewMatchAsync();
++
++        await Assert.ThrowsAsync<InvalidOperationException>(() => Clocks.PauseAsync(match));
++        await Clocks.StartAsync(match);
++        await Assert.ThrowsAsync<InvalidOperationException>(() => Clocks.StartAsync(match));
++
++        Assert.Equal(ClockState.Running, (await ClockOfAsync(match)).State);
++        await Assert.ThrowsAsync<KeyNotFoundException>(() => Clocks.StartAsync(Guid.NewGuid()));
++    }
++
++    [Fact]
++    public async Task A_cancelled_match_or_a_sport_without_events_has_no_clock()
++    {
++        var cancelled = await NewMatchAsync();
++        await Matches.CancelAsync(cancelled);
++        var basket = await NewMatchAsync(Evening with { SportCode = "basketball" });
++
++        await Assert.ThrowsAsync<InvalidOperationException>(() => Clocks.StartAsync(cancelled));
++        await Assert.ThrowsAsync<ArgumentException>(() => Clocks.StartAsync(basket));
++    }
++
++    [Fact]
++    public async Task Resetting_the_clock_leaves_the_recorded_minutes_alone()
++    {
++        var match = await NewMatchAsync();
++        var player = (await _app.GetRequiredService<SquadService>().AddNewPlayerAsync(match, "Sami")).Id;
++        await _app.GetRequiredService<LineupService>().AssignAsync(match, player, TeamSide.A);
++        await Clocks.StartAsync(match);
++        await Results.AddEventAsync(match, new EventInput(MatchEventType.Goal, player, 12));
++        await Clocks.StopAsync(match);
++
++        await Clocks.ResetAsync(match);
++        var sheet = (await Results.GetAsync(match))!;
++
++        Assert.Equal(ClockState.NotStarted, sheet.Match.Clock.State);
++        Assert.Equal(12, Assert.Single(sheet.EventList).Minute);
++    }
++
++    [Fact]
++    public async Task Clearing_the_result_resets_the_clock_and_editing_the_match_keeps_it()
++    {
++        var match = await NewMatchAsync();
++        await Clocks.StartAsync(match);
++        await Matches.UpdateAsync(match, Evening with { Location = "Stade" });
++        Assert.Equal(ClockState.Running, (await ClockOfAsync(match)).State);
++
++        await Results.SaveAsync(match, new ResultInput(1, 0));
++        Assert.Equal(ClockState.Running, (await ClockOfAsync(match)).State);
++        await Results.ClearAsync(match);
++
++        Assert.Equal(ClockState.NotStarted, (await ClockOfAsync(match)).State);
++    }
++
++    [Fact]
++    public async Task The_clock_is_part_of_the_backup_and_an_inconsistent_one_is_refused()
++    {
++        var match = await NewMatchAsync();
++        await Clocks.StartAsync(match);
++        _clock.Advance(TimeSpan.FromMinutes(20));
++        await Clocks.PauseAsync(match);
++        var file = await _app.GetRequiredService<BackupService>().ExportAsync();
++
++        var read = Assert.IsType<BackupContent>(BackupCodec.Read(file.Content).Content);
++        Assert.Equal(ClockState.Paused, read.Data.Matches.Single().Clock.State);
++        Assert.Equal(TimeSpan.FromMinutes(20), read.Data.Matches.Single().Clock.Elapsed(_clock.GetUtcNow()));
++
++        var json = JsonNode.Parse(file.Content)!;
++        json["data"]!["matches"]![0]!["clock"]!["runs"]![0]!["end"] = null;
++        json["data"]!["matches"]![0]!["clock"]!["runs"]!.AsArray().Add(
++            new JsonObject { ["start"] = _clock.GetUtcNow().ToString("O") });
++        var damaged = BackupCodec.Read(json.ToJsonString());
++
++        Assert.Null(damaged.Content);
++        Assert.Equal(BackupSection.Matches, damaged.Section);
++    }
++}
+diff --git a/tests/AlFariq.Domain.Tests/MatchClockTests.cs b/tests/AlFariq.Domain.Tests/MatchClockTests.cs
+new file mode 100644
+index 0000000..c23414a
+--- /dev/null
++++ b/tests/AlFariq.Domain.Tests/MatchClockTests.cs
+@@ -0,0 +1,144 @@
++using System.Text.Json;
++
++namespace AlFariq.Domain.Tests;
++
++public class MatchClockTests
++{
++    private static readonly DateTimeOffset T0 = new(2026, 11, 25, 20, 0, 0, TimeSpan.Zero);
++
++    [Fact]
++    public void A_new_clock_is_not_started_and_never_runs_by_itself()
++    {
++        var match = new Match();
++
++        Assert.Equal(ClockState.NotStarted, match.Clock.State);
++        Assert.Equal(TimeSpan.Zero, match.Clock.Elapsed(T0.AddHours(5)));
++        Assert.Null(MatchEvents.SuggestedMinute(match, T0.AddHours(5)));
++    }
++
++    [Theory]
++    [InlineData(0, 1)]
++    [InlineData(59, 1)]
++    [InlineData(60, 2)]
++    [InlineData(61 * 60, 62)]
++    public void The_first_minute_lasts_from_0_00_to_0_59(int seconds, int minute)
++    {
++        var clock = MatchClock.Empty.Start(T0);
++
++        Assert.Equal(minute, clock.Minute(T0.AddSeconds(seconds)));
++    }
++
++    [Fact]
++    public void Paused_time_does_not_count_and_a_resume_continues_where_it_stopped()
++    {
++        var clock = MatchClock.Empty
++            .Start(T0)
++            .Pause(T0.AddMinutes(45))
++            .Resume(T0.AddMinutes(60));
++
++        Assert.Equal(ClockState.Running, clock.State);
++        Assert.Equal(TimeSpan.FromMinutes(45), clock.Elapsed(T0.AddMinutes(60)));
++        Assert.Equal(TimeSpan.FromMinutes(55), clock.Elapsed(T0.AddMinutes(70)));
++        Assert.Equal(56, clock.Minute(T0.AddMinutes(70)));
++        Assert.Equal(ClockState.Paused, clock.Pause(T0.AddMinutes(70)).State);
++        Assert.Equal(TimeSpan.FromMinutes(55), clock.Pause(T0.AddMinutes(70)).Elapsed(T0.AddHours(9)));
++    }
++
++    [Fact]
++    public void A_stopped_clock_keeps_its_time_and_can_only_be_reset()
++    {
++        var running = MatchClock.Empty.Start(T0);
++        var stoppedWhileRunning = running.Stop(T0.AddMinutes(90));
++        var stoppedWhilePaused = running.Pause(T0.AddMinutes(30)).Stop(T0.AddMinutes(40));
++
++        Assert.Equal(ClockState.Stopped, stoppedWhileRunning.State);
++        Assert.Equal(TimeSpan.FromMinutes(90), stoppedWhileRunning.Elapsed(T0.AddDays(1)));
++        Assert.Equal(TimeSpan.FromMinutes(30), stoppedWhilePaused.Elapsed(T0.AddDays(1)));
++        Assert.Throws<InvalidOperationException>(() => stoppedWhileRunning.Resume(T0.AddMinutes(91)));
++        Assert.Throws<InvalidOperationException>(() => stoppedWhileRunning.Start(T0.AddMinutes(91)));
++        Assert.Throws<InvalidOperationException>(() => stoppedWhileRunning.Stop(T0.AddMinutes(91)));
++    }
++
++    [Fact]
++    public void Commands_that_do_not_fit_the_state_are_refused()
++    {
++        var running = MatchClock.Empty.Start(T0);
++        var paused = running.Pause(T0.AddMinutes(1));
++
++        Assert.Throws<InvalidOperationException>(() => MatchClock.Empty.Pause(T0));
++        Assert.Throws<InvalidOperationException>(() => MatchClock.Empty.Resume(T0));
++        Assert.Throws<InvalidOperationException>(() => MatchClock.Empty.Stop(T0));
++        Assert.Throws<InvalidOperationException>(() => running.Start(T0));
++        Assert.Throws<InvalidOperationException>(() => running.Resume(T0));
++        Assert.Throws<InvalidOperationException>(() => paused.Pause(T0));
++    }
++
++    [Fact]
++    public void A_device_clock_set_back_never_gives_a_negative_time()
++    {
++        var clock = MatchClock.Empty.Start(T0);
++
++        Assert.Equal(TimeSpan.Zero, clock.Elapsed(T0.AddHours(-3)));
++        Assert.Equal(1, clock.Minute(T0.AddHours(-3)));
++    }
++
++    [Fact]
++    public void The_suggested_minute_follows_a_running_clock_within_the_accepted_range()
++    {
++        var match = new Match { DurationMinutes = 60, Clock = MatchClock.Empty.Start(T0) };
++
++        Assert.Equal(13, MatchEvents.SuggestedMinute(match, T0.AddMinutes(12).AddSeconds(5)));
++        Assert.Equal(90, MatchEvents.SuggestedMinute(match, T0.AddHours(5)));
++
++        match.Clock = match.Clock.Pause(T0.AddMinutes(30));
++        Assert.Null(MatchEvents.SuggestedMinute(match, T0.AddMinutes(31)));
++        match.Clock = match.Clock.Stop(T0.AddMinutes(32));
++        Assert.Null(MatchEvents.SuggestedMinute(match, T0.AddMinutes(33)));
++    }
++
++    [Fact]
++    public void The_number_of_resumes_is_limited()
++    {
++        var clock = MatchClock.Empty.Start(T0);
++        for (var index = 1; index < MatchClock.MaxRuns; index++)
++        {
++            clock = clock.Pause(T0.AddMinutes(index * 2)).Resume(T0.AddMinutes((index * 2) + 1));
++        }
++
++        Assert.Equal(MatchClock.MaxRuns, clock.Runs.Count);
++        Assert.Throws<InvalidOperationException>(() => clock.Pause(T0.AddDays(1)).Resume(T0.AddDays(2)));
++    }
++
++    [Fact]
++    public void A_clock_survives_being_saved_and_read_back_as_json()
++    {
++        var match = new Match { Clock = MatchClock.Empty.Start(T0).Pause(T0.AddMinutes(20)).Resume(T0.AddMinutes(30)) };
++        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
++
++        var read = JsonSerializer.Deserialize<Match>(JsonSerializer.Serialize(match, options), options)!;
++
++        Assert.Equal(ClockState.Running, read.Clock.State);
++        Assert.Equal(match.Clock.Runs, read.Clock.Runs);
++        Assert.Equal(TimeSpan.FromMinutes(25), read.Clock.Elapsed(T0.AddMinutes(35)));
++        // Un match enregistré avant le chrono n'a pas de champ : le chrono est simplement à zéro.
++        var old = JsonSerializer.Deserialize<Match>("{\"sportCode\":\"football\"}", options)!;
++        Assert.Equal(ClockState.NotStarted, old.Clock.State);
++    }
++
++    [Fact]
++    public void Only_clocks_built_by_the_commands_are_consistent()
++    {
++        var reordered = new MatchClock([new ClockRun(T0.AddMinutes(5), T0.AddMinutes(6)), new ClockRun(T0)]);
++        var openInTheMiddle = new MatchClock([new ClockRun(T0), new ClockRun(T0.AddMinutes(1), T0.AddMinutes(2))]);
++        var backwards = new MatchClock([new ClockRun(T0.AddMinutes(5), T0)]);
++        var stoppedOpen = new MatchClock([new ClockRun(T0)], Stopped: true);
++        var stoppedEmpty = new MatchClock([], Stopped: true);
++
++        Assert.True(MatchClock.Empty.IsConsistent());
++        Assert.True(MatchClock.Empty.Start(T0).Pause(T0.AddMinutes(1)).Resume(T0.AddMinutes(2)).IsConsistent());
++        Assert.True(MatchClock.Empty.Start(T0).Stop(T0.AddMinutes(1)).IsConsistent());
++        Assert.All(
++            new[] { reordered, openInTheMiddle, backwards, stoppedOpen, stoppedEmpty },
++            clock => Assert.False(clock.IsConsistent()));
++    }
++}

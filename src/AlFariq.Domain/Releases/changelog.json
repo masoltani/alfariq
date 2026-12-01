@@ -1,6 +1,72 @@
 {
   "entries": [
     {
+      "version": "0.21.0",
+      "date": "2026-11-30",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Chronomètre : lance-le si tu veux, mets-le en pause à la mi-temps, reprends-le ou arrête-le. Il ne démarre jamais tout seul et reste juste même si l'écran se verrouille ou si tu fermes l'appli.",
+            "en": "Stopwatch: start it if you want, pause it at half-time, resume or stop it. It never starts by itself and stays accurate even if the screen locks or you close the app.",
+            "ar": "المؤقت: شغّله إن أردت، وأوقفه مؤقتًا عند الاستراحة، واستأنفه أو أوقفه. لا يبدأ من تلقاء نفسه ويبقى دقيقًا حتى لو قُفلت الشاشة أو أُغلق التطبيق."
+          }
+        },
+        {
+          "type": "changed",
+          "text": {
+            "fr": "Quand le chrono tourne, sa minute est proposée pour chaque événement ; tu peux la changer ou l'effacer. Des boutons + et − règlent aussi la minute à la main.",
+            "en": "While the clock runs, its minute is suggested for each event; you can change or clear it. + and − buttons also adjust the minute by hand.",
+            "ar": "أثناء عمل المؤقت تُقترح دقيقته لكل حدث، ويمكنك تغييرها أو مسحها. كما تضبط الأزرار + و− الدقيقة يدويًا."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.20.0",
+      "date": "2026-11-30",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Remplacements : note le joueur qui sort et celui qui entre, avec la minute si tu la connais. La composition de l'équipe ne change pas.",
+            "en": "Substitutions: record the player going off and the one coming on, with the minute if you know it. The team lineup does not change.",
+            "ar": "التبديلات: سجّل اللاعب الخارج واللاعب الداخل مع الدقيقة إن عرفتها. تشكيلة الفريق لا تتغير."
+          }
+        },
+        {
+          "type": "added",
+          "text": {
+            "fr": "Statistiques : les cartons jaunes et rouges, les buts contre son camp, les sorties et les entrées sur remplacement s'affichent pour chaque joueur.",
+            "en": "Statistics: yellow and red cards, own goals, and times subbed off and on are now shown for each player.",
+            "ar": "الإحصائيات: تظهر لكل لاعب البطاقات الصفراء والحمراء والأهداف في المرمى الخاص ومرات الخروج والدخول بالتبديل."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.19.0",
+      "date": "2026-11-30",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Événements d'un match : note les buts, passes, buts contre son camp et cartons jaunes ou rouges, avec la minute si tu la connais. La liste suit le déroulement du match.",
+            "en": "Match events: record goals, assists, own goals and yellow or red cards, with the minute if you know it. The list follows the course of the match.",
+            "ar": "أحداث المباراة: سجّل الأهداف والتمريرات الحاسمة والأهداف في المرمى الخاص والبطاقات الصفراء أو الحمراء مع الدقيقة إن عرفتها. تتبع القائمة مجرى المباراة."
+          }
+        },
+        {
+          "type": "changed",
+          "text": {
+            "fr": "Un but contre son camp compte pour l'équipe adverse dans le contrôle du score. La sauvegarde passe au format 2 ; les anciennes sauvegardes restent importables.",
+            "en": "An own goal counts for the opposing team in the score check. Backups move to format 2; older backups can still be imported.",
+            "ar": "يُحتسب الهدف في المرمى الخاص للفريق المنافس عند مطابقة النتيجة. أصبح النسخ الاحتياطي بالصيغة 2، ويمكن استيراد النسخ الأقدم."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.18.1",
       "date": "2026-11-29",
       "changes": [
@@ -13,7 +79,7 @@
           }
         }
       ]
-    }
+    },
     {
       "version": "0.18.0",
       "date": "2026-11-29",

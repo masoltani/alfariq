@@ -217,6 +217,8 @@ erDiagram
   MATCH ||--o| RESERVATION : "associé à"
   COMPETITION ||--o{ MATCH : "regroupe"
   TEAM ||--o{ TRAINING_SESSION : "organise"
+  TEAM ||--o{ SEASON : "suit"
+  SEASON ||--o{ MATCH : "regroupe"
   MATCH ||--o{ INVITATION : "invite à"
   TEAM ||--o{ INVITATION : "invite à"
   PLAYER ||--o{ RATING : "est évalué"
@@ -231,12 +233,13 @@ erDiagram
 | `profile` | user_id (compte), nom affiché, sport par défaut, poste préféré, bio, visibilité, niveau de validation | R0 (local) / R1 |
 | `player` | propriétaire, profil lié (nullable), nom, poste préféré, niveau perçu, archivé | R0 |
 | `position` | sport, code, nom, zone (gardien, défense, milieu, attaque) | R0 |
-| `match` | sport, organisateur, date et heure, durée, format, lieu (texte), terrain (nullable), statut, visibilité, capacité, compétition (nullable), notes | R0 |
+| `match` | sport, organisateur, date et heure, durée, format, lieu (texte), terrain (nullable), statut, visibilité, capacité, mode (deux équipes ou une seule), saison (nullable), domicile ou extérieur, libellé de la rencontre, compétition (nullable), notes, chronomètre (démarrage, pauses, arrêt ; nullable) | R0 |
 | `match_side` | match, libellé (A/B), nom, couleur, équipe (nullable), formation, score | R0 |
 | `match_participant` | match, joueur ou profil, statut, côté (nullable), poste, emplacement, remplaçant, rang d'attente | R0 (simplifié) / R1 |
-| `match_event` | match, participant, type (but, passe), minute | R0 |
-| `team` | nom, sport, couleur, créateur | R1 |
-| `team_member` | équipe, profil ou joueur, rôles | R1 |
+| `match_event` | match, participant, type (but, passe, but contre son camp, carton jaune, carton rouge, remplacement), minute, second participant (remplacement) | R0 |
+| `team` | nom, sport, couleur, format habituel, principale, archivée, créateur | R0 (local) / R1 |
+| `team_member` | équipe, profil ou joueur, rôles (R1) | R0 (effectif) / R1 |
+| `season` | équipe, nom, type, dates, règle de points, état | R0 |
 | `invitation` | cible (équipe ou match), jeton (haché), expiration, utilisations max, statut | R1 |
 | `notification` | destinataire, type, charge utile, lue le | R1 |
 | `venue`, `pitch` | adresse, coordonnées, surface, format, coût horaire, horaires | R2 |
@@ -245,7 +248,7 @@ erDiagram
 | `rating` | auteur, joueur évalué, contexte (match, compétition, global), dimension (poste, compétence, globale), note, commentaire, visibilité | R3 |
 | `report` | élément signalé, auteur, motif, statut | R3 |
 | `training_session`, `training_attendance` | équipe, date, lieu, objectif ; présences | R4 |
-| `competition`, `competition_team` | format, règles de points, équipes, statut | R4 |
+| `competition`, `competition_team` | format, règles de points, équipes, statut (reprend `season`) | R4 |
 | `photo` | propriétaire, cible, chemin de stockage, taille | R5 |
 | `profile_verification` | profil, type, statut, vérificateur | R5 |
 | `sync_change` | séquence, entité, type d'opération (table de suivi des changements) | R1 |

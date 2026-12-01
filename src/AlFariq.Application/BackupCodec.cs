@@ -48,7 +48,8 @@ public sealed record BackupReadResult(
 /// </remarks>
 public static class BackupCodec
 {
-    public const int FormatVersion = 1;
+    /// <summary>Version 2 (US-019) : cartons, buts contre son camp et minutes. La version 1 reste lisible.</summary>
+    public const int FormatVersion = 2;
 
     public const int MaxFileBytes = 50 * 1024 * 1024;
 
@@ -192,7 +193,8 @@ public static class BackupCodec
         && Enum.IsDefined(match.Status)
         && match.StartsAt.Year is >= Match.MinYear and <= Match.MaxYear
         && match.PlayersPerSide is >= Match.MinPlayersPerSide and <= Match.MaxPlayersPerSide
-        && match.DurationMinutes is >= Match.MinDurationMinutes and <= Match.MaxDurationMinutes;
+        && match.DurationMinutes is >= Match.MinDurationMinutes and <= Match.MaxDurationMinutes
+        && match.Clock is { } clock && clock.IsConsistent();
 
     private static bool IsValid(MatchParticipant participant) =>
         participant.MatchId != Guid.Empty
@@ -207,7 +209,12 @@ public static class BackupCodec
         && side.Score is null or (>= 0 and <= MatchSide.MaxScore);
 
     private static bool IsValid(MatchEvent item) =>
-        item.MatchId != Guid.Empty && item.PlayerId != Guid.Empty && Enum.IsDefined(item.Type);
+        item.MatchId != Guid.Empty
+        && item.PlayerId != Guid.Empty
+        && Enum.IsDefined(item.Type)
+        && (item.Type != MatchEventType.Substitution
+            || (item.ReplacementPlayerId is { } entering && entering != Guid.Empty && entering != item.PlayerId))
+        && item.Minute is null or (>= 0 and <= 1000);
 
     private sealed record Envelope(
         string Application, int FormatVersion, string AppVersion, DateTimeOffset ExportedAt, DataSnapshot Data);

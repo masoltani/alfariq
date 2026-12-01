@@ -16,6 +16,7 @@ public static class DependencyInjection
         services.TryAddSingleton<SquadService>();
         services.TryAddSingleton<LineupService>();
         services.TryAddSingleton<ResultService>();
+        services.TryAddSingleton<MatchClockService>();
         services.TryAddSingleton<MatchHistoryService>();
         services.TryAddSingleton<StatisticsService>();
         services.TryAddSingleton<BackupService>();

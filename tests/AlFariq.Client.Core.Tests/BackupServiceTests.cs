@@ -34,7 +34,7 @@ public sealed class BackupServiceTests : IDisposable
         app.GetRequiredService<IBackupStore>().ReadDataAsync();
 
     /// <summary>Un profil, un match terminé avec un buteur et un match supprimé.</summary>
-    private async Task<Guid> FillAsync(ServiceProvider app)
+    private async Task<(Guid match, Guid player)> FillAsync(ServiceProvider app)
     {
         await app.GetRequiredService<ProfileService>().SaveAsync(new ProfileInput("Sam"));
         var matches = app.GetRequiredService<MatchService>();
@@ -47,7 +47,7 @@ public sealed class BackupServiceTests : IDisposable
         var removed = (await matches.CreateAsync(Evening)).Id;
         await matches.DeleteAsync(removed);
         _clock.Advance(TimeSpan.FromSeconds(1));
-        return match;
+        return (match, player);
     }
 
     private static BackupContent Read(BackupFile file) =>
@@ -56,7 +56,7 @@ public sealed class BackupServiceTests : IDisposable
     [Fact]
     public async Task The_file_is_versioned_and_holds_every_entity_even_deleted_ones()
     {
-        await FillAsync(_app);
+        _ = await FillAsync(_app);
 
         var file = await BackupOf(_app).ExportAsync();
 
@@ -78,7 +78,7 @@ public sealed class BackupServiceTests : IDisposable
     [Fact]
     public async Task Every_data_comes_back_on_a_new_device()
     {
-        var match = await FillAsync(_app);
+        var (match, _) = await FillAsync(_app);
         var file = await BackupOf(_app).ExportAsync();
 
         await BackupOf(_otherDevice).ImportAsync(Read(file), ImportMode.Replace);
@@ -189,6 +189,56 @@ public sealed class BackupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_version_1_file_is_still_importable_and_new_events_roundtrip()
+    {
+        var (match, sami) = await FillAsync(_app);
+        await _app.GetRequiredService<ResultService>()
+            .AddEventAsync(match, new EventInput(MatchEventType.OwnGoal, sami, 12));
+        var file = await BackupOf(_app).ExportAsync();
+        var json = JsonNode.Parse(file.Content)!;
+        var events = json["data"]!["events"]!.AsArray();
+
+        Assert.Contains(events, item => (string?)item!["type"] == "OwnGoal" && (int?)item["minute"] == 12);
+
+        json["formatVersion"] = 1;
+        Assert.NotNull(BackupCodec.Read(json.ToJsonString()).Content);
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("5000")]
+    public async Task An_event_minute_out_of_range_is_refused(string minute)
+    {
+        var json = await ExportedJsonAsync();
+        json["data"]!["events"]![0]!.AsObject()["minute"] = JsonNode.Parse(minute);
+
+        var result = BackupCodec.Read(json.ToJsonString());
+
+        Assert.Null(result.Content);
+        Assert.Equal(BackupSection.Events, result.Section);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("\"00000000-0000-0000-0000-000000000000\"")]
+    public async Task A_substitution_without_a_player_coming_on_is_refused(string? replacement)
+    {
+        var json = await ExportedJsonAsync();
+        var item = json["data"]!["events"]![0]!.AsObject();
+        item["type"] = "Substitution";
+        item.Remove("replacementPlayerId");
+        if (replacement is not null)
+        {
+            item["replacementPlayerId"] = JsonNode.Parse(replacement);
+        }
+
+        var result = BackupCodec.Read(json.ToJsonString());
+
+        Assert.Null(result.Content);
+        Assert.Equal(BackupSection.Events, result.Section);
+    }
+
+    [Fact]
     public async Task A_missing_list_or_a_repeated_identifier_is_refused()
     {
         var incomplete = await ExportedJsonAsync();
@@ -206,7 +256,7 @@ public sealed class BackupServiceTests : IDisposable
     [Fact]
     public async Task A_file_saved_with_a_byte_order_mark_is_accepted()
     {
-        await FillAsync(_app);
+        _ = await FillAsync(_app);
         var file = await BackupOf(_app).ExportAsync();
 
         Assert.NotNull(BackupCodec.Read("﻿" + file.Content).Content);
@@ -215,9 +265,9 @@ public sealed class BackupServiceTests : IDisposable
     [Fact]
     public async Task A_preview_changes_nothing()
     {
-        await FillAsync(_app);
+        _ = await FillAsync(_app);
         var content = Read(await BackupOf(_app).ExportAsync());
-        await FillAsync(_otherDevice);
+        _ = await FillAsync(_otherDevice);
         var before = await DataOf(_otherDevice);
 
         var preview = await BackupOf(_otherDevice).PreviewAsync(content);
@@ -233,9 +283,9 @@ public sealed class BackupServiceTests : IDisposable
     [InlineData(ImportMode.Replace)]
     public async Task A_failed_import_leaves_the_data_unchanged(ImportMode mode)
     {
-        await FillAsync(_app);
+        _ = await FillAsync(_app);
         var content = Read(await BackupOf(_app).ExportAsync());
-        await FillAsync(_otherDevice);
+        _ = await FillAsync(_otherDevice);
         var before = await DataOf(_otherDevice);
         ((InMemoryDocumentStore)_otherDevice.GetRequiredService<IDocumentStore>()).FailNextReplace = true;
 
@@ -248,9 +298,9 @@ public sealed class BackupServiceTests : IDisposable
     [Fact]
     public async Task A_merge_gathers_two_devices_and_can_be_repeated()
     {
-        await FillAsync(_app);
+        _ = await FillAsync(_app);
         var content = Read(await BackupOf(_app).ExportAsync());
-        await FillAsync(_otherDevice);
+        _ = await FillAsync(_otherDevice);
 
         await BackupOf(_otherDevice).ImportAsync(content, ImportMode.Merge);
         var once = await DataOf(_otherDevice);
@@ -270,7 +320,7 @@ public sealed class BackupServiceTests : IDisposable
     [Fact]
     public async Task An_older_file_merged_back_does_not_undo_later_changes()
     {
-        var match = await FillAsync(_app);
+        var (match, _) = await FillAsync(_app);
         var content = Read(await BackupOf(_app).ExportAsync());
         await _app.GetRequiredService<MatchService>().CancelAsync(await NewMatchAsync(_app));
         _clock.Advance(TimeSpan.FromSeconds(1));
@@ -323,7 +373,7 @@ public sealed class BackupServiceTests : IDisposable
 
     private async Task<JsonNode> ExportedJsonAsync()
     {
-        await FillAsync(_app);
+        _ = await FillAsync(_app);
         var file = await BackupOf(_app).ExportAsync();
         return JsonNode.Parse(file.Content)!;
     }

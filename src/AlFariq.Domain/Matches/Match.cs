@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace AlFariq.Domain;
 
-/// <summary>État enregistré d'un match, stocké en texte (« En cours » se déduit de l'heure, il n'est pas saisi).</summary>
+/// <summary>État enregistré d'un match, en texte (« En cours » se déduit de l'heure, il n'est pas saisi).</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<MatchStatus>))]
 public enum MatchStatus
 {
@@ -47,6 +47,9 @@ public sealed class Match : Entity
 
     /// <summary>Motif facultatif d'un match annulé ; null dans les autres états.</summary>
     public string? CancellationReason { get; set; }
+
+    /// <summary>Le chronomètre (US-019), jamais lancé tant que l'organisateur ne le décide pas.</summary>
+    public MatchClock Clock { get; set; } = MatchClock.Empty;
 
     /// <summary>Nombre de joueurs attendus : les deux équipes au format du match.</summary>
     [JsonIgnore]

@@ -9,7 +9,7 @@ Statut : brouillon à valider
 
 ### 1.1 Principes de découpage
 
-- Les user stories (US) sont **numérotées et classées dans l'ordre de développement prévu**. Une US ne dépend que d'US de numéro inférieur (sauf mention contraire).
+- Les user stories (US) sont **numérotées et classées dans l'ordre de développement prévu**. Une US ne dépend que d'US de numéro inférieur (sauf mention contraire). Exception : les US-033 à US-039 (équipe, convocations, saisons) ont reçu les premiers numéros libres mais se développent en R0, avant R1 ; l'US-025 en dépend.
 - Le développement avance par **releases (R0 à R6)**. Chaque release est utilisable seule et apporte de la valeur.
 - **R0 est un MVP 100 % hors ligne** : aucun compte, aucun serveur, les données restent sur l'appareil. Il permet de tester l'utilité réelle du produit auprès de vrais utilisateurs sans dépendre de l'infrastructure.
 - **R1 ajoute les comptes, la synchronisation et les invitations de joueurs réels** : c'est le vrai début du côté « social » de l'appli.
@@ -54,7 +54,7 @@ Les rôles ne sont pas des types de compte fixes mais des **rôles contextuels**
 
 | Release | Thème | Contenu principal | Connexion requise |
 |---|---|---|---|
-| **R0** | MVP hors ligne « Match entre potes » | Joueurs, match, équipes, score, historique, stats simples, partage WhatsApp, sauvegarde, langues (français, anglais, arabe) | Non |
+| **R0** | MVP hors ligne « Match entre potes » | Joueurs, match, équipes, score, historique, stats simples, partage WhatsApp, sauvegarde, langues (français, anglais, arabe), cartons, remplacements, buts contre son camp et chronomètre facultatif, match d'une seule équipe, équipe locale avec convocations, composition, statistiques, saison et calendrier (US-033 à US-039) | Non |
 | **R1** | Comptes et invitations | Compte, synchronisation, équipes, invitations, RSVP, liste d'attente, remplaçants | Oui (avec repli hors ligne) |
 | **R2** | Organisation | Terrains, réservations, matchs privés/publics, rappels | Oui |
 | **R3** | Évaluations et retours | Postes, compétences, notes et commentaires, retours entre joueurs | Oui |
@@ -286,6 +286,151 @@ Critères d'acceptation :
 - *Hors périmètre :* saisie directe d'une date hijri, correction manuelle de ±1 jour, chiffres arabes-indiens (٠١٢٣, les chiffres latins sont gardés), autres langues, détection de la langue côté serveur.
 - *Risques :* mise en page en arabe (largeur des textes, ordre des éléments, texte mêlé latin/arabe) ; date hijri lue sans le savoir (le calendrier est nommé dans l'affichage) ; décalage d'un jour avec l'observation de la lune (indiqué ; correction manuelle possible plus tard).
 
+### US-019 — Cartons, remplacements, buts contre son camp, minutes et chronomètre
+En tant qu'organisateur, je veux noter les cartons jaunes et rouges, les remplacements, les buts contre son camp et, si je le souhaite, la minute de chaque événement (y compris des buts et des passes), avec un chronomètre que je lance seulement si je le veux, afin de garder une trace complète du déroulement d'un match.
+Priorité : C — Taille : L (à livrer en trois lots : 1. minutes, cartons et buts contre son camp, 2. remplacements et statistiques, 3. chronomètre) — Dépend de : US-012, US-010, US-014, US-015
+Critères d'acceptation :
+- Sur la saisie du résultat d'un match, je peux ajouter un **carton jaune**, un **carton rouge**, un **remplacement** ou un **but contre son camp** en trois taps au plus : type, joueur (ou joueur sortant puis entrant), minute facultative. Tout reste facultatif, comme les buts et les passes.
+- Un **but contre son camp** (CSC) est noté pour le joueur qui l'a marqué, sans passeur. Il compte pour l'**autre équipe** dans la comparaison avec le score (avertissement d'écart, RG-RES-03) et n'est **pas** un but du joueur dans ses statistiques : il a son propre compteur.
+- La **minute est facultative** pour tous les événements, buts et passes compris. Elle se **choisit librement** (champ numérique et boutons + et −) ou se laisse vide. C'est un nombre entier de 1 à la durée du match augmentée de 30 minutes (temps additionnel). Un événement sans minute reste valable.
+- Un **chronomètre** est proposé, mais **jamais lancé automatiquement** : l'organisateur le démarre (« Lancer le chrono ») s'il le souhaite, puis peut le mettre en pause (mi-temps), le reprendre et l'arrêter. Tant qu'il tourne, la minute courante est **proposée par défaut** pour chaque événement saisi ; elle reste modifiable ou effaçable. Sans chrono lancé, aucune minute n'est proposée.
+- Le chrono se calcule à partir de l'heure de démarrage et des pauses enregistrées : il reste juste si l'écran se verrouille, si l'appli passe en arrière-plan ou si elle est fermée puis rouverte, et il fonctionne hors ligne. Il ne change pas le statut du match (RG-RES-05) : le match devient « Terminé » à la validation du résultat, comme avant. La minute N est la N-ième minute de jeu (de 0 min 00 s à 0 min 59 s : minute 1).
+- Un remplacement désigne un joueur **sortant** et un joueur **entrant** de la même équipe ; l'entrant doit être un remplaçant de cette équipe (inscrit au match, hors du terrain), le sortant un joueur placé. L'événement ne modifie pas la composition enregistrée.
+- Les événements s'affichent sous forme de **liste chronologique** dans le détail du match (par minute, puis ceux sans minute dans l'ordre de saisie), avec le nom du joueur, son équipe et un symbole accompagné d'un texte (jamais la couleur seule). Chaque événement se **modifie et se supprime**.
+- Les cartons, les remplacements et les buts contre son camp sont proposés pour le football, le futsal et le handball ; les buts et les passes gardent leurs règles actuelles. Les autres sports n'ont pas ces événements ni de chronomètre.
+- Des **avertissements non bloquants** signalent une incohérence : un deuxième carton jaune au même joueur (proposer le carton rouge), un événement d'un joueur après son carton rouge, un joueur déjà remplacé qui revient en jeu, une minute au-delà de la durée prévue. L'organisateur peut les ignorer.
+- Les **statistiques** d'un joueur (US-014) affichent ses cartons jaunes et rouges, ses buts contre son camp et ses remplacements (entrées et sorties), sur la même période et avec les mêmes matchs « Terminés » que le reste ; le classement « par buts » ignore les buts contre son camp.
+- Les événements et l'état du chronomètre sont inclus dans la **sauvegarde** (US-015) : le format passe à la version 2, et une sauvegarde de version 1 reste importable. Ils suivent leur match à la fusion, comme les buts.
+- Tous les textes existent en français, en anglais et en arabe ; l'écran est utilisable sur 320 px, sans défilement horizontal, avec des cibles d'au moins 44 px, et en écriture de droite à gauche.
+- Les résultats déjà saisis (buts, passes, sans minute) restent valables et inchangés.
+
+**Analyse (US-019)**
+- *Existant :* `MatchEvent` porte déjà une minute facultative (jamais saisie) et seuls deux types : but et passe. Il faut deux types de carton, un type but contre son camp, un type remplacement et, pour celui-ci, un second joueur (l'entrant) ; chaque événement reste désigné par match et joueur, donc il suit le joueur s'il change d'équipe.
+- *Buts contre son camp :* le score reste saisi par équipe (boutons + et −) ; le CSC n'ajoute rien tout seul, il entre seulement dans le contrôle d'écart : les buts attribués à une équipe sont ceux de ses joueurs plus les CSC de l'adversaire. Les statistiques de buts et le classement continuent de ne compter que les vrais buts.
+- *Chronomètre :* l'état (heure de démarrage, pauses, arrêt) est enregistré avec le match ; la minute est calculée à l'affichage à partir des horodatages, jamais à partir d'un compteur qui tournerait en arrière-plan (les navigateurs suspendent les minuteries d'une page cachée). Un chrono oublié en marche ne change rien aux données : on peut l'arrêter plus tard, ou saisir les minutes à la main. Maintenir l'écran allumé n'est proposé que si le navigateur le permet.
+- *Données et migration :* nouveaux types d'événement et champ facultatif pour le second joueur ; aucun changement de schéma IndexedDB nécessaire si le nouveau champ est facultatif, mais le format de sauvegarde augmente (un ancien appareil doit refuser une sauvegarde v2 plutôt que d'ignorer des événements).
+- *Pourquoi en R0 :* c'est la suite naturelle de la saisie du résultat, que les testeurs demandent vite ; ils gardent ainsi l'historique complet d'un match.
+- *Choix à valider :* effacer le résultat (RG existante) efface aussi les cartons, remplacements et buts contre son camp (le chrono est remis à zéro) ; les remplacements ne changent pas la composition enregistrée ; cartons, remplacements, CSC et chrono ne sont proposés que pour football, futsal et handball ; la minute maximale est la durée du match plus 30 minutes ; le chrono n'est lancé que sur demande.
+- *Hors périmètre :* sanctions propres au handball (exclusion de 2 minutes, carton bleu), carton blanc, suspensions entre matchs, classement des joueurs par cartons, temps additionnel affiché à part (« 45+2 »), décompte à rebours, alarmes de fin de période, minuteur d'exclusion.
+- *Risques :* l'écran de saisie du résultat devient long sur téléphone (le découper en onglets « Score », « Buteurs », « Cartons et remplacements ») ; un remplacement incohérent avec la composition (avertissement plutôt que blocage, car la saisie se fait après coup) ; un chrono mal remis en marche après la mi-temps (la pause doit rester visible et réversible) ; une sauvegarde v2 ouverte dans une appli qui n'est pas à jour (message clair « version plus récente »).
+
+**Note (US-019, lot 1)** : les buts, passes, buts contre son camp (`OwnGoal`) et cartons (`YellowCard`, `RedCard`) sont des `MatchEvent` avec une minute facultative (1 à durée + 30). L'écran `/matchs/{id}/evenements` les ajoute, les modifie et les supprime ; la liste de la fiche du match suit l'ordre du jeu, puis les événements sans minute dans l'ordre de saisie (`MatchEvents.Chronological`). Les cases + et − de l'écran du résultat continuent de gérer buts et passes sans minute ; l'enregistrement du résultat ne touche ni aux minutes ni aux cartons. Un but contre son camp est noté pour le joueur fautif mais compte pour l'équipe adverse dans l'avertissement d'écart (`GoalsCredited`) ; il n'est pas un but dans les statistiques. Les avertissements (`MatchEvents.Warnings`) ne bloquent jamais. Sauvegarde en format 2 ; le format 1 reste lisible. Restent à faire : remplacements et statistiques (lot 2), chronomètre (lot 3).
+
+**Note (US-019, lot 2)** : le remplacement est un `MatchEvent` de type `Substitution` : `PlayerId` est le sortant et `ReplacementPlayerId` l'entrant. Les deux doivent jouer dans la même équipe ; quand l'équipe a des joueurs placés sur le terrain (US-010), le sortant doit être placé et l'entrant doit être un remplaçant ; sans placement, tous les joueurs de l'équipe sont admis. L'événement ne modifie jamais la composition. Si l'un des deux quitte les équipes, l'événement n'est plus listé. Les statistiques (`Appearance`, `PlayerStats`) comptent cartons jaunes et rouges, buts contre son camp, sorties et entrées ; un but contre son camp n'est toujours pas un but du joueur. Le format de sauvegarde reste en version 2 (un remplacement sans entrant est refusé à l'import). Reste à faire : chronomètre (lot 3).
+
+**Note (US-019, lot 3)** : le chronomètre est enregistré avec le match (`Match.Clock`, un `MatchClock`) sous forme de périodes de marche (heure de démarrage, heure de pause) : aucun compteur ne tourne, le temps écoulé est calculé à l'affichage, donc il reste juste en arrière-plan, écran verrouillé ou appli rouverte, et fonctionne hors ligne. États : jamais lancé (état de départ), en cours, en pause, arrêté ; un chrono arrêté ne se reprend pas, il se remet à zéro. `MatchClockService` porte les commandes ; elles ne changent pas le statut du match. La minute N est la N-ième minute de jeu (0 min 00 s à 0 min 59 s : minute 1) ; tant que le chrono tourne, `MatchEvents.SuggestedMinute` la propose, plafonnée à la dernière minute acceptée, et elle suit le chrono tant qu'on ne l'a pas modifiée (la changer, l'effacer ou utiliser + et − la fixe). « Effacer le résultat » remet le chrono à zéro ; remettre le chrono à zéro ne touche pas aux minutes déjà notées. La sauvegarde (format 2) contient le chrono ; un chrono incohérent est refusé à l'import. Modifier le chrono réécrit le match, donc date sa dernière modification.
+
+### US-033 — Match d'une seule équipe contre un adversaire
+En tant qu'organisateur ou entraîneur, je veux créer un match où seule mon équipe est composée, face à un adversaire dont je ne gère pas les joueurs, afin de suivre mes matchs sans équipe B vide.
+Priorité : M — Taille : M — Dépend de : US-008, US-012, US-019
+Critères d'acceptation :
+- À la création d'un match, je choisis entre « Deux équipes » (comme aujourd'hui, par défaut) et « Mon équipe contre un adversaire ». Dans le second cas, je peux nommer et colorer l'adversaire ; sans nom, il s'appelle « Adversaire ».
+- En mode « une équipe », seule l'équipe A a des joueurs : l'adversaire n'en a pas et on ne peut pas lui en affecter. Le nombre de joueurs attendus est celui du format (et non son double).
+- L'écran des équipes n'affiche que mon équipe (composition, formation, postes, remplaçants de l'US-010) ; la répartition en deux équipes, l'équilibrage automatique (US-009) et le déplacement entre équipes ne sont pas proposés.
+- Le score des deux côtés se saisit (US-012). Les buts, passes, buts contre son camp, cartons, remplacements, minutes et le chronomètre (US-019) ne concernent que mes joueurs ; un but contre son camp d'un de mes joueurs compte pour l'adversaire. L'avertissement d'écart entre score et buteurs ne porte que sur mon équipe.
+- Le résultat, l'historique, la recherche par joueur (US-013) et les statistiques individuelles (US-014) comptent ces matchs comme les autres : mes joueurs ont joué, gagné ou perdu selon le score.
+- Un match peut passer de « Deux équipes » à « Mon équipe contre un adversaire » seulement si l'équipe B n'a aucun joueur ; sinon un message demande de les retirer d'abord. Le passage inverse est toujours possible.
+- Dupliquer un match (US-006) garde le mode ; le nom de l'adversaire n'est pas repris.
+- Tant que l'US-039 n'est pas livrée, le partage de la composition (US-011) n'est pas proposé pour ces matchs, plutôt que d'afficher une équipe B vide.
+- Les matchs existants restent des matchs à deux équipes, sans changement. La sauvegarde (US-015) contient le mode ; un fichier sans ce champ s'importe comme un match à deux équipes.
+- Tous les textes existent en français, en anglais et en arabe ; l'écran est utilisable sur 320 px, avec des cibles d'au moins 44 px, et en écriture de droite à gauche.
+
+### US-034 — Créer et gérer mon équipe
+En tant qu'entraîneur ou président d'équipe, je veux créer mon équipe et son effectif afin de retrouver le même groupe d'un match à l'autre.
+Priorité : M — Taille : M — Dépend de : US-005, US-006, US-033
+Critères d'acceptation :
+- Je crée une équipe avec un nom (obligatoire), un sport (celui des paramètres par défaut), une couleur et un format habituel (joueurs par équipe). Un nom déjà pris par une équipe active déclenche un avertissement, sans blocage.
+- Son effectif est choisi dans mon répertoire (cases à cocher, recherche) ; je peux ajouter un nouveau joueur à la volée, qui rejoint aussi le répertoire. Un joueur peut être dans plusieurs équipes.
+- La fiche de l'équipe liste l'effectif avec le poste préféré de chacun, et donne accès à ses matchs et à ses statistiques (US-037).
+- Retirer un joueur de l'effectif ne le supprime ni du répertoire ni des matchs passés.
+- Je peux modifier, archiver et restaurer une équipe. Une équipe archivée n'est plus proposée à la création d'un match mais reste dans l'historique. La suppression logique n'est possible que sans match associé.
+- Je peux désigner une équipe principale, présélectionnée à la création d'un match.
+- À la création d'un match, je peux choisir une de mes équipes : le côté A reprend son nom, sa couleur et son format. Le mode « Mon équipe contre un adversaire » (US-033) est alors proposé d'office, sans l'imposer.
+- Un match garde le nom et la couleur de l'équipe tels qu'ils étaient au moment du match si l'équipe est renommée ensuite.
+- Les équipes font partie de la sauvegarde (US-015) : le format passe à la version 3, les versions 1 et 2 restent importables, et la fusion se fait par identifiant, la modification la plus récente l'emportant.
+- Tous les textes existent en trois langues ; l'écran est utilisable sur 320 px, avec des cibles d'au moins 44 px, et en écriture de droite à gauche.
+
+### US-035 — Convoquer les joueurs d'un match et reprendre la convocation
+En tant qu'entraîneur, je veux convoquer des joueurs de mon équipe pour un match, garder l'historique de mes convocations et reprendre au besoin la même convocation et la même composition pour le match suivant afin de gagner du temps.
+Priorité : M — Taille : M — Dépend de : US-034, US-033
+Critères d'acceptation :
+- Sur un match lié à mon équipe, « Convoquer » liste l'effectif avec des cases à cocher et un bouton « Tout l'effectif ». Un joueur hors effectif peut être ajouté (il rejoint alors l'effectif si je le souhaite).
+- Un compteur indique « X convoqués pour Y joueurs du format » ; un avertissement apparaît s'il y en a moins que le format, sans bloquer.
+- Les convoqués sont les joueurs inscrits au match du côté de mon équipe : la convocation se retrouve dans l'écran des joueurs (US-007) et dans la composition.
+- Après le match, je peux marquer chaque convoqué « Présent » ou « Absent » ; sans marque, il reste « Convoqué ». Les réponses des joueurs eux-mêmes viendront avec les invitations (US-027).
+- L'historique est conservé : la fiche d'un joueur et celle de l'équipe indiquent combien de fois il a été convoqué, présent, absent, titulaire, remplaçant ou non utilisé.
+- « Reprendre depuis un match précédent » (le dernier par défaut, ou un match choisi) est proposé à la création et à la duplication d'un match, et depuis un match sans convocation. Je coche ce que je reprends : la convocation, la formation et les postes, les remplaçants. Rien n'est repris sans que je l'aie coché.
+- Les joueurs archivés, retirés de l'effectif ou marqués « Absent » au match source ne sont pas repris ; la liste de ceux qui sont écartés est affichée.
+- Reprendre ne modifie jamais le match source, et le résultat reste modifiable ensuite.
+- Retirer un convoqué qui a des événements (US-019) demande une confirmation : ses événements ne sont plus comptés tant qu'il n'est pas reconvoqué, et ils reviennent avec lui.
+- Tous les textes existent en trois langues ; écran utilisable sur 320 px, cibles d'au moins 44 px, écriture de droite à gauche.
+
+### US-036 — Générer et gérer la composition de mon équipe
+En tant qu'entraîneur, je veux qu'on me propose une composition pour mon équipe puis l'ajuster à ma guise afin de préparer un match sans équipe B.
+Priorité : S — Taille : M — Dépend de : US-010, US-033, US-035
+Critères d'acceptation :
+- « Proposer une composition » répartit les convoqués entre titulaires, placés sur la formation choisie, et remplaçants, dans le sens de l'US-010. Elle tient compte du poste préféré de chacun, avec un gardien au poste de gardien quand il y en a un, puis du niveau perçu.
+- Un réglage facultatif « Faire tourner » favorise comme titulaires les joueurs qui ont été le moins titulaires sur les derniers matchs de l'équipe.
+- Je peux verrouiller des joueurs à leur place avant de relancer la proposition, et demander « Une autre proposition ».
+- Une proposition ne remplace jamais une composition existante sans confirmation, et la dernière action s'annule (RG-COM-06).
+- J'ajuste ensuite à la main : déplacer un joueur d'un emplacement à l'autre, le passer remplaçant, ordonner les remplaçants, changer la formation, attribuer un poste.
+- Les avertissements non bloquants signalent un poste de gardien vide, un effectif convoqué inférieur au nombre d'emplacements, ou un joueur placé deux fois.
+- Les remplaçants de la composition sont les joueurs proposés pour les remplacements de l'US-019.
+- La composition est enregistrée au fur et à mesure et reste modifiable après le début du match (RG-COM-07).
+- Tous les textes existent en trois langues ; écran utilisable sur 320 px, cibles d'au moins 44 px, écriture de droite à gauche.
+
+### US-037 — Suivre les statistiques de mon équipe
+En tant qu'entraîneur, je veux suivre les résultats de mon équipe et les chiffres de ses joueurs afin de comprendre sa progression.
+Priorité : S — Taille : M — Dépend de : US-014, US-019, US-033, US-034
+Critères d'acceptation :
+- La fiche de l'équipe affiche, pour une période au choix (mois, saison, depuis le début, dates, ou une saison de l'US-038) : matchs joués, victoires, nuls, défaites, buts pour et contre, différence de buts, et la forme récente (les cinq derniers résultats, en lettres et en texte, jamais en couleur seule).
+- Un classement des buteurs et des passeurs de l'équipe, avec les buts contre son camp à part (ils ne sont pas des buts du joueur).
+- Les cartons jaunes et rouges, les remplacements (entrées et sorties) et les buts contre son camp sont comptés par joueur et pour l'équipe.
+- La présence est donnée par joueur : convoqué, présent, absent, joué, d'après l'US-035.
+- Seuls les matchs « Terminés » comptent ; ceux d'une équipe sans joueur convoqué comptent pour le bilan, mais pas pour les chiffres individuels.
+- Tout est calculé à partir des matchs, jamais saisi à la main (RG-STA-01) ; un chiffre à zéro s'affiche à zéro.
+- Les statistiques individuelles de l'US-014 restent disponibles et incluent ces matchs.
+- Tous les textes existent en trois langues ; écran utilisable sur 320 px, cibles d'au moins 44 px, écriture de droite à gauche.
+
+### US-038 — Créer une saison ou une compétition pour mon équipe
+En tant qu'entraîneur, je veux créer une saison ou une compétition pour mon équipe, planifier son calendrier et suivre ses résultats afin de garder la trace d'un championnat, d'une coupe ou d'une année.
+Priorité : S — Taille : L (à livrer en deux lots : 1. saison et bilan, 2. calendrier) — Dépend de : US-033, US-034
+Critères d'acceptation :
+- Je crée une saison ou une compétition avec un nom, un type (saison, championnat, coupe, tournoi ou amical), une équipe, des dates de début et de fin facultatives et une règle de points (victoire 3, nul 1, défaite 0 par défaut, réglable).
+- Un match d'une équipe peut être rattaché à une saison : à sa création, ou après coup depuis sa fiche. Un match appartient à une saison au plus.
+- La fiche de la saison donne son bilan : points, matchs joués, victoires, nuls, défaites, buts pour et contre, différence de buts, et la liste de ses rencontres avec leur résultat.
+- Le calendrier est la liste des rencontres, passées et à venir. J'ajoute une rencontre avec une date, une heure, l'adversaire, domicile, extérieur ou terrain neutre, un lieu, et un libellé facultatif (journée 5, quart de finale). Elle crée un match « Planifié » en mode « Mon équipe contre un adversaire ».
+- Je peux ajouter plusieurs rencontres à la suite, déplacer ou annuler une rencontre, et la retrouver dans la liste des matchs (US-013).
+- L'adversaire se choisit parmi ceux déjà saisis ou se tape librement.
+- Une saison est « En cours » ou « Terminée » ; terminée, elle est affichée en lecture et ses matchs restent modifiables avec un avertissement.
+- La prochaine rencontre d'une saison en cours apparaît sur l'accueil, comme tout match à venir.
+- Un match ou une saison supprimés n'enlèvent rien à l'autre : supprimer une saison détache ses matchs sans les supprimer.
+- Les saisons font partie de la sauvegarde (US-015), dans le même format que les équipes (version 3) ; la fusion se fait par identifiant.
+- Le classement de plusieurs équipes, la génération automatique d'un calendrier et les prolongations ou tirs au but restent dans R4 (US-061 à US-063), qui reprennent cette saison.
+- Tous les textes existent en trois langues ; écran utilisable sur 320 px, cibles d'au moins 44 px, écriture de droite à gauche.
+
+### US-039 — Partager la composition de mon équipe, la saison et le calendrier
+En tant qu'entraîneur, je veux partager la composition de mon équipe, ainsi que le calendrier et les résultats d'une saison, vers WhatsApp ou une autre application afin de tenir mon groupe informé.
+Priorité : S — Taille : M — Dépend de : US-011, US-036, US-038
+Critères d'acceptation :
+- Pour un match d'une seule équipe, la carte de partage (US-011) montre mon équipe seule, avec le nom de l'adversaire, la date, l'heure, le lieu, la formation, les titulaires et les remplaçants. Aucune équipe B vide n'est affichée.
+- Le partage de la composition est de nouveau proposé pour ces matchs (voir US-033) ; il ne contient ni les niveaux perçus (RG-JOU-06) ni les notes.
+- Depuis une saison, je partage son calendrier : les prochaines rencontres (date, adversaire, domicile ou extérieur, lieu), ses derniers résultats, ou les deux, au choix.
+- Chaque partage existe en texte (message prêt pour WhatsApp) et en image, avec aperçu avant envoi, comme à l'US-011 ; à défaut de partage natif, la copie dans le presse-papiers est proposée.
+- Le texte et l'image sont dans la langue de l'appli et respectent le sens de lecture de l'arabe ; les dates suivent le calendrier choisi (grégorien ou hijri).
+- Le partage fonctionne hors ligne ; il ne crée aucun lien public (les liens partageables sont l'objet de l'US-030).
+- Tous les textes existent en trois langues ; écran utilisable sur 320 px, cibles d'au moins 44 px, écriture de droite à gauche.
+
+**Analyse (US-033 à US-039)**
+- *Existant :* un match a toujours deux côtés, mais le modèle les sépare déjà (`MatchSide`, participants rattachés à un côté ou « non assignés ») et tout ce qui compte les joueurs, y compris les événements, les remplacements et les statistiques, est par joueur. Un match d'une seule équipe est donc surtout une question de mode et d'écrans : la composition et les statistiques existent. Les équipes durables de l'US-025 (R1) n'existent pas encore.
+- *Numérotation :* les numéros 020 à 032 sont pris par R1, donc ces sept US reçoivent les premiers numéros libres (033 à 039) bien qu'elles se développent en R0, avant R1. Elles ne dépendent que d'US de numéro inférieur ; l'US-025 reprend l'équipe de l'US-034 et la mentionne (§ 1.1).
+- *Ordre :* 033 d'abord (le mode), puis 034 (l'équipe), 035 (convocation), 036 (composition), 037 (statistiques), 038 (saison) et 039 (partage). Chacune apporte de la valeur seule : après 033, le contournement « équipe B vide » disparaît ; après 034, l'équipe se retrouve d'un match à l'autre.
+- *Modèle :* le mode du match, l'équipe et la saison rattachée sont des champs facultatifs ; l'équipe et la saison sont de nouvelles entités avec les mêmes champs communs (identifiant local conservé à la migration, date de modification, suppression logique). La convocation réutilise les inscriptions au match. Le format de sauvegarde passe à la version 3 ; les versions 1 et 2 restent importables.
+- *Migration R1 :* l'équipe de l'US-034 devient l'équipe du compte à la migration (US-023) ; les rôles, les membres avec compte et les invitations s'y ajoutent (US-025 à US-028). La saison de l'US-038 devient une compétition à plusieurs équipes en R4.
+- *Choix à valider :* (1) plusieurs équipes sur un même appareil sont permises dès R0 (réponse partielle à la question 6 des spécifications sur le mode « club ») ; (2) la présence se note à la main (présent, absent) en attendant les réponses des joueurs de R1 ; (3) un match garde le nom et la couleur de l'équipe tels qu'ils étaient ; (4) la saison de R0 n'a qu'une équipe suivie et ne calcule pas de classement des autres équipes.
+- *Hors périmètre :* joueurs de l'adversaire et leurs statistiques, classement de plusieurs équipes, prolongations et tirs au but, temps de jeu en minutes, numéro de maillot, liens publics partageables, rôles et droits (R1).
+- *Risques :* l'écran de composition d'une équipe seule doit rester lisible sur 320 px ; la proposition de composition ne doit pas donner l'impression d'une vérité (le niveau est perçu, pas mesuré) ; le nombre d'écrans nouveaux est important, d'où le découpage en sept US et en deux lots pour l'US-038.
+
 **Fin de R0 — point de décision :** avant de lancer R1, analyser l'usage réel (matchs créés, retours des testeurs). Les US de R1 peuvent être réordonnées.
 
 ---
@@ -330,7 +475,7 @@ Priorité : M — Taille : M — Dépend de : US-021, US-022
 Critères d'acceptation :
 - Au premier login, l'appli propose de rattacher les données locales au compte.
 - Aucun doublon n'est créé si l'opération est relancée.
-- Les identifiants GUID existants sont conservés.
+- Les identifiants GUID existants sont conservés, ceux des équipes (US-034) et des saisons (US-038) comme les autres.
 - En cas d'échec partiel, les données locales restent intactes.
 
 ### US-024 — Profil complet et rôles contextuels
@@ -343,8 +488,9 @@ Critères d'acceptation :
 
 ### US-025 — Créer et gérer une équipe
 En tant que président d'équipe, je veux créer une équipe, définir ses membres et leurs rôles afin d'organiser plusieurs matchs avec le même groupe.
-Priorité : M — Taille : M — Dépend de : US-021
+Priorité : M — Taille : M — Dépend de : US-021, US-034 (voir § 1.1 pour la numérotation)
 Critères d'acceptation :
+- L'équipe locale créée en R0 (US-034) devient l'équipe du compte à la migration (US-023), avec ses joueurs, ses convocations et ses saisons.
 - Une équipe a un nom, un sport, une couleur et un créateur qui en est président.
 - Les rôles possibles sont président, entraîneur, organisateur, joueur.
 - Un membre peut être un joueur invité (sans compte) ou un utilisateur réel.
@@ -453,7 +599,7 @@ Objectif : donner de la valeur à long terme via les notes, les commentaires et 
 ## 7. Release R4 — Entraînements et compétitions
 
 - **US-060 — Gérer une séance d'entraînement.** Date, lieu, objectifs, convocation, présences, notes. Priorité : S — Taille : M — Dépend de : US-025.
-- **US-061 — Créer une compétition (ligue ou coupe).** Nom, format, règles de points, équipes participantes. Priorité : S — Taille : L.
+- **US-061 — Créer une compétition (ligue ou coupe).** Nom, format, règles de points, équipes participantes. Elle reprend la saison d'une équipe de l'US-038 en l'ouvrant à plusieurs équipes. Priorité : S — Taille : L — Dépend de : US-038.
 - **US-062 — Générer un calendrier.** Championnat aller simple/aller-retour et élimination directe, avec réglage des dates. Priorité : S — Taille : L — Dépend de : US-061.
 - **US-063 — Saisir les résultats et obtenir le classement.** Classement automatique avec règles de départage paramétrables. Priorité : S — Taille : M — Dépend de : US-062.
 - **US-064 — Note et commentaire par compétition.** Priorité : C — Taille : S — Dépend de : US-063.
@@ -487,6 +633,7 @@ Objectif : donner de la valeur à long terme via les notes, les commentaires et 
 | Partage de la composition (US-011) | Les groupes de joueurs vivent dans WhatsApp : c'est le moyen le plus rapide de démontrer la valeur dès R0. |
 | Équilibrage automatique (US-009) | Fonctionnalité visible et amusante dès le MVP, qui incite à renseigner le niveau des joueurs. |
 | Joueur invité lié ensuite à un compte (US-028) | Permet de démarrer sans exiger que chaque joueur crée un compte. |
+| Équipe locale, convocations, composition et saisons (US-033 à US-039) | Un entraîneur ou un président suit sa propre équipe contre des adversaires extérieurs : c'est le cas le plus courant du foot amateur, et il prépare les équipes de R1 et les compétitions de R4. |
 | Rôles contextuels (US-024) | Une même personne est organisatrice d'un match et simple joueuse d'un autre. |
 | Suppression de compte et export de données (US-032) | Obligation RGPD pour des utilisateurs dans l'Union européenne, et condition des boutiques d'applications en R6. |
 | Modération avant les retours entre joueurs (US-058) | Les commentaires sur autrui sont le principal risque de conflit et d'abus. |
@@ -501,3 +648,5 @@ Objectif : donner de la valeur à long terme via les notes, les commentaires et 
 5. **Paiement** : partage de coûts déclaratif suffisant, ou paiement en ligne à terme ?
 6. **Modèle économique** : gratuit au démarrage, puis offre pour clubs et organisateurs ? Cela peut influencer les US de R4 à R6.
 7. **Langue de départ** : *tranché* — français, anglais et arabe dès R0 (US-018), calendrier grégorien ou hijri.
+8. **Plusieurs équipes par appareil** : *proposé* — oui dès R0 (US-034), une équipe principale étant présélectionnée ; à confirmer avec le mode « club » de R1.
+9. **Joueurs de l'adversaire** : faut-il pouvoir enregistrer ceux de l'adversaire (buteurs, cartons) ? Cette version suppose que non : seul le score de l'adversaire est saisi (US-033).

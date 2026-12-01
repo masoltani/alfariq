@@ -1,0 +1,17 @@
+@using AlFariq.Application
+@inject IStringLocalizer<Strings> L
+
+@* Les événements sur la fiche d'un match (US-019) : la liste dans l'ordre du jeu et l'accès à leur saisie. *@
+<div class="card">
+    <h2>@L["Events_Title"]</h2>
+    <MatchEventList Sheet="Sheet" />
+    <div class="actions">
+        <a class="button button--ghost" href="matchs/@Sheet.Match.Id/evenements">
+            @(Sheet.EventList.Count > 0 ? L["Events_Manage"] : L["Events_Add"])
+        </a>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public MatchSheet Sheet { get; set; } = default!;
+}

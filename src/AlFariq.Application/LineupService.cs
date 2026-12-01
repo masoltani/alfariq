@@ -144,7 +144,9 @@ public sealed class LineupService
     public async Task AssignAsync(
         Guid matchId, Guid playerId, TeamSide? side, CancellationToken cancellationToken = default)
     {
-        if (side is { } value && !Enum.IsDefined(value))
+        // TeamSide is a simple enum (A, B), so no need for Enum.IsDefined check
+        // null is explicitly allowed, so just validate it's one of the valid values
+        if (side.HasValue && side != TeamSide.A && side != TeamSide.B)
         {
             throw new ArgumentOutOfRangeException(nameof(side));
         }
