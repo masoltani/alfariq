@@ -63,11 +63,11 @@ public sealed class FormationRatingsTests
     {
         // Arrange
         var formation = FiveASide;
-        var keeper = Candidate(false, new(Keeper, 5));
-        var firstDefender = Candidate(false, new(Defender, 3));
-        var secondDefender = Candidate(false, new(Defender, 3));
-        var versatile = Candidate(false, new(Forward, 5), new(Midfielder, 5));
-        var midfielder = Candidate(false, new(Midfielder, 4), new(Forward, 3));
+        var keeper = Candidate(false, new PlayerPosition(Keeper, 5));
+        var firstDefender = Candidate(false, new PlayerPosition(Defender, 3));
+        var secondDefender = Candidate(false, new PlayerPosition(Defender, 3));
+        var versatile = Candidate(false, new PlayerPosition(Forward, 5), new PlayerPosition(Midfielder, 5));
+        var midfielder = Candidate(false, new PlayerPosition(Midfielder, 4), new PlayerPosition(Forward, 3));
 
         // Act
         var placed = formation.Distribute([versatile, keeper, firstDefender, secondDefender, midfielder]);
@@ -98,7 +98,7 @@ public sealed class FormationRatingsTests
     {
         // Arrange
         var formation = FiveASide;
-        var defenders = new[] { Candidate(false, new(Defender, 4)), Candidate(false, new(Defender, 2)) };
+        var defenders = new[] { Candidate(false, new PlayerPosition(Defender, 4)), Candidate(false, new PlayerPosition(Defender, 2)) };
 
         // Act
         var placed = formation.Distribute(defenders);
@@ -112,8 +112,8 @@ public sealed class FormationRatingsTests
     {
         // Arrange
         var formation = FiveASide;
-        var listedFirst = Candidate(false, new(Forward, 4));
-        var onPitch = Candidate(true, new(Forward, 4));
+        var listedFirst = Candidate(false, new PlayerPosition(Forward, 4));
+        var onPitch = Candidate(true, new PlayerPosition(Forward, 4));
 
         // Act
         var placed = formation.Distribute([listedFirst, onPitch]);
@@ -127,8 +127,8 @@ public sealed class FormationRatingsTests
     {
         // Arrange
         var formation = FiveASide;
-        var first = Candidate(false, new(Forward, 4));
-        var second = Candidate(false, new(Forward, 4));
+        var first = Candidate(false, new PlayerPosition(Forward, 4));
+        var second = Candidate(false, new PlayerPosition(Forward, 4));
 
         // Act
         var placed = formation.Distribute([first, second]);
@@ -144,9 +144,9 @@ public sealed class FormationRatingsTests
         var formation = FiveASide;
         var players = new[]
         {
-            Candidate(false, new(Keeper, 3)), Candidate(true, new(Defender, 3), new(Midfielder, 3)),
-            Candidate(false, new(Defender, 3), new(Midfielder, 3)), Candidate(false, new(Midfielder, 3)),
-            Candidate(true, new(Forward, 3), new(Midfielder, 3)),
+            Candidate(false, new PlayerPosition(Keeper, 3)), Candidate(true, new PlayerPosition(Defender, 3), new PlayerPosition(Midfielder, 3)),
+            Candidate(false, new PlayerPosition(Defender, 3), new PlayerPosition(Midfielder, 3)), Candidate(false, new PlayerPosition(Midfielder, 3)),
+            Candidate(true, new PlayerPosition(Forward, 3), new PlayerPosition(Midfielder, 3)),
         };
 
         // Act
@@ -162,7 +162,7 @@ public sealed class FormationRatingsTests
     {
         // Arrange
         var formation = FiveASide;
-        var keeper = Candidate(false, new(Keeper, 4));
+        var keeper = Candidate(false, new PlayerPosition(Keeper, 4));
         var unrated = Candidate(true);
 
         // Act

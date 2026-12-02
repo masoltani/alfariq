@@ -43,9 +43,9 @@ public sealed class LineupRatingsTests : IDisposable
     {
         // Arrange
         var match = await NewMatchAsync();
-        var versatile = await JoinAsync(match, "Polyvalent", TeamSide.A, new(Forward, 5), new(Midfielder, 5));
-        var midfielder = await JoinAsync(match, "Milieu", TeamSide.A, new(Midfielder, 4), new(Forward, 3));
-        var keeper = await JoinAsync(match, "Gardien", TeamSide.A, new(Keeper, 5));
+        var versatile = await JoinAsync(match, "Polyvalent", TeamSide.A, new PlayerPosition(Forward, 5), new PlayerPosition(Midfielder, 5));
+        var midfielder = await JoinAsync(match, "Milieu", TeamSide.A, new PlayerPosition(Midfielder, 4), new PlayerPosition(Forward, 3));
+        var keeper = await JoinAsync(match, "Gardien", TeamSide.A, new PlayerPosition(Keeper, 5));
 
         // Act
         await Lineups.SetFormationAsync(match, TeamSide.A, "2-1-1");
@@ -62,7 +62,7 @@ public sealed class LineupRatingsTests : IDisposable
     {
         // Arrange
         var match = await NewMatchAsync();
-        var player = await JoinAsync(match, "Défenseur", TeamSide.A, new(Defender, 5));
+        var player = await JoinAsync(match, "Défenseur", TeamSide.A, new PlayerPosition(Defender, 5));
 
         // Act
         await Lineups.SetFormationAsync(match, TeamSide.A, "2-1-1");
@@ -78,7 +78,7 @@ public sealed class LineupRatingsTests : IDisposable
     {
         // Arrange
         var match = await NewMatchAsync();
-        var player = await JoinAsync(match, "Basketteur", TeamSide.A, new("basketball.guard", 5));
+        var player = await JoinAsync(match, "Basketteur", TeamSide.A, new PlayerPosition("basketball.guard", 5));
 
         // Act
         await Lineups.SetFormationAsync(match, TeamSide.A, "2-1-1");
@@ -92,8 +92,8 @@ public sealed class LineupRatingsTests : IDisposable
     {
         // Arrange
         var match = await NewMatchAsync();
-        var home = await JoinAsync(match, "Domicile", TeamSide.A, new(Forward, 4));
-        var away = await JoinAsync(match, "Extérieur", TeamSide.B, new(Forward, 4));
+        var home = await JoinAsync(match, "Domicile", TeamSide.A, new PlayerPosition(Forward, 4));
+        var away = await JoinAsync(match, "Extérieur", TeamSide.B, new PlayerPosition(Forward, 4));
         await Lineups.SetFormationAsync(match, TeamSide.B, "2-1-1");
 
         // Act
