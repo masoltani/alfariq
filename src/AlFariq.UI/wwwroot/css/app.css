@@ -1743,3 +1743,25 @@ ul.field__warning.backup-losses {
 .positions__rating {
   flex: 0 0 auto;
 }
+
+/* US-066 : une formation avec son adéquation et la mention « Recommandée ». */
+.chip--fit {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.125rem 0.5rem;
+  padding-block: 0.25rem;
+}
+
+.chip__fit {
+  font-size: 0.875em;
+  opacity: 0.85;
+}
+
+.chip__badge {
+  padding: 0 0.5rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.75em;
+  font-weight: 600;
+}

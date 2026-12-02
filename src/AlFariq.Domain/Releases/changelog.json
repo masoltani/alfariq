@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.24.0",
+      "date": "2026-12-02",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Sur le terrain, les formations sont classées selon les notes de poste de ton équipe, avec leur adéquation (par exemple « 38 sur 55 »). La meilleure est marquée « Recommandée », et « Choisir la meilleure » l'applique. Chaque équipe a son propre classement.",
+            "en": "On the pitch, formations are ranked by your team's position ratings, with how well they fit (for example \"38 of 55\"). The best one is marked \"Recommended\" and \"Choose the best one\" applies it. Each team has its own ranking.",
+            "ar": "في الملعب تُرتَّب التشكيلات حسب تقييمات مراكز فريقك مع مدى ملاءمتها (مثل «38 من 55»). تُعلَّم الأفضل بعبارة «موصى بها» ويطبّقها زر «اختيار الأفضل». لكل فريق ترتيبه الخاص."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.23.0",
       "date": "2026-12-02",
       "changes": [

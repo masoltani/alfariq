@@ -1,0 +1,570 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index c2288db..0f77845 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.23.0</Version>
++    <Version>0.24.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 2b8e9e1..1c1bbb0 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -478,6 +478,8 @@ Critères d'acceptation :
+ - Le classement n'est qu'un conseil : le niveau perçu, qui sert à équilibrer les équipes (US-009), n'y entre pas.
+ - Tous les textes existent en trois langues ; écran utilisable sur 320 px, cibles d'au moins 44 px, écriture de droite à gauche.
+ 
++**Note (US-066)** : `FormationAdvisor.Rank` évalue chaque formation du format avec `Formation.RatingTotal` (la somme des notes du placement de l'US-049, joueurs hors du terrain compris) et les classe par total décroissant, à égalité dans l'ordre du catalogue ; le maximum est le nombre d'emplacements fois 5. `Recommended` est la première, ou `null` si personne n'a de poste noté (alors l'écran n'affiche aucune adéquation). `FormationRanker.Rank(lineup, side)` (Application) fournit les joueurs d'une équipe, donc un classement par équipe, y compris pour un match d'une seule équipe. L'écran du terrain le calcule à chaque relecture de la composition ; « Choisir la meilleure » appelle `SetFormationAsync` et n'apparaît que si la formation recommandée n'est pas déjà choisie. Le niveau perçu n'entre pas dans le calcul. Dans la liste des joueurs à placer, les mieux notés pour l'emplacement passent en premier.
++
+ **Analyse (US-048, US-049 et US-066)**
+ - *Existant :* un joueur n'a qu'un `PreferredPositionCode`. Le choix d'une formation (`Formation.Distribute`) place d'abord les joueurs sur le poste qu'ils occupent déjà dans le match, pas sur leur poste favori : un joueur jamais placé n'est donc jamais proposé. Les formations sont ordonnées par le catalogue, sans critère de qualité.
+ - *Numérotation :* 048 et 049 sont les premiers numéros libres, puis 066 (les numéros 050 à 065 sont pris par R3 et R4). Ces US se développent en R0, dans l'ordre 048, 049, 066, avant R1 (§ 1.1).
+diff --git a/src/AlFariq.Application/FormationRanker.cs b/src/AlFariq.Application/FormationRanker.cs
+new file mode 100644
+index 0000000..17d44e8
+--- /dev/null
++++ b/src/AlFariq.Application/FormationRanker.cs
+@@ -0,0 +1,29 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Application;
++
++/// <summary>Classement des formations d'une équipe d'un match selon les notes de poste (US-066).</summary>
++public static class FormationRanker
++{
++    /// <summary>
++    /// Évalue chaque formation du format du match avec les joueurs de l'équipe, placés ou non sur le terrain.
++    /// Calculé à chaque appel : il suit donc la composition et les notes.
++    /// </summary>
++    public static FormationRanking Rank(MatchLineup lineup, TeamSide side)
++    {
++        ArgumentNullException.ThrowIfNull(lineup);
++
++        var team = lineup.Team(side);
++        var sport = SportCatalog.Find(lineup.Match.SportCode);
++        var formations = FormationCatalog.For(lineup.Match.SportCode, lineup.Match.PlayersPerSide);
++        var candidates = team.Players
++            .Select(player => new SlotCandidate(
++                player.Id,
++                team.Positions.GetValueOrDefault(player.Id),
++                WasOnPitch: false,
++                LineupService.RatingsFor(player, sport, team.Positions.GetValueOrDefault(player.Id))))
++            .ToList();
++
++        return FormationAdvisor.Rank(formations, candidates);
++    }
++}
+diff --git a/src/AlFariq.Domain/Matches/Formation.cs b/src/AlFariq.Domain/Matches/Formation.cs
+index 02d91a4..36936a7 100644
+--- a/src/AlFariq.Domain/Matches/Formation.cs
++++ b/src/AlFariq.Domain/Matches/Formation.cs
+@@ -113,6 +113,20 @@ public sealed record Formation(string Code, IReadOnlyList<IReadOnlyList<Formatio
+         }
+     }
+ 
++    /// <summary>
++    /// Le total des notes obtenues par le meilleur placement des joueurs (US-066) ; un emplacement non rempli
++    /// compte zéro.
++    /// </summary>
++    public int RatingTotal(IReadOnlyList<SlotCandidate> candidates)
++    {
++        ArgumentNullException.ThrowIfNull(candidates);
++
++        var placed = Distribute(candidates);
++        return candidates
++            .Where(candidate => placed.ContainsKey(candidate.PlayerId))
++            .Sum(candidate => Slots[placed[candidate.PlayerId]].RatingFor(candidate.Ratings ?? []));
++    }
++
+     private static bool IsGoalkeeper(FormationSlot slot) =>
+         slot.PositionCode.EndsWith(".goalkeeper", StringComparison.Ordinal);
+ 
+@@ -217,13 +231,13 @@ public sealed record Formation(string Code, IReadOnlyList<IReadOnlyList<Formatio
+ 
+         return placed;
+ 
+-        void Improve(int row, int mask, long value, int previousMask, int slot)
++        void Improve(int targetRow, int targetMask, long value, int previousMask, int usedSlot)
+         {
+-            if (value > best[row, mask])
++            if (value > best[targetRow, targetMask])
+             {
+-                best[row, mask] = value;
+-                before[row, mask] = previousMask;
+-                took[row, mask] = slot;
++                best[targetRow, targetMask] = value;
++                before[targetRow, targetMask] = previousMask;
++                took[targetRow, targetMask] = usedSlot;
+             }
+         }
+     }
+diff --git a/src/AlFariq.Domain/Matches/FormationAdvisor.cs b/src/AlFariq.Domain/Matches/FormationAdvisor.cs
+new file mode 100644
+index 0000000..b443bf7
+--- /dev/null
++++ b/src/AlFariq.Domain/Matches/FormationAdvisor.cs
+@@ -0,0 +1,39 @@
++namespace AlFariq.Domain;
++
++/// <summary>Ce qu'une formation permet d'obtenir avec les joueurs d'une équipe (US-066).</summary>
++/// <param name="Formation">La formation évaluée.</param>
++/// <param name="Total">Somme des notes obtenues avec le meilleur placement (US-049).</param>
++/// <param name="Max">Somme qu'obtiendrait un joueur noté au maximum à chaque emplacement.</param>
++public sealed record FormationFit(Formation Formation, int Total, int Max);
++
++/// <summary>Les formations d'un format, de la plus adaptée à la moins adaptée.</summary>
++/// <param name="Fits">Les formations classées ; l'ordre du catalogue si aucun poste n'est noté.</param>
++/// <param name="Recommended">La meilleure ; null si aucun joueur n'a de poste noté.</param>
++public sealed record FormationRanking(IReadOnlyList<FormationFit> Fits, FormationFit? Recommended);
++
++/// <summary>Classe les formations d'une équipe selon les notes de poste de ses joueurs (US-066).</summary>
++public static class FormationAdvisor
++{
++    /// <summary>
++    /// Classe les formations par total de notes décroissant ; à total égal, elles gardent l'ordre reçu. Un
++    /// emplacement que personne ne peut tenir compte pour zéro. Le niveau perçu n'entre pas dans le calcul.
++    /// </summary>
++    public static FormationRanking Rank(IReadOnlyList<Formation> formations, IReadOnlyList<SlotCandidate> candidates)
++    {
++        ArgumentNullException.ThrowIfNull(formations);
++        ArgumentNullException.ThrowIfNull(candidates);
++
++        var rated = candidates
++            .Select(candidate => candidate with { Ratings = candidate.Ratings ?? [], WasOnPitch = false })
++            .ToList();
++
++        var fits = formations
++            .Select(formation => new FormationFit(
++                formation, formation.RatingTotal(rated), formation.PlayersPerSide * PlayerPosition.MaxRating))
++            .OrderByDescending(fit => fit.Total)
++            .ToList();
++
++        var hasRatings = rated.Any(candidate => candidate.Ratings!.Count > 0);
++        return new FormationRanking(fits, hasRatings && fits.Count > 0 ? fits[0] : null);
++    }
++}
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index 01b9d7d..8a91baf 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.24.0",
++      "date": "2026-12-02",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Sur le terrain, les formations sont classées selon les notes de poste de ton équipe, avec leur adéquation (par exemple « 38 sur 55 »). La meilleure est marquée « Recommandée », et « Choisir la meilleure » l'applique. Chaque équipe a son propre classement.",
++            "en": "On the pitch, formations are ranked by your team's position ratings, with how well they fit (for example \"38 of 55\"). The best one is marked \"Recommended\" and \"Choose the best one\" applies it. Each team has its own ranking.",
++            "ar": "في الملعب تُرتَّب التشكيلات حسب تقييمات مراكز فريقك مع مدى ملاءمتها (مثل «38 من 55»). تُعلَّم الأفضل بعبارة «موصى بها» ويطبّقها زر «اختيار الأفضل». لكل فريق ترتيبه الخاص."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.23.0",
+       "date": "2026-12-02",
+diff --git a/src/AlFariq.UI/Pages/MatchPitch.razor b/src/AlFariq.UI/Pages/MatchPitch.razor
+index cc3cf77..ab851e0 100644
+--- a/src/AlFariq.UI/Pages/MatchPitch.razor
++++ b/src/AlFariq.UI/Pages/MatchPitch.razor
+@@ -101,20 +101,37 @@
+         {
+             if (formations.Count > 0)
+             {
++                var ranking = RankingOf(_side);
+                 <div class="chips pitch-formations" role="group" aria-label="@L["Pitch_Formation"]">
+                     <button type="button" class="chip" aria-pressed="@(team.Formation is null ? "true" : "false")"
+                             @onclick="() => SetFormationAsync(null)">
+                         @L["Pitch_NoFormation"]
+                     </button>
+-                    @foreach (var choice in formations)
++                    @foreach (var fit in ranking.Fits)
+                     {
+-                        <button @key="choice.Code" type="button" class="chip"
++                        var choice = fit.Formation;
++                        <button @key="choice.Code" type="button" class="chip chip--fit"
+                                 aria-pressed="@(team.Formation?.Code == choice.Code ? "true" : "false")"
+                                 @onclick="() => SetFormationAsync(choice.Code)">
+-                            @(choice.HasGoalkeeper ? choice.Code : L["Pitch_NoKeeper", choice.Code].Value)
++                            <span>@(choice.HasGoalkeeper ? choice.Code : L["Pitch_NoKeeper", choice.Code].Value)</span>
++                            @if (ranking.Recommended is not null)
++                            {
++                                <span class="chip__fit">@L["Pitch_FormationFit", fit.Total, fit.Max]</span>
++                            }
++                            @if (fit == ranking.Recommended)
++                            {
++                                <span class="chip__badge">@L["Pitch_FormationRecommended"]</span>
++                            }
+                         </button>
+                     }
+                 </div>
++                if (ranking.Recommended is { } best && team.Formation?.Code != best.Formation.Code)
++                {
++                    <button type="button" class="button button--small" disabled="@_saving"
++                            @onclick="() => SetFormationAsync(best.Formation.Code)">
++                        @L["Pitch_ChooseBest"]
++                    </button>
++                }
+             }
+             else
+             {
+@@ -205,6 +222,8 @@
+ @code {
+     private readonly ElementReference[] _slotButtons = new ElementReference[Match.MaxPlayersPerSide];
+ 
++    private readonly Dictionary<TeamSide, FormationRanking> _rankings = [];
++
+     private MatchLineup? _lineup;
+     private TeamSide _side = TeamSide.A;
+     private ElementReference _pickerTitle;
+@@ -264,6 +283,7 @@
+         try
+         {
+             _lineup = await Service.GetAsync(Id);
++            _rankings.Clear();
+             _notFound = _lineup is null;
+         }
+         catch (Exception exception)
+@@ -273,6 +293,18 @@
+         }
+     }
+ 
++    /// <summary>Le classement des formations de l'équipe (US-066), recalculé après chaque relecture.</summary>
++    private FormationRanking RankingOf(TeamSide side)
++    {
++        if (!_rankings.TryGetValue(side, out var ranking))
++        {
++            ranking = FormationRanker.Rank(_lineup!, side);
++            _rankings[side] = ranking;
++        }
++
++        return ranking;
++    }
++
+     private string Label(TeamLineup team) => TeamLabels.Name(L, team.Side, team.Name);
+ 
+     private string PositionName(string positionCode) => L[SportLabels.PositionKey(positionCode)];
+@@ -281,9 +313,9 @@
+         ? L["Pitch_SlotFree", PositionName(slot.PositionCode)]
+         : L["Pitch_SlotTaken", PositionName(slot.PositionCode), occupant.Name];
+ 
+-    /// <summary>Les joueurs dont le poste préféré convient à l'emplacement d'abord ; l'ordre reçu ensuite.</summary>
++    /// <summary>Les joueurs les mieux notés pour l'emplacement d'abord ; l'ordre reçu ensuite.</summary>
+     private static List<Player> BestFirst(FormationSlot slot, IEnumerable<Player> players) =>
+-        players.OrderByDescending(player => slot.Affinity(player.PreferredPositionCode)).ToList();
++        players.OrderByDescending(player => slot.RatingFor(player.GetRatedPositions())).ToList();
+ 
+     private string PreferredDetail(Player player)
+     {
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index 173cd88..097b3e5 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -383,6 +383,9 @@
+   <data name="Player_PositionAdd" xml:space="preserve"><value>إضافة مركز</value></data>
+   <data name="Players_PositionRated" xml:space="preserve"><value>{0} ({1}/{2})</value></data>
+   <data name="Players_MorePositions" xml:space="preserve"><value>+{0}</value></data>
++  <data name="Pitch_FormationFit" xml:space="preserve"><value>{0} من {1}</value></data>
++  <data name="Pitch_FormationRecommended" xml:space="preserve"><value>موصى بها</value></data>
++  <data name="Pitch_ChooseBest" xml:space="preserve"><value>اختيار الأفضل</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>المظهر</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>تلقائي</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>فاتح</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index 089caa8..d5ecf7f 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -383,6 +383,9 @@
+   <data name="Player_PositionAdd" xml:space="preserve"><value>Add a position</value></data>
+   <data name="Players_PositionRated" xml:space="preserve"><value>{0} ({1}/{2})</value></data>
+   <data name="Players_MorePositions" xml:space="preserve"><value>+{0}</value></data>
++  <data name="Pitch_FormationFit" xml:space="preserve"><value>{0} of {1}</value></data>
++  <data name="Pitch_FormationRecommended" xml:space="preserve"><value>Recommended</value></data>
++  <data name="Pitch_ChooseBest" xml:space="preserve"><value>Choose the best one</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>Theme</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>Automatic</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>Light</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index 76fa858..29279f0 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -396,6 +396,9 @@
+   <data name="Player_PositionAdd" xml:space="preserve"><value>Ajouter un poste</value></data>
+   <data name="Players_PositionRated" xml:space="preserve"><value>{0} ({1}/{2})</value></data>
+   <data name="Players_MorePositions" xml:space="preserve"><value>+{0}</value></data>
++  <data name="Pitch_FormationFit" xml:space="preserve"><value>{0} sur {1}</value></data>
++  <data name="Pitch_FormationRecommended" xml:space="preserve"><value>Recommandée</value></data>
++  <data name="Pitch_ChooseBest" xml:space="preserve"><value>Choisir la meilleure</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>Thème</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>Automatique</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>Clair</value></data>
+diff --git a/src/AlFariq.UI/wwwroot/css/app.css b/src/AlFariq.UI/wwwroot/css/app.css
+index 009751e..9372517 100644
+--- a/src/AlFariq.UI/wwwroot/css/app.css
++++ b/src/AlFariq.UI/wwwroot/css/app.css
+@@ -1743,3 +1743,25 @@ ul.field__warning.backup-losses {
+ .positions__rating {
+   flex: 0 0 auto;
+ }
++
++/* US-066 : une formation avec son adéquation et la mention « Recommandée ». */
++.chip--fit {
++  display: inline-flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 0.125rem 0.5rem;
++  padding-block: 0.25rem;
++}
++
++.chip__fit {
++  font-size: 0.875em;
++  opacity: 0.85;
++}
++
++.chip__badge {
++  padding: 0 0.5rem;
++  border: 1px solid currentColor;
++  border-radius: 999px;
++  font-size: 0.75em;
++  font-weight: 600;
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/FormationRankingTests.cs b/tests/AlFariq.Client.Core.Tests/FormationRankingTests.cs
+new file mode 100644
+index 0000000..433b595
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/FormationRankingTests.cs
+@@ -0,0 +1,113 @@
++using AlFariq.Application;
++using AlFariq.Domain;
++using AwesomeAssertions;
++using Microsoft.Extensions.DependencyInjection;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>Formations recommandées pour une équipe ou pour deux équipes (US-066).</summary>
++public sealed class FormationRankingTests : IDisposable
++{
++    private const string Keeper = "football.goalkeeper";
++    private const string Defender = "football.defender";
++    private const string Midfielder = "football.midfielder";
++
++    private static readonly MatchInput Evening = new(new DateOnly(2026, 12, 2), new TimeOnly(20, 0), 5);
++
++    private readonly ServiceProvider _app = MatchTestHost.Create(new FakeClock());
++
++    public void Dispose() => _app.Dispose();
++
++    private LineupService Lineups => _app.GetRequiredService<LineupService>();
++
++    private async Task<Guid> NewMatchAsync() => (await _app.GetRequiredService<MatchService>().CreateAsync(Evening)).Id;
++
++    private async Task JoinAsync(Guid match, string name, TeamSide side, params PlayerPosition[] positions)
++    {
++        var player = (await _app.GetRequiredService<SquadService>().AddNewPlayerAsync(match, name)).Id;
++        await _app.GetRequiredService<PlayerService>()
++            .UpdateAsync(player, new PlayerInput(name, positions.FirstOrDefault()?.Code) { Positions = positions });
++        await Lineups.AssignAsync(match, player, side);
++    }
++
++    [Fact]
++    public async Task A_single_team_gets_its_own_ranking_and_the_empty_team_gets_none()
++    {
++        // Arrange
++        var match = await NewMatchAsync();
++        await JoinAsync(match, "Gardien", TeamSide.A, new(Keeper, 5));
++        await JoinAsync(match, "Défenseur 1", TeamSide.A, new(Defender, 5));
++        await JoinAsync(match, "Défenseur 2", TeamSide.A, new(Defender, 5));
++        var lineup = (await Lineups.GetAsync(match))!;
++
++        // Act
++        var teamA = FormationRanker.Rank(lineup, TeamSide.A);
++        var teamB = FormationRanker.Rank(lineup, TeamSide.B);
++
++        // Assert
++        teamA.Recommended!.Formation.Code.Should().Be("2-1-1");
++        teamB.Recommended.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task Each_team_is_ranked_on_its_own_players()
++    {
++        // Arrange
++        var match = await NewMatchAsync();
++        await JoinAsync(match, "Gardien", TeamSide.A, new(Keeper, 5));
++        await JoinAsync(match, "Défenseur 1", TeamSide.A, new(Defender, 5));
++        await JoinAsync(match, "Défenseur 2", TeamSide.A, new(Defender, 5));
++        await JoinAsync(match, "Milieu 1", TeamSide.B, new(Midfielder, 5));
++        await JoinAsync(match, "Milieu 2", TeamSide.B, new(Midfielder, 5));
++        var lineup = (await Lineups.GetAsync(match))!;
++
++        // Act
++        var teamA = FormationRanker.Rank(lineup, TeamSide.A);
++        var teamB = FormationRanker.Rank(lineup, TeamSide.B);
++
++        // Assert
++        teamA.Recommended!.Formation.Code.Should().Be("2-1-1");
++        teamB.Recommended!.Formation.Code.Should().Be("2-2-1");
++    }
++
++    [Fact]
++    public async Task Choosing_the_recommended_formation_places_the_team_and_leaves_the_other_one_alone()
++    {
++        // Arrange
++        var match = await NewMatchAsync();
++        await JoinAsync(match, "Gardien", TeamSide.A, new(Keeper, 5));
++        await JoinAsync(match, "Défenseur", TeamSide.A, new(Defender, 5));
++        await JoinAsync(match, "Milieu", TeamSide.B, new(Midfielder, 5));
++        var recommended = FormationRanker.Rank((await Lineups.GetAsync(match))!, TeamSide.A).Recommended!;
++
++        // Act
++        await Lineups.SetFormationAsync(match, TeamSide.A, recommended.Formation.Code);
++
++        // Assert
++        var lineup = (await Lineups.GetAsync(match))!;
++        lineup.TeamA.Formation!.Code.Should().Be(recommended.Formation.Code);
++        lineup.TeamA.OnPitch.Should().HaveCount(2);
++        lineup.TeamB.Formation.Should().BeNull();
++        lineup.TeamB.OnPitch.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task The_ranking_follows_the_ratings()
++    {
++        // Arrange
++        var match = await NewMatchAsync();
++        await JoinAsync(match, "Milieu 1", TeamSide.A, new(Midfielder, 5));
++        await JoinAsync(match, "Milieu 2", TeamSide.A, new(Midfielder, 5));
++        var before = FormationRanker.Rank((await Lineups.GetAsync(match))!, TeamSide.A).Recommended!;
++        var players = _app.GetRequiredService<PlayerService>();
++        var second = (await players.ListAsync()).Single(player => player.Name == "Milieu 2");
++
++        // Act
++        await players.UpdateAsync(second.Id, new PlayerInput("Milieu 2", Defender) { Positions = [new(Defender, 5)] });
++        var after = FormationRanker.Rank((await Lineups.GetAsync(match))!, TeamSide.A).Recommended!;
++
++        // Assert
++        before.Formation.Code.Should().Be("2-2-1");
++        after.Formation.Code.Should().NotBe(before.Formation.Code);
++    }
++}
+diff --git a/tests/AlFariq.Domain.Tests/FormationAdvisorTests.cs b/tests/AlFariq.Domain.Tests/FormationAdvisorTests.cs
+new file mode 100644
+index 0000000..a8850ae
+--- /dev/null
++++ b/tests/AlFariq.Domain.Tests/FormationAdvisorTests.cs
+@@ -0,0 +1,106 @@
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++
++namespace AlFariq.Domain.Tests;
++
++/// <summary>Classement des formations selon les notes (US-066).</summary>
++public sealed class FormationAdvisorTests
++{
++    private const string Keeper = "football.goalkeeper";
++    private const string Defender = "football.defender";
++    private const string Midfielder = "football.midfielder";
++
++    private readonly Fixture _fixture = new();
++
++    private static IReadOnlyList<Formation> FiveASide => FormationCatalog.For("football", 5);
++
++    private SlotCandidate Candidate(params PlayerPosition[] ratings) =>
++        new(_fixture.Create<Guid>(), null, false, ratings);
++
++    [Fact]
++    public void Without_any_rated_position_nothing_is_recommended_and_the_catalogue_order_stays()
++    {
++        // Arrange
++        var team = new[] { Candidate(), Candidate() };
++
++        // Act
++        var ranking = FormationAdvisor.Rank(FiveASide, team);
++
++        // Assert
++        ranking.Recommended.Should().BeNull();
++        ranking.Fits.Select(fit => fit.Formation.Code).Should().Equal(FiveASide.Select(formation => formation.Code));
++    }
++
++    [Fact]
++    public void The_formation_with_the_best_total_comes_first_and_is_recommended()
++    {
++        // Arrange
++        var team = new[] { Candidate(new(Keeper, 5)), Candidate(new(Defender, 5)), Candidate(new(Defender, 5)) };
++
++        // Act
++        var ranking = FormationAdvisor.Rank(FiveASide, team);
++
++        // Assert
++        ranking.Recommended!.Formation.Code.Should().Be("2-1-1");
++        ranking.Recommended.Total.Should().Be(15);
++        ranking.Recommended.Max.Should().Be(5 * PlayerPosition.MaxRating);
++        ranking.Fits.Should().BeInDescendingOrder(fit => fit.Total);
++    }
++
++    [Fact]
++    public void Slots_nobody_can_fill_count_for_zero()
++    {
++        // Arrange
++        var team = new[] { Candidate(new(Defender, 5)), Candidate(new(Defender, 5)) };
++
++        // Act
++        var ranking = FormationAdvisor.Rank(FiveASide, team);
++
++        // Assert
++        ranking.Fits.Single(fit => fit.Formation.Code == "1-2-1").Total.Should().Be(5);
++        ranking.Fits.Single(fit => fit.Formation.Code == "2-1-1").Total.Should().Be(10);
++    }
++
++    [Fact]
++    public void Formations_with_the_same_total_keep_the_catalogue_order()
++    {
++        // Arrange
++        var team = new[] { Candidate(new(Defender, 5)), Candidate(new(Defender, 5)) };
++
++        // Act
++        var ranking = FormationAdvisor.Rank(FiveASide, team);
++
++        // Assert
++        ranking.Fits.Select(fit => fit.Formation.Code).Should().Equal("2-1-1", "2-2-1", "1-2-1");
++    }
++
++    [Fact]
++    public void A_neighbour_position_counts_one_point_less()
++    {
++        // Arrange
++        var team = new[] { Candidate(new(Midfielder, 5)), Candidate(new(Midfielder, 5)) };
++
++        // Act
++        var ranking = FormationAdvisor.Rank(FiveASide, team);
++
++        // Assert
++        ranking.Fits.Single(fit => fit.Formation.Code == "1-2-1").Total.Should().Be(8);
++        ranking.Fits.Single(fit => fit.Formation.Code == "2-2-1").Total.Should().Be(10);
++        ranking.Recommended!.Formation.Code.Should().Be("2-2-1");
++    }
++
++    [Fact]
++    public void The_total_is_the_sum_of_the_ratings_of_the_placement()
++    {
++        // Arrange
++        var formation = FormationCatalog.Find("football", 11, "4-4-2")!;
++        var team = new[] { Candidate(new(Keeper, 4)), Candidate(new("football.striker", 3)) };
++
++        // Act
++        var total = formation.RatingTotal(team);
++
++        // Assert
++        total.Should().Be(7);
++    }
++}

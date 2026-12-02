@@ -1,4 +1,4 @@
-namespace AlFariq.Domain;
+namespace AlFariq.Domain.Players;
 
 /// <summary>Un poste favori d'un joueur avec la note qu'il s'y donne (US-048).</summary>
 public sealed class PlayerPosition

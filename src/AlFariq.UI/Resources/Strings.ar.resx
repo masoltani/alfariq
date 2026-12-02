@@ -383,6 +383,9 @@
   <data name="Player_PositionAdd" xml:space="preserve"><value>إضافة مركز</value></data>
   <data name="Players_PositionRated" xml:space="preserve"><value>{0} ({1}/{2})</value></data>
   <data name="Players_MorePositions" xml:space="preserve"><value>+{0}</value></data>
+  <data name="Pitch_FormationFit" xml:space="preserve"><value>{0} من {1}</value></data>
+  <data name="Pitch_FormationRecommended" xml:space="preserve"><value>موصى بها</value></data>
+  <data name="Pitch_ChooseBest" xml:space="preserve"><value>اختيار الأفضل</value></data>
   <data name="Theme_Label" xml:space="preserve"><value>المظهر</value></data>
   <data name="Theme_Auto" xml:space="preserve"><value>تلقائي</value></data>
   <data name="Theme_Light" xml:space="preserve"><value>فاتح</value></data>

@@ -478,6 +478,8 @@ Critères d'acceptation :
 - Le classement n'est qu'un conseil : le niveau perçu, qui sert à équilibrer les équipes (US-009), n'y entre pas.
 - Tous les textes existent en trois langues ; écran utilisable sur 320 px, cibles d'au moins 44 px, écriture de droite à gauche.
 
+**Note (US-066)** : `FormationAdvisor.Rank` évalue chaque formation du format avec `Formation.RatingTotal` (la somme des notes du placement de l'US-049, joueurs hors du terrain compris) et les classe par total décroissant, à égalité dans l'ordre du catalogue ; le maximum est le nombre d'emplacements fois 5. `Recommended` est la première, ou `null` si personne n'a de poste noté (alors l'écran n'affiche aucune adéquation). `FormationRanker.Rank(lineup, side)` (Application) fournit les joueurs d'une équipe, donc un classement par équipe, y compris pour un match d'une seule équipe. L'écran du terrain le calcule à chaque relecture de la composition ; « Choisir la meilleure » appelle `SetFormationAsync` et n'apparaît que si la formation recommandée n'est pas déjà choisie. Le niveau perçu n'entre pas dans le calcul. Dans la liste des joueurs à placer, les mieux notés pour l'emplacement passent en premier.
+
 **Analyse (US-048, US-049 et US-066)**
 - *Existant :* un joueur n'a qu'un `PreferredPositionCode`. Le choix d'une formation (`Formation.Distribute`) place d'abord les joueurs sur le poste qu'ils occupent déjà dans le match, pas sur leur poste favori : un joueur jamais placé n'est donc jamais proposé. Les formations sont ordonnées par le catalogue, sans critère de qualité.
 - *Numérotation :* 048 et 049 sont les premiers numéros libres, puis 066 (les numéros 050 à 065 sont pris par R3 et R4). Ces US se développent en R0, dans l'ordre 048, 049, 066, avant R1 (§ 1.1).

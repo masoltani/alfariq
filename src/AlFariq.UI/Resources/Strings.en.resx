@@ -383,6 +383,9 @@
   <data name="Player_PositionAdd" xml:space="preserve"><value>Add a position</value></data>
   <data name="Players_PositionRated" xml:space="preserve"><value>{0} ({1}/{2})</value></data>
   <data name="Players_MorePositions" xml:space="preserve"><value>+{0}</value></data>
+  <data name="Pitch_FormationFit" xml:space="preserve"><value>{0} of {1}</value></data>
+  <data name="Pitch_FormationRecommended" xml:space="preserve"><value>Recommended</value></data>
+  <data name="Pitch_ChooseBest" xml:space="preserve"><value>Choose the best one</value></data>
   <data name="Theme_Label" xml:space="preserve"><value>Theme</value></data>
   <data name="Theme_Auto" xml:space="preserve"><value>Automatic</value></data>
   <data name="Theme_Light" xml:space="preserve"><value>Light</value></data>

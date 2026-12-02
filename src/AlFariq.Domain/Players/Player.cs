@@ -1,3 +1,5 @@
+using AlFariq.Domain.Players;
+
 namespace AlFariq.Domain;
 
 /// <summary>Joueur du répertoire (US-005).</summary>

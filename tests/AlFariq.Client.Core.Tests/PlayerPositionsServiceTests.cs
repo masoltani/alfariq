@@ -1,5 +1,7 @@
 using AlFariq.Application;
 using AlFariq.Domain;
+using AlFariq.Domain.Players;
+
 using AutoFixture;
 using AwesomeAssertions;
 using Microsoft.Extensions.DependencyInjection;

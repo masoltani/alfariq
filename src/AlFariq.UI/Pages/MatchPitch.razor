@@ -101,20 +101,37 @@
         {
             if (formations.Count > 0)
             {
+                var ranking = RankingOf(_side);
                 <div class="chips pitch-formations" role="group" aria-label="@L["Pitch_Formation"]">
                     <button type="button" class="chip" aria-pressed="@(team.Formation is null ? "true" : "false")"
                             @onclick="() => SetFormationAsync(null)">
                         @L["Pitch_NoFormation"]
                     </button>
-                    @foreach (var choice in formations)
+                    @foreach (var fit in ranking.Fits)
                     {
-                        <button @key="choice.Code" type="button" class="chip"
+                        var choice = fit.Formation;
+                        <button @key="choice.Code" type="button" class="chip chip--fit"
                                 aria-pressed="@(team.Formation?.Code == choice.Code ? "true" : "false")"
                                 @onclick="() => SetFormationAsync(choice.Code)">
-                            @(choice.HasGoalkeeper ? choice.Code : L["Pitch_NoKeeper", choice.Code].Value)
+                            <span>@(choice.HasGoalkeeper ? choice.Code : L["Pitch_NoKeeper", choice.Code].Value)</span>
+                            @if (ranking.Recommended is not null)
+                            {
+                                <span class="chip__fit">@L["Pitch_FormationFit", fit.Total, fit.Max]</span>
+                            }
+                            @if (fit == ranking.Recommended)
+                            {
+                                <span class="chip__badge">@L["Pitch_FormationRecommended"]</span>
+                            }
                         </button>
                     }
                 </div>
+                if (ranking.Recommended is { } best && team.Formation?.Code != best.Formation.Code)
+                {
+                    <button type="button" class="button button--small" disabled="@_saving"
+                            @onclick="() => SetFormationAsync(best.Formation.Code)">
+                        @L["Pitch_ChooseBest"]
+                    </button>
+                }
             }
             else
             {
@@ -205,6 +222,8 @@
 @code {
     private readonly ElementReference[] _slotButtons = new ElementReference[Match.MaxPlayersPerSide];
 
+    private readonly Dictionary<TeamSide, FormationRanking> _rankings = [];
+
     private MatchLineup? _lineup;
     private TeamSide _side = TeamSide.A;
     private ElementReference _pickerTitle;
@@ -264,6 +283,7 @@
         try
         {
             _lineup = await Service.GetAsync(Id);
+            _rankings.Clear();
             _notFound = _lineup is null;
         }
         catch (Exception exception)
@@ -271,6 +291,18 @@
             Console.Error.WriteLine(exception);
             _loadFailed = true;
         }
+    }
+
+    /// <summary>Le classement des formations de l'équipe (US-066), recalculé après chaque relecture.</summary>
+    private FormationRanking RankingOf(TeamSide side)
+    {
+        if (!_rankings.TryGetValue(side, out var ranking))
+        {
+            ranking = FormationRanker.Rank(_lineup!, side);
+            _rankings[side] = ranking;
+        }
+
+        return ranking;
     }
 
     private string Label(TeamLineup team) => TeamLabels.Name(L, team.Side, team.Name);
@@ -281,9 +313,9 @@
         ? L["Pitch_SlotFree", PositionName(slot.PositionCode)]
         : L["Pitch_SlotTaken", PositionName(slot.PositionCode), occupant.Name];
 
-    /// <summary>Les joueurs dont le poste préféré convient à l'emplacement d'abord ; l'ordre reçu ensuite.</summary>
+    /// <summary>Les joueurs les mieux notés pour l'emplacement d'abord ; l'ordre reçu ensuite.</summary>
     private static List<Player> BestFirst(FormationSlot slot, IEnumerable<Player> players) =>
-        players.OrderByDescending(player => slot.Affinity(player.PreferredPositionCode)).ToList();
+        players.OrderByDescending(player => slot.RatingFor(player.GetRatedPositions())).ToList();
 
     private string PreferredDetail(Player player)
     {

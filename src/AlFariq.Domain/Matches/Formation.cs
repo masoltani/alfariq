@@ -1,3 +1,5 @@
+using AlFariq.Domain.Players;
+
 namespace AlFariq.Domain;
 
 /// <summary>Un emplacement du terrain.</summary>
@@ -113,6 +115,20 @@ public sealed record Formation(string Code, IReadOnlyList<IReadOnlyList<Formatio
         }
     }
 
+    /// <summary>
+    /// Le total des notes obtenues par le meilleur placement des joueurs (US-066) ; un emplacement non rempli
+    /// compte zéro.
+    /// </summary>
+    public int RatingTotal(IReadOnlyList<SlotCandidate> candidates)
+    {
+        ArgumentNullException.ThrowIfNull(candidates);
+
+        var placed = Distribute(candidates);
+        return candidates
+            .Where(candidate => placed.ContainsKey(candidate.PlayerId))
+            .Sum(candidate => Slots[placed[candidate.PlayerId]].RatingFor(candidate.Ratings ?? []));
+    }
+
     private static bool IsGoalkeeper(FormationSlot slot) =>
         slot.PositionCode.EndsWith(".goalkeeper", StringComparison.Ordinal);
 
@@ -217,13 +233,13 @@ public sealed record Formation(string Code, IReadOnlyList<IReadOnlyList<Formatio
 
         return placed;
 
-        void Improve(int row, int mask, long value, int previousMask, int slot)
+        void Improve(int targetRow, int targetMask, long value, int previousMask, int usedSlot)
         {
-            if (value > best[row, mask])
+            if (value > best[targetRow, targetMask])
             {
-                best[row, mask] = value;
-                before[row, mask] = previousMask;
-                took[row, mask] = slot;
+                best[targetRow, targetMask] = value;
+                before[targetRow, targetMask] = previousMask;
+                took[targetRow, targetMask] = usedSlot;
             }
         }
     }
