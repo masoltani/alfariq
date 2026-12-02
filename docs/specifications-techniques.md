@@ -231,7 +231,7 @@ erDiagram
 |---|---|---|
 | `sport` | code, nom, joueurs par côté par défaut | R0 |
 | `profile` | user_id (compte), nom affiché, sport par défaut, poste préféré, bio, visibilité, niveau de validation | R0 (local) / R1 |
-| `player` | propriétaire, profil lié (nullable), nom, poste préféré, niveau perçu, archivé | R0 |
+| `player` | propriétaire, profil lié (nullable), nom, postes favoris (liste ordonnée : code, note de 1 à 5 ; le premier est le principal), poste principal (copie), niveau perçu, archivé | R0 |
 | `position` | sport, code, nom, zone (gardien, défense, milieu, attaque) | R0 |
 | `match` | sport, organisateur, date et heure, durée, format, lieu (texte), terrain (nullable), statut, visibilité, capacité, mode (deux équipes ou une seule), saison (nullable), domicile ou extérieur, libellé de la rencontre, compétition (nullable), notes, chronomètre (démarrage, pauses, arrêt ; nullable) | R0 |
 | `match_side` | match, libellé (A/B), nom, couleur, équipe (nullable), formation, score | R0 |
@@ -321,7 +321,7 @@ erDiagram
 ### 9.1 Stratégie de tests
 | Niveau | Outils conseillés | Cibles |
 |---|---|---|
-| Unitaires | xUnit, FluentAssertions | Domaine (équilibrage, statistiques, classement), règles de gestion |
+| Unitaires | xUnit, AwesomeAssertions, AutoFixture | Domaine (équilibrage, statistiques, classement), règles de gestion |
 | Composants | bUnit | Pages et composants de l'interface |
 | Intégration | `WebApplicationFactory`, base PostgreSQL de test (conteneur) | API, autorisations, migrations, synchronisation |
 | Bout en bout | Playwright | Parcours critiques, **dont les scénarios hors ligne** (coupure réseau simulée) |
@@ -332,6 +332,7 @@ erDiagram
 
 ### 9.2 Conventions
 - `.editorconfig`, analyseurs Roslyn et nullabilité activés ; avertissements traités comme des erreurs en CI.
+- Tests unitaires : chaque test se découpe en `// Arrange`, `// Act` et `// Assert`, avec AwesomeAssertions (`.Should()`, fork libre de FluentAssertions, dont les versions 8 et suivantes sont payantes pour un usage commercial) et AutoFixture (`AutoData`, `InlineAutoData`) pour les valeurs qui ne comptent pas dans le test. Les valeurs qui comptent sont écrites en clair.
 - Revue de code par soi-même via requête de fusion (checklist), même en solo.
 - Commits conventionnels ; versionnement sémantique ; journal des changements (voir `docs/adr/0003-versionnement-et-journal-des-changements.md`).
 - Décisions d'architecture consignées dans un dossier `docs/adr/` (une page par décision).

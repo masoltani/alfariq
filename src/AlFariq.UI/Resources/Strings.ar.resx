@@ -281,7 +281,6 @@
   <data name="Player_Name" xml:space="preserve"><value>الاسم الأول أو اللقب</value></data>
   <data name="Player_NameRequired" xml:space="preserve"><value>أدخل اسمًا أول أو لقبًا.</value></data>
   <data name="Player_Duplicate" xml:space="preserve"><value>يوجد لاعب بهذا الاسم. يمكنك مع ذلك حفظه.</value></data>
-  <data name="Player_Position" xml:space="preserve"><value>المركز المفضل ({0}، اختياري)</value></data>
   <data name="Player_Level" xml:space="preserve"><value>المستوى المقدَّر، من {0} إلى {1} (اختياري)</value></data>
   <data name="Player_NoLevel" xml:space="preserve"><value>غير محدد</value></data>
   <data name="Player_LevelHint" xml:space="preserve"><value>1 = مبتدئ، 5 = قوي جدًا.</value></data>
@@ -372,6 +371,18 @@
   <data name="Events_MinuteMore" xml:space="preserve"><value>الدقيقة، أكثر بواحدة</value></data>
   <data name="Events_MinuteFromClock" xml:space="preserve"><value>الدقيقة مقترحة من المؤقت: غيّرها أو امسحها عند الحاجة.</value></data>
   <data name="Events_MinuteUseClock" xml:space="preserve"><value>استخدام دقيقة المؤقت</value></data>
+  <data name="Player_PositionsLegend" xml:space="preserve"><value>المراكز المفضلة ({0}، اختياري)</value></data>
+  <data name="Player_PositionsHint" xml:space="preserve"><value>حتى {0} مراكز، بتقييم من {1} (مقبول) إلى {2} (المركز المثالي). الأول هو المركز الرئيسي.</value></data>
+  <data name="Player_PositionSelect" xml:space="preserve"><value>المركز {0}</value></data>
+  <data name="Player_PositionRating" xml:space="preserve"><value>تقييم المركز {0}</value></data>
+  <data name="Player_PositionMain" xml:space="preserve"><value>رئيسي</value></data>
+  <data name="Player_PositionMakeMain" xml:space="preserve"><value>اجعله رئيسيًا</value></data>
+  <data name="Player_PositionMakeMainLabel" xml:space="preserve"><value>اجعل مركز {0} رئيسيًا</value></data>
+  <data name="Player_PositionRemove" xml:space="preserve"><value>إزالة</value></data>
+  <data name="Player_PositionRemoveLabel" xml:space="preserve"><value>إزالة مركز {0}</value></data>
+  <data name="Player_PositionAdd" xml:space="preserve"><value>إضافة مركز</value></data>
+  <data name="Players_PositionRated" xml:space="preserve"><value>{0} ({1}/{2})</value></data>
+  <data name="Players_MorePositions" xml:space="preserve"><value>+{0}</value></data>
   <data name="Theme_Label" xml:space="preserve"><value>المظهر</value></data>
   <data name="Theme_Auto" xml:space="preserve"><value>تلقائي</value></data>
   <data name="Theme_Light" xml:space="preserve"><value>فاتح</value></data>

@@ -9,7 +9,7 @@ Statut : brouillon à valider
 
 ### 1.1 Principes de découpage
 
-- Les user stories (US) sont **numérotées et classées dans l'ordre de développement prévu**. Une US ne dépend que d'US de numéro inférieur (sauf mention contraire). Exception : les US-033 à US-039 (équipe, convocations, saisons) ont reçu les premiers numéros libres mais se développent en R0, avant R1 ; l'US-025 en dépend.
+- Les user stories (US) sont **numérotées et classées dans l'ordre de développement prévu**. Une US ne dépend que d'US de numéro inférieur (sauf mention contraire). Exception : les US-033 à US-039 (équipe, convocations, saisons) puis les US-048, US-049 et US-066 (postes notés et formations) ont reçu les premiers numéros libres mais se développent en R0, avant R1 ; l'US-025 dépend des premières.
 - Le développement avance par **releases (R0 à R6)**. Chaque release est utilisable seule et apporte de la valeur.
 - **R0 est un MVP 100 % hors ligne** : aucun compte, aucun serveur, les données restent sur l'appareil. Il permet de tester l'utilité réelle du produit auprès de vrais utilisateurs sans dépendre de l'infrastructure.
 - **R1 ajoute les comptes, la synchronisation et les invitations de joueurs réels** : c'est le vrai début du côté « social » de l'appli.
@@ -54,7 +54,7 @@ Les rôles ne sont pas des types de compte fixes mais des **rôles contextuels**
 
 | Release | Thème | Contenu principal | Connexion requise |
 |---|---|---|---|
-| **R0** | MVP hors ligne « Match entre potes » | Joueurs, match, équipes, score, historique, stats simples, partage WhatsApp, sauvegarde, langues (français, anglais, arabe), cartons, remplacements, buts contre son camp et chronomètre facultatif, match d'une seule équipe, équipe locale avec convocations, composition, statistiques, saison et calendrier (US-033 à US-039) | Non |
+| **R0** | MVP hors ligne « Match entre potes » | Joueurs, match, équipes, score, historique, stats simples, partage WhatsApp, sauvegarde, langues (français, anglais, arabe), cartons, remplacements, buts contre son camp et chronomètre facultatif, match d'une seule équipe, équipe locale avec convocations, composition, statistiques, saison et calendrier (US-033 à US-039), postes favoris notés, attribution automatique et formations recommandées (US-048, US-049, US-066) | Non |
 | **R1** | Comptes et invitations | Compte, synchronisation, équipes, invitations, RSVP, liste d'attente, remplaçants | Oui (avec repli hors ligne) |
 | **R2** | Organisation | Terrains, réservations, matchs privés/publics, rappels | Oui |
 | **R3** | Évaluations et retours | Postes, compétences, notes et commentaires, retours entre joueurs | Oui |
@@ -431,6 +431,61 @@ Critères d'acceptation :
 - *Hors périmètre :* joueurs de l'adversaire et leurs statistiques, classement de plusieurs équipes, prolongations et tirs au but, temps de jeu en minutes, numéro de maillot, liens publics partageables, rôles et droits (R1).
 - *Risques :* l'écran de composition d'une équipe seule doit rester lisible sur 320 px ; la proposition de composition ne doit pas donner l'impression d'une vérité (le niveau est perçu, pas mesuré) ; le nombre d'écrans nouveaux est important, d'où le découpage en sept US et en deux lots pour l'US-038.
 
+### US-048 — Plusieurs postes favoris avec une note par poste
+En tant qu'organisateur, je veux indiquer plusieurs postes favoris pour un joueur, avec une note pour chacun, afin de savoir où il est le meilleur.
+Priorité : M — Taille : M — Dépend de : US-005, US-010
+Critères d'acceptation :
+- Sur la fiche d'un joueur, j'ajoute jusqu'à cinq postes favoris, chacun avec une note de 1 à 5 (3 par défaut). Un même poste ne peut figurer qu'une fois.
+- L'un des postes est le **poste principal** : c'est celui que montrent les listes et les sélections. Le premier poste ajouté l'est d'office ; je peux en désigner un autre, et supprimer un poste.
+- Les postes proposés sont ceux des sports du catalogue (US-010) ; les variantes (arrière gauche, milieu offensif...) ont leur propre note.
+- La note d'un poste est la mienne, privée comme le niveau perçu (RG-JOU-06) : elle n'est jamais partagée ni affichée sur une carte de composition (US-011).
+- Les joueurs enregistrés avec un seul poste préféré (avant cette US) gardent ce poste, noté 3, comme poste principal ; rien n'est à ressaisir.
+- La liste des joueurs et la fiche d'un joueur affichent le poste principal avec sa note, et les autres postes ; chaque poste est dit en toutes lettres, avec sa note en chiffres (jamais la couleur seule).
+- Le profil (US-004) garde un seul poste préféré : modifié, il devient le poste principal de ma fiche de joueur, et ses autres postes sont conservés.
+- Les postes et leurs notes font partie de la sauvegarde (US-015), sans changer sa version : un fichier plus ancien s'importe avec ses postes uniques. La fusion se fait par joueur, la modification la plus récente l'emportant.
+- L'équilibrage des équipes (US-009) continue de se fonder sur le poste principal et le niveau perçu.
+- Tous les textes existent en français, en anglais et en arabe ; l'écran est utilisable sur 320 px, avec des cibles d'au moins 44 px, et en écriture de droite à gauche.
+
+**Note (US-048)** : `Player.Positions` est une liste ordonnée de `PlayerPosition` (code, note 1 à 5, 3 par défaut), au plus 5, sans doublon ; le premier est le poste principal et `Player.PreferredPositionCode` en est toujours le reflet, ce qui laisse intacts l'équilibrage, les listes et les sauvegardes. Un joueur enregistré avant cette US n'a pas de liste : `GetRatedPositions()` renvoie son poste unique noté 3, sans migration. `PlayerInput.Positions` porte la saisie (sans elle, l'ancien poste unique garde la note actuelle s'il ne change pas). Pour « moi », le poste principal vient du profil (`Player.MakeMainPosition`, qui garde la liste saisie) ; l'écran de la fiche verrouille cette ligne et permet d'ajouter d'autres postes. Les tests nouveaux suivent le plan Arrange / Act / Assert, avec AutoFixture et AwesomeAssertions. Reste à faire : attribution automatique (US-049) et formations recommandées (US-066).
+
+### US-049 — Attribution automatique des postes selon les notes
+En tant qu'organisateur, je veux que l'attribution automatique des postes tienne compte de la note de chaque joueur pour chaque poste afin de placer chacun là où il est le meilleur.
+Priorité : M — Taille : M — Dépend de : US-010, US-048
+Critères d'acceptation :
+- Quand je choisis une formation pour une équipe, les joueurs sont placés de façon à obtenir la **plus grande somme de notes** sur l'ensemble des emplacements, et non joueur après joueur.
+- Un joueur convient à un emplacement par sa note pour le poste exact, ou, à défaut, par sa note pour le même poste général diminuée d'un point (un défenseur noté 5 vaut 4 comme arrière gauche), sans descendre sous 1. Un poste sans rapport n'apporte rien.
+- Personne n'est placé gardien sans avoir le poste de gardien parmi ses postes favoris. Un emplacement qui ne convient à personne reste libre.
+- À somme de notes égale, les joueurs déjà sur le terrain gardent leur place, puis l'ordre de la liste départage ; le résultat est le même à chaque fois pour les mêmes données.
+- Un joueur sans poste favori n'est pas placé, sauf s'il était déjà sur le terrain : il garde alors une place libre qui n'est pas celle du gardien, comme avant.
+- Les postes sont pris dans les sports du match : un poste d'un autre sport est ignoré.
+- La composition obtenue reste une proposition : on la modifie comme à l'US-010, et le choix d'une formation ne s'applique qu'à l'équipe concernée.
+- Aucune note n'est modifiée par l'attribution ; le poste de chaque joueur placé devient celui de son emplacement, comme aujourd'hui.
+- Tous les textes existent en trois langues ; écran utilisable sur 320 px, cibles d'au moins 44 px, écriture de droite à gauche.
+
+### US-066 — Formations recommandées selon les notes
+En tant qu'organisateur ou entraîneur, je veux que les formations proposées (4-4-2, 4-3-3...) soient classées selon les meilleures notes qu'elles permettent d'obtenir afin de choisir celle qui met mon équipe en valeur.
+Priorité : S — Taille : M — Dépend de : US-049
+Critères d'acceptation :
+- Pour une équipe, chaque formation du format est évaluée avec l'attribution de l'US-049 : le total des notes obtenues, comparé au total que donnerait un joueur parfaitement noté à chaque emplacement.
+- Les formations sont présentées dans l'ordre de ce total, avec leur adéquation en toutes lettres (par exemple « 38 sur 55 ») ; la meilleure porte la mention « Recommandée ». À total égal, elles gardent l'ordre du catalogue.
+- Un bouton « Choisir la meilleure » applique la formation recommandée et place les joueurs. Rien n'est appliqué sans geste de l'organisateur.
+- Les emplacements que l'équipe ne peut pas remplir comptent pour zéro : une formation qui demande plus de défenseurs que l'équipe n'en a est donc moins bien classée.
+- Avec deux équipes, chaque équipe a son propre classement, calculé sur ses joueurs ; avec une seule équipe (US-033), le classement n'existe que pour elle. Choisir ou changer la formation d'une équipe ne modifie jamais l'autre.
+- Le classement se met à jour quand la composition de l'équipe ou les notes changent.
+- Sans aucun poste noté dans l'équipe, aucune formation n'est recommandée ; les formations s'affichent dans l'ordre du catalogue, comme avant.
+- Le classement n'est qu'un conseil : le niveau perçu, qui sert à équilibrer les équipes (US-009), n'y entre pas.
+- Tous les textes existent en trois langues ; écran utilisable sur 320 px, cibles d'au moins 44 px, écriture de droite à gauche.
+
+**Analyse (US-048, US-049 et US-066)**
+- *Existant :* un joueur n'a qu'un `PreferredPositionCode`. Le choix d'une formation (`Formation.Distribute`) place d'abord les joueurs sur le poste qu'ils occupent déjà dans le match, pas sur leur poste favori : un joueur jamais placé n'est donc jamais proposé. Les formations sont ordonnées par le catalogue, sans critère de qualité.
+- *Numérotation :* 048 et 049 sont les premiers numéros libres, puis 066 (les numéros 050 à 065 sont pris par R3 et R4). Ces US se développent en R0, dans l'ordre 048, 049, 066, avant R1 (§ 1.1).
+- *Rapport avec R3 :* l'US-048 apporte en R0 les postes multiples d'un joueur, avec la note qu'**il leur donne lui-même, l'organisateur** (privée, locale). L'US-050 ne garde que le catalogue personnalisable par équipe ; l'US-051 (évaluations avec auteur et commentaire) et l'US-059 (équilibrage par les évaluations reçues) pourront alimenter ou remplacer ces notes plus tard.
+- *Modèle :* une liste ordonnée de postes notés sur le joueur ; le poste principal est le premier, et reste copié dans `PreferredPositionCode`, que le reste du code et les anciennes sauvegardes continuent de lire. Pas de migration : un joueur sans liste reprend son poste unique avec la note 3.
+- *Algorithme :* l'attribution est un problème d'affectation (maximiser la somme des notes) de petite taille : au plus 11 emplacements, résolu exactement par programmation dynamique, sans réseau et en quelques millisecondes pour 30 joueurs.
+- *Choix à valider :* (1) cinq postes au plus par joueur ; (2) la note d'un poste voisin (même poste général) est réduite d'un point ; (3) un emplacement qui ne convient à personne reste libre plutôt que d'être rempli au hasard ; (4) le profil garde un poste unique ; (5) le niveau perçu n'entre pas dans le classement des formations.
+- *Hors périmètre :* le choix automatique des titulaires parmi les convoqués (US-036), les notes avec commentaires et auteur (R3), et la prise en compte des notes dans l'équilibrage des équipes (US-059).
+- *Risques :* une note de poste est subjective et peut sembler une vérité : elle n'est jamais partagée ; le nombre de formations est faible (3 à 4 par format), donc le classement peut hésiter entre des totaux proches, d'où le bouton « Choisir la meilleure » facultatif.
+
 **Fin de R0 — point de décision :** avant de lancer R1, analyser l'usage réel (matchs créés, retours des testeurs). Les US de R1 peuvent être réordonnées.
 
 ---
@@ -583,8 +638,8 @@ Objectif : gérer le lieu et la réservation, et ouvrir certains matchs à des j
 
 Objectif : donner de la valeur à long terme via les notes, les commentaires et les retours, dans un cadre bienveillant et maîtrisé.
 
-- **US-050 — Catalogue de postes par sport et postes d'un joueur.** Un joueur a un ou plusieurs postes, avec un poste principal. Priorité : M — Taille : M — Dépend de : US-010.
-- **US-051 — Note et commentaire par poste et par joueur.** Un entraîneur ou un organisateur évalue un joueur sur un poste donné. Priorité : M — Taille : M — Dépend de : US-050.
+- **US-050 — Catalogue de postes par sport et postes d'un joueur.** Catalogue de postes personnalisable par équipe, en complément des postes d'un joueur avec un poste principal et une note, livrés en R0 (US-048). Priorité : M — Taille : M — Dépend de : US-010, US-048.
+- **US-051 — Note et commentaire par poste et par joueur.** Un entraîneur ou un organisateur évalue un joueur sur un poste donné, avec un auteur et un commentaire ; ces évaluations complètent, ou remplacent, la note privée de l'US-048. Priorité : M — Taille : M — Dépend de : US-050.
 - **US-052 — Catalogue de compétences par sport.** Liste de compétences (par exemple passe, tir, placement, endurance) personnalisable par équipe. Priorité : M — Taille : M.
 - **US-053 — Note et commentaire par compétence et par joueur.** Priorité : M — Taille : M — Dépend de : US-052.
 - **US-054 — Retour d'un joueur sur son propre poste.** Auto-évaluation après un match et comparaison avec les évaluations reçues. Priorité : S — Taille : M — Dépend de : US-051.
@@ -592,7 +647,7 @@ Objectif : donner de la valeur à long terme via les notes, les commentaires et 
 - **US-056 — Note et commentaire de match.** Évaluation du match (ambiance, terrain, organisation) et vote du joueur du match. Priorité : S — Taille : M — Dépend de : US-012.
 - **US-057 — Synthèse et évolution d'un joueur.** Moyennes par compétence et poste, courbes d'évolution. Priorité : S — Taille : M — Dépend de : US-053.
 - **US-058 — Modération et signalement.** Signaler un commentaire, le masquer, bloquer un utilisateur. Priorité : M — Taille : M — Dépend de : US-055. À livrer **avant** d'ouvrir les retours entre joueurs à un large public.
-- **US-059 — Équilibrage amélioré par les notes.** L'algorithme de US-009 utilise les évaluations reçues en plus du niveau perçu. Priorité : C — Taille : S — Dépend de : US-057.
+- **US-059 — Équilibrage amélioré par les notes.** L'algorithme de US-009 utilise les évaluations reçues en plus du niveau perçu (les notes de postes de l'US-048 alimentent déjà l'attribution des postes, US-049 et US-066). Priorité : C — Taille : S — Dépend de : US-057.
 
 ---
 
@@ -634,6 +689,7 @@ Objectif : donner de la valeur à long terme via les notes, les commentaires et 
 | Équilibrage automatique (US-009) | Fonctionnalité visible et amusante dès le MVP, qui incite à renseigner le niveau des joueurs. |
 | Joueur invité lié ensuite à un compte (US-028) | Permet de démarrer sans exiger que chaque joueur crée un compte. |
 | Équipe locale, convocations, composition et saisons (US-033 à US-039) | Un entraîneur ou un président suit sa propre équipe contre des adversaires extérieurs : c'est le cas le plus courant du foot amateur, et il prépare les équipes de R1 et les compétitions de R4. |
+| Postes favoris notés et formations recommandées (US-048, US-049, US-066) | Donner à chaque joueur plusieurs postes avec une note rend le placement automatique utile : l'appli propose la composition où chacun est le meilleur. |
 | Rôles contextuels (US-024) | Une même personne est organisatrice d'un match et simple joueuse d'un autre. |
 | Suppression de compte et export de données (US-032) | Obligation RGPD pour des utilisateurs dans l'Union européenne, et condition des boutiques d'applications en R6. |
 | Modération avant les retours entre joueurs (US-058) | Les commentaires sur autrui sont le principal risque de conflit et d'abus. |

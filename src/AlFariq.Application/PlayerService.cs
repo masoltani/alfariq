@@ -3,7 +3,14 @@ using AlFariq.Domain;
 namespace AlFariq.Application;
 
 /// <summary>Saisie d'un joueur. Seul le nom est obligatoire.</summary>
-public sealed record PlayerInput(string Name, string? PreferredPositionCode = null, int? Level = null);
+public sealed record PlayerInput(string Name, string? PreferredPositionCode = null, int? Level = null)
+{
+    /// <summary>
+    /// Postes favoris notés, le premier étant le principal (US-048). S'ils sont fournis, ils l'emportent sur
+    /// <see cref="PreferredPositionCode"/> ; <c>null</c> garde le comportement à poste unique.
+    /// </summary>
+    public IReadOnlyList<PlayerPosition>? Positions { get; init; }
+}
 
 /// <summary>
 /// Répertoire de joueurs (US-005). Les doublons de nom sont permis : l'interface se contente d'avertir
@@ -37,7 +44,9 @@ public sealed class PlayerService
     public Task<Player?> FindAsync(Guid id, bool includeDeleted = false, CancellationToken cancellationToken = default) =>
         _players.GetAsync(id, includeDeleted, cancellationToken);
 
-    /// <exception cref="ArgumentException">Nom vide ou trop long, poste inconnu, niveau hors de 1 à 5.</exception>
+    /// <exception cref="ArgumentException">
+    /// Nom vide ou trop long, poste inconnu ou en double, plus de cinq postes, note ou niveau hors de 1 à 5.
+    /// </exception>
     public async Task<Player> AddAsync(PlayerInput input, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -48,7 +57,9 @@ public sealed class PlayerService
         return await _players.AddAsync(player, cancellationToken);
     }
 
-    /// <exception cref="ArgumentException">Nom vide ou trop long, poste inconnu, niveau hors de 1 à 5.</exception>
+    /// <exception cref="ArgumentException">
+    /// Nom vide ou trop long, poste inconnu ou en double, plus de cinq postes, note ou niveau hors de 1 à 5.
+    /// </exception>
     /// <exception cref="KeyNotFoundException">Le joueur n'existe pas ou est supprimé.</exception>
     public async Task<Player> UpdateAsync(Guid id, PlayerInput input, CancellationToken cancellationToken = default)
     {
@@ -58,6 +69,12 @@ public sealed class PlayerService
         if (player.ProfileId is null)
         {
             ApplyIdentity(player, input);
+        }
+        else if (input.Positions is not null)
+        {
+            // Le nom et le poste principal viennent du profil ; les autres postes et les notes se règlent ici.
+            ValidatePositions(input.Positions);
+            player.SetPositions(input.Positions);
         }
 
         ApplyLevel(player, input.Level);
@@ -92,13 +109,54 @@ public sealed class PlayerService
                 $"Le nom doit contenir de 1 à {Player.MaxNameLength} caractères.", nameof(input));
         }
 
-        if (input.PreferredPositionCode is not null && !SportCatalog.IsKnownPosition(input.PreferredPositionCode))
-        {
-            throw new ArgumentException($"Poste inconnu : « {input.PreferredPositionCode} ».", nameof(input));
-        }
+        var positions = input.Positions ?? ToPositions(input.PreferredPositionCode);
+        ValidatePositions(positions);
 
         player.Name = name;
-        player.PreferredPositionCode = input.PreferredPositionCode;
+        ApplyPositions(player, input, positions);
+    }
+
+    // Sans liste fournie, l'ancien poste unique garde sa note actuelle s'il ne change pas.
+    private static void ApplyPositions(Player player, PlayerInput input, IReadOnlyList<PlayerPosition> positions)
+    {
+        if (input.Positions is null && positions.Count == 1 && player.Positions.Count > 0)
+        {
+            player.MakeMainPosition(positions[0].Code);
+            return;
+        }
+
+        player.SetPositions(positions);
+    }
+
+    private static IReadOnlyList<PlayerPosition> ToPositions(string? positionCode) =>
+        positionCode is null ? [] : [new PlayerPosition(positionCode)];
+
+    private static void ValidatePositions(IReadOnlyList<PlayerPosition> positions)
+    {
+        if (positions.Count > Player.MaxPositions)
+        {
+            throw new ArgumentException($"Un joueur a au plus {Player.MaxPositions} postes.", nameof(positions));
+        }
+
+        foreach (var position in positions)
+        {
+            if (!SportCatalog.IsKnownPosition(position.Code))
+            {
+                throw new ArgumentException($"Poste inconnu : « {position.Code} ».", nameof(positions));
+            }
+
+            if (!PlayerPosition.IsValidRating(position.Rating))
+            {
+                throw new ArgumentException(
+                    $"La note d'un poste va de {PlayerPosition.MinRating} à {PlayerPosition.MaxRating}.",
+                    nameof(positions));
+            }
+        }
+
+        if (positions.Select(position => position.Code).Distinct().Count() != positions.Count)
+        {
+            throw new ArgumentException("Un poste ne peut figurer qu'une fois.", nameof(positions));
+        }
     }
 
     private static void ApplyLevel(Player player, int? level)

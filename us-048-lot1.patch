@@ -1,0 +1,1067 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index c8176db..f612c0a 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.21.0</Version>
++    <Version>0.22.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/Directory.Packages.props b/Directory.Packages.props
+index 1371b99..6d24fed 100644
+--- a/Directory.Packages.props
++++ b/Directory.Packages.props
+@@ -16,6 +16,9 @@
+   </ItemGroup>
+ 
+   <ItemGroup Label="Tests">
++    <PackageVersion Include="AutoFixture" Version="4.18.1" />
++    <PackageVersion Include="AutoFixture.Xunit2" Version="4.18.1" />
++    <PackageVersion Include="AwesomeAssertions" Version="9.4.0" />
+     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+     <PackageVersion Include="xunit" Version="2.9.3" />
+     <PackageVersion Include="xunit.runner.visualstudio" Version="3.0.2" />
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index cf2ce70..0c52af3 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -446,6 +446,8 @@ Critères d'acceptation :
+ - L'équilibrage des équipes (US-009) continue de se fonder sur le poste principal et le niveau perçu.
+ - Tous les textes existent en français, en anglais et en arabe ; l'écran est utilisable sur 320 px, avec des cibles d'au moins 44 px, et en écriture de droite à gauche.
+ 
++**Note (US-048)** : `Player.Positions` est une liste ordonnée de `PlayerPosition` (code, note 1 à 5, 3 par défaut), au plus 5, sans doublon ; le premier est le poste principal et `Player.PreferredPositionCode` en est toujours le reflet, ce qui laisse intacts l'équilibrage, les listes et les sauvegardes. Un joueur enregistré avant cette US n'a pas de liste : `GetRatedPositions()` renvoie son poste unique noté 3, sans migration. `PlayerInput.Positions` porte la saisie (sans elle, l'ancien poste unique garde la note actuelle s'il ne change pas). Pour « moi », le poste principal vient du profil (`Player.MakeMainPosition`, qui garde la liste saisie) ; l'écran de la fiche verrouille cette ligne et permet d'ajouter d'autres postes. Les tests nouveaux suivent le plan Arrange / Act / Assert, avec AutoFixture et AwesomeAssertions. Reste à faire : attribution automatique (US-049) et formations recommandées (US-066).
++
+ ### US-049 — Attribution automatique des postes selon les notes
+ En tant qu'organisateur, je veux que l'attribution automatique des postes tienne compte de la note de chaque joueur pour chaque poste afin de placer chacun là où il est le meilleur.
+ Priorité : M — Taille : M — Dépend de : US-010, US-048
+diff --git a/src/AlFariq.Application/PlayerService.cs b/src/AlFariq.Application/PlayerService.cs
+index 71636cc..936a329 100644
+--- a/src/AlFariq.Application/PlayerService.cs
++++ b/src/AlFariq.Application/PlayerService.cs
+@@ -3,7 +3,14 @@ using AlFariq.Domain;
+ namespace AlFariq.Application;
+ 
+ /// <summary>Saisie d'un joueur. Seul le nom est obligatoire.</summary>
+-public sealed record PlayerInput(string Name, string? PreferredPositionCode = null, int? Level = null);
++public sealed record PlayerInput(string Name, string? PreferredPositionCode = null, int? Level = null)
++{
++    /// <summary>
++    /// Postes favoris notés, le premier étant le principal (US-048). S'ils sont fournis, ils l'emportent sur
++    /// <see cref="PreferredPositionCode"/> ; <c>null</c> garde le comportement à poste unique.
++    /// </summary>
++    public IReadOnlyList<PlayerPosition>? Positions { get; init; }
++}
+ 
+ /// <summary>
+ /// Répertoire de joueurs (US-005). Les doublons de nom sont permis : l'interface se contente d'avertir
+@@ -37,7 +44,9 @@ public sealed class PlayerService
+     public Task<Player?> FindAsync(Guid id, bool includeDeleted = false, CancellationToken cancellationToken = default) =>
+         _players.GetAsync(id, includeDeleted, cancellationToken);
+ 
+-    /// <exception cref="ArgumentException">Nom vide ou trop long, poste inconnu, niveau hors de 1 à 5.</exception>
++    /// <exception cref="ArgumentException">
++    /// Nom vide ou trop long, poste inconnu ou en double, plus de cinq postes, note ou niveau hors de 1 à 5.
++    /// </exception>
+     public async Task<Player> AddAsync(PlayerInput input, CancellationToken cancellationToken = default)
+     {
+         ArgumentNullException.ThrowIfNull(input);
+@@ -48,7 +57,9 @@ public sealed class PlayerService
+         return await _players.AddAsync(player, cancellationToken);
+     }
+ 
+-    /// <exception cref="ArgumentException">Nom vide ou trop long, poste inconnu, niveau hors de 1 à 5.</exception>
++    /// <exception cref="ArgumentException">
++    /// Nom vide ou trop long, poste inconnu ou en double, plus de cinq postes, note ou niveau hors de 1 à 5.
++    /// </exception>
+     /// <exception cref="KeyNotFoundException">Le joueur n'existe pas ou est supprimé.</exception>
+     public async Task<Player> UpdateAsync(Guid id, PlayerInput input, CancellationToken cancellationToken = default)
+     {
+@@ -59,6 +70,12 @@ public sealed class PlayerService
+         {
+             ApplyIdentity(player, input);
+         }
++        else if (input.Positions is not null)
++        {
++            // Le nom et le poste principal viennent du profil ; les autres postes et les notes se règlent ici.
++            ValidatePositions(input.Positions);
++            player.SetPositions(input.Positions);
++        }
+ 
+         ApplyLevel(player, input.Level);
+         return await _players.UpdateAsync(player, cancellationToken);
+@@ -92,13 +109,54 @@ public sealed class PlayerService
+                 $"Le nom doit contenir de 1 à {Player.MaxNameLength} caractères.", nameof(input));
+         }
+ 
+-        if (input.PreferredPositionCode is not null && !SportCatalog.IsKnownPosition(input.PreferredPositionCode))
++        var positions = input.Positions ?? ToPositions(input.PreferredPositionCode);
++        ValidatePositions(positions);
++
++        player.Name = name;
++        ApplyPositions(player, input, positions);
++    }
++
++    // Sans liste fournie, l'ancien poste unique garde sa note actuelle s'il ne change pas.
++    private static void ApplyPositions(Player player, PlayerInput input, IReadOnlyList<PlayerPosition> positions)
++    {
++        if (input.Positions is null && positions.Count == 1 && player.Positions.Count > 0)
+         {
+-            throw new ArgumentException($"Poste inconnu : « {input.PreferredPositionCode} ».", nameof(input));
++            player.MakeMainPosition(positions[0].Code);
++            return;
+         }
+ 
+-        player.Name = name;
+-        player.PreferredPositionCode = input.PreferredPositionCode;
++        player.SetPositions(positions);
++    }
++
++    private static IReadOnlyList<PlayerPosition> ToPositions(string? positionCode) =>
++        positionCode is null ? [] : [new PlayerPosition(positionCode)];
++
++    private static void ValidatePositions(IReadOnlyList<PlayerPosition> positions)
++    {
++        if (positions.Count > Player.MaxPositions)
++        {
++            throw new ArgumentException($"Un joueur a au plus {Player.MaxPositions} postes.", nameof(positions));
++        }
++
++        foreach (var position in positions)
++        {
++            if (!SportCatalog.IsKnownPosition(position.Code))
++            {
++                throw new ArgumentException($"Poste inconnu : « {position.Code} ».", nameof(positions));
++            }
++
++            if (!PlayerPosition.IsValidRating(position.Rating))
++            {
++                throw new ArgumentException(
++                    $"La note d'un poste va de {PlayerPosition.MinRating} à {PlayerPosition.MaxRating}.",
++                    nameof(positions));
++            }
++        }
++
++        if (positions.Select(position => position.Code).Distinct().Count() != positions.Count)
++        {
++            throw new ArgumentException("Un poste ne peut figurer qu'une fois.", nameof(positions));
++        }
+     }
+ 
+     private static void ApplyLevel(Player player, int? level)
+diff --git a/src/AlFariq.Application/ProfileService.cs b/src/AlFariq.Application/ProfileService.cs
+index e6e7872..34ef0d9 100644
+--- a/src/AlFariq.Application/ProfileService.cs
++++ b/src/AlFariq.Application/ProfileService.cs
+@@ -84,7 +84,7 @@ public sealed class ProfileService
+         var existing = players.FirstOrDefault(player => player.ProfileId == profile.Id);
+         var own = existing ?? new Player { ProfileId = profile.Id };
+         own.Name = profile.Nickname;
+-        own.PreferredPositionCode = profile.PreferredPositionCode;
++        own.MakeMainPosition(profile.PreferredPositionCode);
+ 
+         if (existing is null)
+         {
+diff --git a/src/AlFariq.Domain/Players/Player.cs b/src/AlFariq.Domain/Players/Player.cs
+index dc4872a..6e22a49 100644
+--- a/src/AlFariq.Domain/Players/Player.cs
++++ b/src/AlFariq.Domain/Players/Player.cs
+@@ -5,15 +5,31 @@ public sealed class Player : Entity
+ {
+     public const int MaxNameLength = Profile.MaxNicknameLength;
+ 
++    /// <summary>Nombre maximal de postes favoris.</summary>
++    public const int MaxPositions = 5;
++
+     public const int MinLevel = 1;
+ 
+     public const int MaxLevel = 5;
+ 
++    private List<PlayerPosition> _positions = [];
++
+     /// <summary>Prénom, nom ou pseudo (obligatoire, pas forcément unique).</summary>
+     public string Name { get; set; } = "";
+ 
++    /// <summary>Poste principal : le premier de <see cref="Positions"/> quand la liste existe (US-048).</summary>
+     public string? PreferredPositionCode { get; set; }
+ 
++    /// <summary>
++    /// Postes favoris notés, le premier étant le principal (US-048). Vide pour un joueur enregistré avant
++    /// US-048 : voir <see cref="GetRatedPositions"/>.
++    /// </summary>
++    public List<PlayerPosition> Positions
++    {
++        get => _positions;
++        set => _positions = value ?? [];
++    }
++
+     /// <summary>Niveau perçu par l'organisateur, de <see cref="MinLevel"/> à <see cref="MaxLevel"/> ; null s'il n'est pas renseigné.</summary>
+     public int? Level { get; set; }
+ 
+@@ -22,4 +38,62 @@ public sealed class Player : Entity
+ 
+     /// <summary>Renseigné quand ce joueur est la personne du profil ; null pour les autres.</summary>
+     public Guid? ProfileId { get; set; }
++
++    /// <summary>
++    /// Les postes notés du joueur, principal en tête. Un joueur sans liste mais avec un poste préféré
++    /// (données d'avant US-048) a ce poste noté <see cref="PlayerPosition.DefaultRating"/>.
++    /// </summary>
++    public IReadOnlyList<PlayerPosition> GetRatedPositions()
++    {
++        if (Positions.Count > 0)
++        {
++            return Positions;
++        }
++
++        return PreferredPositionCode is null ? [] : [new PlayerPosition(PreferredPositionCode)];
++    }
++
++    /// <summary>Remplace les postes ; le premier devient le poste principal.</summary>
++    public void SetPositions(IEnumerable<PlayerPosition> positions)
++    {
++        Positions = positions.Select(position => new PlayerPosition(position.Code, position.Rating)).ToList();
++        PreferredPositionCode = Positions.Count > 0 ? Positions[0].Code : null;
++    }
++
++    /// <summary>
++    /// Place un poste en tête (poste du profil). S'il est déjà dans la liste, il garde sa note ; sinon il est
++    /// ajouté noté <see cref="PlayerPosition.DefaultRating"/>, et le dernier poste cède sa place si la liste
++    /// est pleine.
++    /// Avec <c>null</c>, une liste saisie reste telle quelle ; sans liste, le poste préféré est effacé.
++    /// </summary>
++    public void MakeMainPosition(string? positionCode)
++    {
++        var list = Positions.Select(position => new PlayerPosition(position.Code, position.Rating)).ToList();
++        if (positionCode is null && list.Count == 0)
++        {
++            PreferredPositionCode = null;
++            return;
++        }
++
++        if (positionCode is not null)
++        {
++            var existing = list.FirstOrDefault(position => position.Code == positionCode);
++            if (existing is null)
++            {
++                existing = new PlayerPosition(positionCode);
++            }
++            else
++            {
++                list.Remove(existing);
++            }
++
++            list.Insert(0, existing);
++            if (list.Count > MaxPositions)
++            {
++                list.RemoveRange(MaxPositions, list.Count - MaxPositions);
++            }
++        }
++
++        SetPositions(list);
++    }
+ }
+diff --git a/src/AlFariq.Domain/Players/PlayerPosition.cs b/src/AlFariq.Domain/Players/PlayerPosition.cs
+new file mode 100644
+index 0000000..93ace24
+--- /dev/null
++++ b/src/AlFariq.Domain/Players/PlayerPosition.cs
+@@ -0,0 +1,32 @@
++namespace AlFariq.Domain;
++
++/// <summary>Un poste favori d'un joueur avec la note qu'il s'y donne (US-048).</summary>
++public sealed class PlayerPosition
++{
++    /// <summary>Note minimale d'un poste.</summary>
++    public const int MinRating = 1;
++
++    /// <summary>Note maximale d'un poste.</summary>
++    public const int MaxRating = 5;
++
++    /// <summary>Note donnée par défaut, y compris au poste unique d'un joueur créé avant US-048.</summary>
++    public const int DefaultRating = 3;
++
++    public PlayerPosition()
++    {
++    }
++
++    public PlayerPosition(string code, int rating = DefaultRating)
++    {
++        Code = code;
++        Rating = rating;
++    }
++
++    /// <summary>Code du poste, comme <c>football.goalkeeper</c>.</summary>
++    public string Code { get; set; } = "";
++
++    /// <summary>De <see cref="MinRating"/> à <see cref="MaxRating"/>.</summary>
++    public int Rating { get; set; } = DefaultRating;
++
++    public static bool IsValidRating(int rating) => rating is >= MinRating and <= MaxRating;
++}
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index b7acc73..d427def 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.22.0",
++      "date": "2026-12-02",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Un joueur peut avoir jusqu'à 5 postes favoris, chacun noté de 1 à 5. Le premier est son poste principal. Les joueurs déjà saisis gardent leur poste, noté 3.",
++            "en": "A player can have up to 5 favourite positions, each rated from 1 to 5. The first one is the main position. Existing players keep their position, rated 3.",
++            "ar": "يمكن للاعب أن يملك حتى 5 مراكز مفضلة، لكل منها تقييم من 1 إلى 5. الأول هو مركزه الرئيسي. يحتفظ اللاعبون الحاليون بمركزهم بتقييم 3."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.21.0",
+       "date": "2026-11-30",
+diff --git a/src/AlFariq.UI/Components/LineupRow.razor b/src/AlFariq.UI/Components/LineupRow.razor
+index 7d8f3c1..c480797 100644
+--- a/src/AlFariq.UI/Components/LineupRow.razor
++++ b/src/AlFariq.UI/Components/LineupRow.razor
+@@ -9,10 +9,7 @@
+             <span class="badge">@L["Players_Me"]</span>
+         }
+         <span class="lineup__details">
+-            @if (Player.PreferredPositionCode is { } position)
+-            {
+-                <span>@L[SportLabels.PositionKey(position)]</span>
+-            }
++            <PositionSummary Player="Player" />
+             @if (Player.Level is { } level)
+             {
+                 <span>@L["Players_LevelShort", level]</span>
+diff --git a/src/AlFariq.UI/Components/PositionSummary.razor b/src/AlFariq.UI/Components/PositionSummary.razor
+new file mode 100644
+index 0000000..62a5806
+--- /dev/null
++++ b/src/AlFariq.UI/Components/PositionSummary.razor
+@@ -0,0 +1,22 @@
++@inject IStringLocalizer<Strings> L
++
++@* Les postes favoris d'un joueur avec leur note (US-048) ; par défaut, seul le poste principal est montré. *@
++@foreach (var position in Shown)
++{
++    <span @key="position.Code">@L["Players_PositionRated", L[SportLabels.PositionKey(position.Code)].Value, position.Rating, PlayerPosition.MaxRating]</span>
++}
++@if (Hidden > 0)
++{
++    <span>@L["Players_MorePositions", Hidden]</span>
++}
++
++@code {
++    [Parameter, EditorRequired] public Player Player { get; set; } = default!;
++
++    /// <summary>Vrai pour lister tous les postes ; sinon le poste principal et le nombre des autres.</summary>
++    [Parameter] public bool All { get; set; }
++
++    private IEnumerable<PlayerPosition> Shown => All ? Player.GetRatedPositions() : Player.GetRatedPositions().Take(1);
++
++    private int Hidden => All ? 0 : Math.Max(0, Player.GetRatedPositions().Count - 1);
++}
+diff --git a/src/AlFariq.UI/Pages/PlayerEdit.razor b/src/AlFariq.UI/Pages/PlayerEdit.razor
+index 46ea713..c871f0c 100644
+--- a/src/AlFariq.UI/Pages/PlayerEdit.razor
++++ b/src/AlFariq.UI/Pages/PlayerEdit.razor
+@@ -54,16 +54,59 @@
+                 </div>
+             </div>
+ 
+-            <div class="field">
+-                <label for="player-position">@L["Player_Position", L[SportLabels.SportKey(_sport.Code)].Value]</label>
+-                <select id="player-position" disabled="@IsMe" @bind="_positionCode">
+-                    <option value="">@L["Profile_NoPosition"]</option>
+-                    @foreach (var positionCode in PositionChoices)
++            <fieldset class="field positions">
++                <legend>@L["Player_PositionsLegend", L[SportLabels.SportKey(_sport.Code)].Value]</legend>
++                <span class="hint">@L["Player_PositionsHint", Player.MaxPositions, PlayerPosition.MinRating, PlayerPosition.MaxRating]</span>
++                <ul class="positions__list">
++                    @for (var index = 0; index < _rows.Count; index++)
+                     {
+-                        <option @key="positionCode" value="@positionCode">@L[SportLabels.PositionKey(positionCode)]</option>
++                        var row = _rows[index];
++                        var number = index + 1;
++                        var locked = IsMe && index == 0 && _originalPositionCode.Length > 0;
++                        <li @key="row" class="positions__row">
++                            <select class="positions__code" aria-label="@L["Player_PositionSelect", number]"
++                                    disabled="@locked" @bind="row.Code">
++                                @foreach (var positionCode in ChoicesFor(row))
++                                {
++                                    <option @key="positionCode" value="@positionCode">@L[SportLabels.PositionKey(positionCode)]</option>
++                                }
++                            </select>
++                            <select class="positions__rating" aria-label="@L["Player_PositionRating", number]" @bind="row.Rating">
++                                @for (var rating = PlayerPosition.MinRating; rating <= PlayerPosition.MaxRating; rating++)
++                                {
++                                    <option @key="rating" value="@rating">@rating / @PlayerPosition.MaxRating</option>
++                                }
++                            </select>
++                            @if (index == 0)
++                            {
++                                <span class="badge">@L["Player_PositionMain"]</span>
++                            }
++                            else if (!IsMe || _originalPositionCode.Length == 0)
++                            {
++                                <button type="button" class="button button--small button--ghost"
++                                        aria-label="@L["Player_PositionMakeMainLabel", L[SportLabels.PositionKey(row.Code)].Value]"
++                                        @onclick="() => MakeMain(row)">
++                                    @L["Player_PositionMakeMain"]
++                                </button>
++                            }
++                            @if (!locked)
++                            {
++                                <button type="button" class="button button--small button--ghost"
++                                        aria-label="@L["Player_PositionRemoveLabel", L[SportLabels.PositionKey(row.Code)].Value]"
++                                        @onclick="() => RemoveRow(row)">
++                                    @L["Player_PositionRemove"]
++                                </button>
++                            }
++                        </li>
+                     }
+-                </select>
+-            </div>
++                </ul>
++                @if (_rows.Count < Player.MaxPositions && NextFreePosition() is not null)
++                {
++                    <button type="button" class="button button--small button--ghost" @onclick="AddRow">
++                        @L["Player_PositionAdd"]
++                    </button>
++                }
++            </fieldset>
+ 
+             <div class="field">
+                 <label for="player-level">@L["Player_Level", Player.MinLevel, Player.MaxLevel]</label>
+@@ -114,7 +157,7 @@
+     private Sport _sport = SportCatalog.Default;
+     private Guid? _loadedId;
+     private string _name = "";
+-    private string _positionCode = "";
++    private readonly List<PositionRow> _rows = [];
+     private string _originalPositionCode = "";
+     private string _level = "";
+     private bool _initialized;
+@@ -126,6 +169,14 @@
+     private bool _saveFailed;
+     private bool _nameMissing;
+ 
++    /// <summary>Une ligne de poste en cours de saisie ; la première est le poste principal.</summary>
++    private sealed class PositionRow
++    {
++        public string Code { get; set; } = "";
++
++        public string Rating { get; set; } = PlayerPosition.DefaultRating.ToString();
++    }
++
+     /// <summary>Identifiant du joueur à modifier ; null pour un nouveau joueur.</summary>
+     [Parameter] public Guid? Id { get; set; }
+ 
+@@ -133,11 +184,40 @@
+ 
+     private string Title => Id is null ? L["Player_NewTitle"] : L["Player_EditTitle"];
+ 
+-    /// <summary>Les postes du sport par défaut, plus celui du joueur s'il vient d'un autre sport.</summary>
+-    private IEnumerable<string> PositionChoices =>
+-        _originalPositionCode.Length == 0 || _sport.HasPosition(_originalPositionCode)
+-            ? _sport.PositionCodes
+-            : _sport.PositionCodes.Append(_originalPositionCode);
++    /// <summary>
++    /// Les postes du sport par défaut non pris par une autre ligne, plus celui de la ligne même
++    /// (qui peut venir d'un autre sport).
++    /// </summary>
++    private IEnumerable<string> ChoicesFor(PositionRow row)
++    {
++        var taken = _rows.Where(other => other != row).Select(other => other.Code).ToHashSet();
++        var choices = _sport.PositionCodes.Where(code => !taken.Contains(code)).ToList();
++        if (row.Code.Length > 0 && !choices.Contains(row.Code))
++        {
++            choices.Add(row.Code);
++        }
++
++        return choices;
++    }
++
++    private string? NextFreePosition() =>
++        _sport.PositionCodes.FirstOrDefault(code => _rows.All(row => row.Code != code));
++
++    private void AddRow()
++    {
++        if (NextFreePosition() is { } code && _rows.Count < Player.MaxPositions)
++        {
++            _rows.Add(new PositionRow { Code = code });
++        }
++    }
++
++    private void RemoveRow(PositionRow row) => _rows.Remove(row);
++
++    private void MakeMain(PositionRow row)
++    {
++        _rows.Remove(row);
++        _rows.Insert(0, row);
++    }
+ 
+     protected override async Task OnParametersSetAsync()
+     {
+@@ -150,7 +230,8 @@
+         _initialized = true;
+         _loadedId = Id;
+         _loaded = _loadFailed = _notFound = _isArchived = _saveFailed = _nameMissing = false;
+-        _name = _positionCode = _originalPositionCode = _level = "";
++        _name = _originalPositionCode = _level = "";
++        _rows.Clear();
+         IsMe = false;
+ 
+         try
+@@ -171,7 +252,12 @@
+                 IsMe = player.ProfileId is not null;
+                 _isArchived = player.IsArchived;
+                 _name = player.Name;
+-                _positionCode = _originalPositionCode = player.PreferredPositionCode ?? "";
++                _originalPositionCode = player.PreferredPositionCode ?? "";
++                foreach (var position in player.GetRatedPositions())
++                {
++                    _rows.Add(new PositionRow { Code = position.Code, Rating = position.Rating.ToString() });
++                }
++
+                 _level = player.Level?.ToString() ?? "";
+             }
+ 
+@@ -198,9 +284,11 @@
+             return;
+         }
+ 
+-        var position = _positionCode.Length == 0 ? null : _positionCode;
+         int? level = int.TryParse(_level, out var parsed) ? parsed : null;
+-        var input = new PlayerInput(_name, position, level);
++        var positions = _rows
++            .Select(row => new PlayerPosition(row.Code, int.TryParse(row.Rating, out var rating) ? rating : PlayerPosition.DefaultRating))
++            .ToList();
++        var input = new PlayerInput(_name, positions.FirstOrDefault()?.Code, level) { Positions = positions };
+ 
+         await WriteThenReturnAsync(async () =>
+         {
+diff --git a/src/AlFariq.UI/Pages/Players.razor b/src/AlFariq.UI/Pages/Players.razor
+index 2b517ca..be215f1 100644
+--- a/src/AlFariq.UI/Pages/Players.razor
++++ b/src/AlFariq.UI/Pages/Players.razor
+@@ -74,10 +74,7 @@
+                                     <span class="badge">@L["Players_Me"]</span>
+                                 }
+                                 <span class="player-list__details">
+-                                    @if (player.PreferredPositionCode is { } position)
+-                                    {
+-                                        <span>@L[SportLabels.PositionKey(position)]</span>
+-                                    }
++                                    <PositionSummary Player="player" All="true" />
+                                     @if (player.Level is { } level)
+                                     {
+                                         <span>@L["Players_LevelShort", level]</span>
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index b90ff21..173cd88 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -281,7 +281,6 @@
+   <data name="Player_Name" xml:space="preserve"><value>الاسم الأول أو اللقب</value></data>
+   <data name="Player_NameRequired" xml:space="preserve"><value>أدخل اسمًا أول أو لقبًا.</value></data>
+   <data name="Player_Duplicate" xml:space="preserve"><value>يوجد لاعب بهذا الاسم. يمكنك مع ذلك حفظه.</value></data>
+-  <data name="Player_Position" xml:space="preserve"><value>المركز المفضل ({0}، اختياري)</value></data>
+   <data name="Player_Level" xml:space="preserve"><value>المستوى المقدَّر، من {0} إلى {1} (اختياري)</value></data>
+   <data name="Player_NoLevel" xml:space="preserve"><value>غير محدد</value></data>
+   <data name="Player_LevelHint" xml:space="preserve"><value>1 = مبتدئ، 5 = قوي جدًا.</value></data>
+@@ -372,6 +371,18 @@
+   <data name="Events_MinuteMore" xml:space="preserve"><value>الدقيقة، أكثر بواحدة</value></data>
+   <data name="Events_MinuteFromClock" xml:space="preserve"><value>الدقيقة مقترحة من المؤقت: غيّرها أو امسحها عند الحاجة.</value></data>
+   <data name="Events_MinuteUseClock" xml:space="preserve"><value>استخدام دقيقة المؤقت</value></data>
++  <data name="Player_PositionsLegend" xml:space="preserve"><value>المراكز المفضلة ({0}، اختياري)</value></data>
++  <data name="Player_PositionsHint" xml:space="preserve"><value>حتى {0} مراكز، بتقييم من {1} (مقبول) إلى {2} (المركز المثالي). الأول هو المركز الرئيسي.</value></data>
++  <data name="Player_PositionSelect" xml:space="preserve"><value>المركز {0}</value></data>
++  <data name="Player_PositionRating" xml:space="preserve"><value>تقييم المركز {0}</value></data>
++  <data name="Player_PositionMain" xml:space="preserve"><value>رئيسي</value></data>
++  <data name="Player_PositionMakeMain" xml:space="preserve"><value>اجعله رئيسيًا</value></data>
++  <data name="Player_PositionMakeMainLabel" xml:space="preserve"><value>اجعل مركز {0} رئيسيًا</value></data>
++  <data name="Player_PositionRemove" xml:space="preserve"><value>إزالة</value></data>
++  <data name="Player_PositionRemoveLabel" xml:space="preserve"><value>إزالة مركز {0}</value></data>
++  <data name="Player_PositionAdd" xml:space="preserve"><value>إضافة مركز</value></data>
++  <data name="Players_PositionRated" xml:space="preserve"><value>{0} ({1}/{2})</value></data>
++  <data name="Players_MorePositions" xml:space="preserve"><value>+{0}</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>المظهر</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>تلقائي</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>فاتح</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index 62d96ca..089caa8 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -281,7 +281,6 @@
+   <data name="Player_Name" xml:space="preserve"><value>First name or nickname</value></data>
+   <data name="Player_NameRequired" xml:space="preserve"><value>Enter a first name or a nickname.</value></data>
+   <data name="Player_Duplicate" xml:space="preserve"><value>A player already has this name. You can still save this one.</value></data>
+-  <data name="Player_Position" xml:space="preserve"><value>Preferred position ({0}, optional)</value></data>
+   <data name="Player_Level" xml:space="preserve"><value>Perceived level, from {0} to {1} (optional)</value></data>
+   <data name="Player_NoLevel" xml:space="preserve"><value>Not set</value></data>
+   <data name="Player_LevelHint" xml:space="preserve"><value>1 = beginner, 5 = very strong.</value></data>
+@@ -372,6 +371,18 @@
+   <data name="Events_MinuteMore" xml:space="preserve"><value>Minute, one more</value></data>
+   <data name="Events_MinuteFromClock" xml:space="preserve"><value>Minute suggested by the clock: change or clear it if needed.</value></data>
+   <data name="Events_MinuteUseClock" xml:space="preserve"><value>Use the clock's minute</value></data>
++  <data name="Player_PositionsLegend" xml:space="preserve"><value>Favourite positions ({0}, optional)</value></data>
++  <data name="Player_PositionsHint" xml:space="preserve"><value>Up to {0} positions, rated from {1} (can cope) to {2} (ideal position). The first one is the main position.</value></data>
++  <data name="Player_PositionSelect" xml:space="preserve"><value>Position {0}</value></data>
++  <data name="Player_PositionRating" xml:space="preserve"><value>Rating of position {0}</value></data>
++  <data name="Player_PositionMain" xml:space="preserve"><value>Main</value></data>
++  <data name="Player_PositionMakeMain" xml:space="preserve"><value>Make main</value></data>
++  <data name="Player_PositionMakeMainLabel" xml:space="preserve"><value>Make the {0} position the main one</value></data>
++  <data name="Player_PositionRemove" xml:space="preserve"><value>Remove</value></data>
++  <data name="Player_PositionRemoveLabel" xml:space="preserve"><value>Remove the {0} position</value></data>
++  <data name="Player_PositionAdd" xml:space="preserve"><value>Add a position</value></data>
++  <data name="Players_PositionRated" xml:space="preserve"><value>{0} ({1}/{2})</value></data>
++  <data name="Players_MorePositions" xml:space="preserve"><value>+{0}</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>Theme</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>Automatic</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>Light</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index 2bfdf9f..76fa858 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -293,7 +293,6 @@
+   <data name="Player_Name" xml:space="preserve"><value>Prénom ou pseudo</value></data>
+   <data name="Player_NameRequired" xml:space="preserve"><value>Indique un prénom ou un pseudo.</value></data>
+   <data name="Player_Duplicate" xml:space="preserve"><value>Un joueur porte déjà ce nom. Tu peux quand même l'enregistrer.</value></data>
+-  <data name="Player_Position" xml:space="preserve"><value>Poste préféré ({0}, facultatif)</value></data>
+   <data name="Player_Level" xml:space="preserve"><value>Niveau perçu, de {0} à {1} (facultatif)</value></data>
+   <data name="Player_NoLevel" xml:space="preserve"><value>Non renseigné</value></data>
+   <data name="Player_LevelHint" xml:space="preserve"><value>1 = débutant, 5 = très fort.</value></data>
+@@ -385,6 +384,18 @@
+   <data name="Events_MinuteMore" xml:space="preserve"><value>Minute, une de plus</value></data>
+   <data name="Events_MinuteFromClock" xml:space="preserve"><value>Minute proposée par le chrono : change-la ou efface-la si besoin.</value></data>
+   <data name="Events_MinuteUseClock" xml:space="preserve"><value>Reprendre la minute du chrono</value></data>
++  <data name="Player_PositionsLegend" xml:space="preserve"><value>Postes favoris ({0}, facultatif)</value></data>
++  <data name="Player_PositionsHint" xml:space="preserve"><value>Jusqu'à {0} postes, notés de {1} (à l'aise) à {2} (poste idéal). Le premier est le poste principal.</value></data>
++  <data name="Player_PositionSelect" xml:space="preserve"><value>Poste {0}</value></data>
++  <data name="Player_PositionRating" xml:space="preserve"><value>Note du poste {0}</value></data>
++  <data name="Player_PositionMain" xml:space="preserve"><value>Principal</value></data>
++  <data name="Player_PositionMakeMain" xml:space="preserve"><value>Rendre principal</value></data>
++  <data name="Player_PositionMakeMainLabel" xml:space="preserve"><value>Rendre le poste « {0} » principal</value></data>
++  <data name="Player_PositionRemove" xml:space="preserve"><value>Retirer</value></data>
++  <data name="Player_PositionRemoveLabel" xml:space="preserve"><value>Retirer le poste « {0} »</value></data>
++  <data name="Player_PositionAdd" xml:space="preserve"><value>Ajouter un poste</value></data>
++  <data name="Players_PositionRated" xml:space="preserve"><value>{0} ({1}/{2})</value></data>
++  <data name="Players_MorePositions" xml:space="preserve"><value>+{0}</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>Thème</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>Automatique</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>Clair</value></data>
+diff --git a/src/AlFariq.UI/wwwroot/css/app.css b/src/AlFariq.UI/wwwroot/css/app.css
+index dd26e31..009751e 100644
+--- a/src/AlFariq.UI/wwwroot/css/app.css
++++ b/src/AlFariq.UI/wwwroot/css/app.css
+@@ -330,7 +330,8 @@ h1:focus {
+ 
+ .player-list__details {
+   display: flex;
+-  gap: 0.75rem;
++  flex-wrap: wrap;
++  gap: 0.25rem 0.75rem;
+   margin-inline-start: auto;
+   color: var(--color-muted);
+ }
+@@ -1705,3 +1706,40 @@ ul.field__warning.backup-losses {
+   min-width: 0;
+   text-align: center;
+ }
++
++/* US-048 : postes favoris d'un joueur, une ligne par poste. */
++.positions {
++  border: 0;
++  padding: 0;
++  margin-inline: 0;
++}
++
++.positions legend {
++  padding: 0;
++  margin-bottom: 0.25rem;
++  font-weight: 600;
++}
++
++.positions__list {
++  display: grid;
++  gap: 0.5rem;
++  margin: 0.5rem 0;
++  padding: 0;
++  list-style: none;
++}
++
++.positions__row {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 0.5rem;
++}
++
++.positions__code {
++  flex: 1 1 10rem;
++  min-width: 0;
++}
++
++.positions__rating {
++  flex: 0 0 auto;
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/AlFariq.Client.Core.Tests.csproj b/tests/AlFariq.Client.Core.Tests/AlFariq.Client.Core.Tests.csproj
+index 678c02a..72b43e0 100644
+--- a/tests/AlFariq.Client.Core.Tests/AlFariq.Client.Core.Tests.csproj
++++ b/tests/AlFariq.Client.Core.Tests/AlFariq.Client.Core.Tests.csproj
+@@ -10,6 +10,9 @@
+ 
+   <ItemGroup>
+     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
++    <PackageReference Include="AutoFixture" />
++    <PackageReference Include="AutoFixture.Xunit2" />
++    <PackageReference Include="AwesomeAssertions" />
+     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+     <PackageReference Include="xunit" />
+     <PackageReference Include="xunit.runner.visualstudio">
+diff --git a/tests/AlFariq.Client.Core.Tests/PlayerPositionsServiceTests.cs b/tests/AlFariq.Client.Core.Tests/PlayerPositionsServiceTests.cs
+new file mode 100644
+index 0000000..2dd8461
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/PlayerPositionsServiceTests.cs
+@@ -0,0 +1,163 @@
++using AlFariq.Application;
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++using Microsoft.Extensions.DependencyInjection;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>Plusieurs postes favoris notés par joueur (US-048), à travers les services et la sauvegarde.</summary>
++public sealed class PlayerPositionsServiceTests : IDisposable
++{
++    private const string Keeper = "football.goalkeeper";
++    private const string Defender = "football.defender";
++    private const string Striker = "football.striker";
++
++    private readonly Fixture _fixture = new();
++    private readonly ServiceProvider _app = MatchTestHost.Create(new FakeClock());
++
++    public void Dispose() => _app.Dispose();
++
++    private PlayerService Players => _app.GetRequiredService<PlayerService>();
++
++    private ProfileService Profiles => _app.GetRequiredService<ProfileService>();
++
++    private PlayerInput InputWith(params PlayerPosition[] positions) =>
++        new(_fixture.Create<string>()[..8], positions.FirstOrDefault()?.Code) { Positions = positions };
++
++    [Fact]
++    public async Task Favourite_positions_are_saved_in_order_with_their_ratings()
++    {
++        // Arrange
++        var input = InputWith(new(Defender, 4), new(Striker, 2), new(Keeper, 1));
++
++        // Act
++        var added = await Players.AddAsync(input);
++
++        // Assert
++        var stored = await Players.FindAsync(added.Id);
++        stored!.PreferredPositionCode.Should().Be(Defender);
++        stored.Positions.Select(position => (position.Code, position.Rating))
++            .Should().Equal((Defender, 4), (Striker, 2), (Keeper, 1));
++    }
++
++    [Fact]
++    public async Task A_single_position_without_list_is_rated_three()
++    {
++        // Arrange
++        var input = new PlayerInput("Sami", Defender);
++
++        // Act
++        var added = await Players.AddAsync(input);
++
++        // Assert
++        added.GetRatedPositions().Should().ContainSingle()
++            .Which.Rating.Should().Be(PlayerPosition.DefaultRating);
++    }
++
++    [Fact]
++    public async Task Updating_with_the_same_single_position_keeps_its_rating()
++    {
++        // Arrange
++        var added = await Players.AddAsync(InputWith(new(Defender, 5), new(Keeper, 2)));
++
++        // Act
++        var updated = await Players.UpdateAsync(added.Id, new PlayerInput("Sami", Defender));
++
++        // Assert
++        updated.Positions.Select(position => (position.Code, position.Rating))
++            .Should().Equal((Defender, 5), (Keeper, 2));
++    }
++
++    [Fact]
++    public async Task More_than_five_positions_are_refused()
++    {
++        // Arrange
++        var positions = SportCatalog.Default.PositionCodes.Take(Player.MaxPositions + 1)
++            .Select(code => new PlayerPosition(code)).ToArray();
++
++        // Act
++        var add = () => Players.AddAsync(InputWith(positions));
++
++        // Assert
++        await add.Should().ThrowAsync<ArgumentException>();
++    }
++
++    [Fact]
++    public async Task The_same_position_twice_is_refused()
++    {
++        // Arrange
++        var input = InputWith(new(Defender, 4), new(Defender, 2));
++
++        // Act
++        var add = () => Players.AddAsync(input);
++
++        // Assert
++        await add.Should().ThrowAsync<ArgumentException>();
++    }
++
++    [Theory]
++    [InlineData(0)]
++    [InlineData(6)]
++    public async Task A_rating_outside_one_to_five_is_refused(int rating)
++    {
++        // Arrange
++        var input = InputWith(new PlayerPosition(Defender, rating));
++
++        // Act
++        var add = () => Players.AddAsync(input);
++
++        // Assert
++        await add.Should().ThrowAsync<ArgumentException>();
++    }
++
++    [Fact]
++    public async Task An_unknown_position_is_refused()
++    {
++        // Arrange
++        var input = InputWith(new PlayerPosition("football.unknown", 3));
++
++        // Act
++        var add = () => Players.AddAsync(input);
++
++        // Assert
++        await add.Should().ThrowAsync<ArgumentException>();
++    }
++
++    [Fact]
++    public async Task The_profile_position_becomes_the_main_one_of_the_own_player_and_keeps_the_other_ratings()
++    {
++        // Arrange
++        await Profiles.SaveAsync(new ProfileInput("Sam", "football", Keeper));
++        var me = (await Players.ListAsync()).Single(player => player.ProfileId is not null);
++        await Players.UpdateAsync(me.Id, InputWith(new(Keeper, 4), new(Defender, 5)));
++
++        // Act
++        await Profiles.SaveAsync(new ProfileInput("Sam", "football", Defender));
++
++        // Assert
++        var own = (await Players.ListAsync()).Single(player => player.ProfileId is not null);
++        own.PreferredPositionCode.Should().Be(Defender);
++        own.Positions.Select(position => (position.Code, position.Rating))
++            .Should().Equal((Defender, 5), (Keeper, 4));
++    }
++
++    [Fact]
++    public async Task Positions_survive_a_backup_round_trip()
++    {
++        // Arrange
++        var added = await Players.AddAsync(InputWith(new(Defender, 4), new(Striker, 2)));
++        var backup = _app.GetRequiredService<BackupService>();
++        using var otherDevice = MatchTestHost.Create(new FakeClock());
++
++        // Act
++        var file = await backup.ExportAsync();
++        var content = BackupCodec.Read(file.Content).Content!;
++        await otherDevice.GetRequiredService<BackupService>().ImportAsync(content, ImportMode.Replace);
++
++        // Assert
++        var restored = await otherDevice.GetRequiredService<PlayerService>().FindAsync(added.Id);
++        restored!.Positions.Select(position => (position.Code, position.Rating))
++            .Should().Equal((Defender, 4), (Striker, 2));
++    }
++}
+diff --git a/tests/AlFariq.Domain.Tests/AlFariq.Domain.Tests.csproj b/tests/AlFariq.Domain.Tests/AlFariq.Domain.Tests.csproj
+index 90f75b6..2999d40 100644
+--- a/tests/AlFariq.Domain.Tests/AlFariq.Domain.Tests.csproj
++++ b/tests/AlFariq.Domain.Tests/AlFariq.Domain.Tests.csproj
+@@ -6,6 +6,9 @@
+   </PropertyGroup>
+ 
+   <ItemGroup>
++    <PackageReference Include="AutoFixture" />
++    <PackageReference Include="AutoFixture.Xunit2" />
++    <PackageReference Include="AwesomeAssertions" />
+     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+     <PackageReference Include="xunit" />
+     <PackageReference Include="xunit.runner.visualstudio">
+diff --git a/tests/AlFariq.Domain.Tests/PlayerPositionsTests.cs b/tests/AlFariq.Domain.Tests/PlayerPositionsTests.cs
+new file mode 100644
+index 0000000..d25943d
+--- /dev/null
++++ b/tests/AlFariq.Domain.Tests/PlayerPositionsTests.cs
+@@ -0,0 +1,148 @@
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++
++namespace AlFariq.Domain.Tests;
++
++/// <summary>Postes favoris notés d'un joueur (US-048).</summary>
++public sealed class PlayerPositionsTests
++{
++    private const string Keeper = "football.goalkeeper";
++    private const string Defender = "football.defender";
++    private const string Striker = "football.striker";
++
++    private readonly Fixture _fixture = new();
++
++    [Fact]
++    public void A_player_without_any_position_has_no_rated_position()
++    {
++        // Arrange
++        var player = new Player { Name = _fixture.Create<string>() };
++
++        // Act
++        var positions = player.GetRatedPositions();
++
++        // Assert
++        positions.Should().BeEmpty();
++    }
++
++    [Fact]
++    public void A_player_saved_before_ratings_existed_has_their_position_rated_three()
++    {
++        // Arrange
++        var player = new Player { Name = _fixture.Create<string>(), PreferredPositionCode = Defender };
++
++        // Act
++        var positions = player.GetRatedPositions();
++
++        // Assert
++        positions.Should().ContainSingle()
++            .Which.Should().BeEquivalentTo(new PlayerPosition(Defender, PlayerPosition.DefaultRating));
++    }
++
++    [Fact]
++    public void The_first_position_becomes_the_main_one()
++    {
++        // Arrange
++        var player = new Player();
++        var positions = new[] { new PlayerPosition(Striker, 5), new PlayerPosition(Defender, 2) };
++
++        // Act
++        player.SetPositions(positions);
++
++        // Assert
++        player.PreferredPositionCode.Should().Be(Striker);
++        player.GetRatedPositions().Select(position => position.Rating).Should().Equal(5, 2);
++    }
++
++    [Fact]
++    public void Removing_every_position_clears_the_main_one()
++    {
++        // Arrange
++        var player = new Player();
++        player.SetPositions([new PlayerPosition(Keeper, 4)]);
++
++        // Act
++        player.SetPositions([]);
++
++        // Assert
++        player.PreferredPositionCode.Should().BeNull();
++        player.GetRatedPositions().Should().BeEmpty();
++    }
++
++    [Fact]
++    public void An_existing_position_moved_to_the_front_keeps_its_rating()
++    {
++        // Arrange
++        var player = new Player();
++        player.SetPositions([new PlayerPosition(Keeper, 4), new PlayerPosition(Defender, 5)]);
++
++        // Act
++        player.MakeMainPosition(Defender);
++
++        // Assert
++        player.GetRatedPositions().Select(position => (position.Code, position.Rating))
++            .Should().Equal((Defender, 5), (Keeper, 4));
++        player.PreferredPositionCode.Should().Be(Defender);
++    }
++
++    [Fact]
++    public void A_new_main_position_is_rated_three_and_pushes_the_last_one_out_when_the_list_is_full()
++    {
++        // Arrange
++        var player = new Player();
++        var full = SportCatalog.Default.PositionCodes.Where(code => code != Striker).Take(Player.MaxPositions);
++        player.SetPositions(full.Select(code => new PlayerPosition(code, 1)));
++        var last = player.Positions[^1].Code;
++
++        // Act
++        player.MakeMainPosition(Striker);
++
++        // Assert
++        player.Positions.Should().HaveCount(Player.MaxPositions);
++        player.Positions[0].Should().BeEquivalentTo(new PlayerPosition(Striker, PlayerPosition.DefaultRating));
++        player.Positions.Select(position => position.Code).Should().NotContain(last);
++    }
++
++    [Fact]
++    public void Without_a_profile_position_a_player_without_list_loses_the_old_position()
++    {
++        // Arrange
++        var player = new Player { PreferredPositionCode = Defender };
++
++        // Act
++        player.MakeMainPosition(null);
++
++        // Assert
++        player.PreferredPositionCode.Should().BeNull();
++    }
++
++    [Fact]
++    public void Without_a_profile_position_a_typed_list_is_kept()
++    {
++        // Arrange
++        var player = new Player();
++        player.SetPositions([new PlayerPosition(Keeper, 4), new PlayerPosition(Defender, 2)]);
++
++        // Act
++        player.MakeMainPosition(null);
++
++        // Assert
++        player.Positions.Should().HaveCount(2);
++        player.PreferredPositionCode.Should().Be(Keeper);
++    }
++
++    [Theory]
++    [InlineData(0, false)]
++    [InlineData(1, true)]
++    [InlineData(5, true)]
++    [InlineData(6, false)]
++    public void A_rating_goes_from_one_to_five(int rating, bool expected)
++    {
++        // Arrange & Act
++        var valid = PlayerPosition.IsValidRating(rating);
++
++        // Assert
++        valid.Should().Be(expected);
++    }
++}

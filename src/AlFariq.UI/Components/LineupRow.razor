@@ -9,10 +9,7 @@
             <span class="badge">@L["Players_Me"]</span>
         }
         <span class="lineup__details">
-            @if (Player.PreferredPositionCode is { } position)
-            {
-                <span>@L[SportLabels.PositionKey(position)]</span>
-            }
+            <PositionSummary Player="Player" />
             @if (Player.Level is { } level)
             {
                 <span>@L["Players_LevelShort", level]</span>

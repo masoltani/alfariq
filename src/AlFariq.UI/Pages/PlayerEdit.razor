@@ -54,16 +54,59 @@
                 </div>
             </div>
 
-            <div class="field">
-                <label for="player-position">@L["Player_Position", L[SportLabels.SportKey(_sport.Code)].Value]</label>
-                <select id="player-position" disabled="@IsMe" @bind="_positionCode">
-                    <option value="">@L["Profile_NoPosition"]</option>
-                    @foreach (var positionCode in PositionChoices)
+            <fieldset class="field positions">
+                <legend>@L["Player_PositionsLegend", L[SportLabels.SportKey(_sport.Code)].Value]</legend>
+                <span class="hint">@L["Player_PositionsHint", Player.MaxPositions, PlayerPosition.MinRating, PlayerPosition.MaxRating]</span>
+                <ul class="positions__list">
+                    @for (var index = 0; index < _rows.Count; index++)
                     {
-                        <option @key="positionCode" value="@positionCode">@L[SportLabels.PositionKey(positionCode)]</option>
+                        var row = _rows[index];
+                        var number = index + 1;
+                        var locked = IsMe && index == 0 && _originalPositionCode.Length > 0;
+                        <li @key="row" class="positions__row">
+                            <select class="positions__code" aria-label="@L["Player_PositionSelect", number]"
+                                    disabled="@locked" @bind="row.Code">
+                                @foreach (var positionCode in ChoicesFor(row))
+                                {
+                                    <option @key="positionCode" value="@positionCode">@L[SportLabels.PositionKey(positionCode)]</option>
+                                }
+                            </select>
+                            <select class="positions__rating" aria-label="@L["Player_PositionRating", number]" @bind="row.Rating">
+                                @for (var rating = PlayerPosition.MinRating; rating <= PlayerPosition.MaxRating; rating++)
+                                {
+                                    <option @key="rating" value="@rating">@rating / @PlayerPosition.MaxRating</option>
+                                }
+                            </select>
+                            @if (index == 0)
+                            {
+                                <span class="badge">@L["Player_PositionMain"]</span>
+                            }
+                            else if (!IsMe || _originalPositionCode.Length == 0)
+                            {
+                                <button type="button" class="button button--small button--ghost"
+                                        aria-label="@L["Player_PositionMakeMainLabel", L[SportLabels.PositionKey(row.Code)].Value]"
+                                        @onclick="() => MakeMain(row)">
+                                    @L["Player_PositionMakeMain"]
+                                </button>
+                            }
+                            @if (!locked)
+                            {
+                                <button type="button" class="button button--small button--ghost"
+                                        aria-label="@L["Player_PositionRemoveLabel", L[SportLabels.PositionKey(row.Code)].Value]"
+                                        @onclick="() => RemoveRow(row)">
+                                    @L["Player_PositionRemove"]
+                                </button>
+                            }
+                        </li>
                     }
-                </select>
-            </div>
+                </ul>
+                @if (_rows.Count < Player.MaxPositions && NextFreePosition() is not null)
+                {
+                    <button type="button" class="button button--small button--ghost" @onclick="AddRow">
+                        @L["Player_PositionAdd"]
+                    </button>
+                }
+            </fieldset>
 
             <div class="field">
                 <label for="player-level">@L["Player_Level", Player.MinLevel, Player.MaxLevel]</label>
@@ -114,7 +157,7 @@
     private Sport _sport = SportCatalog.Default;
     private Guid? _loadedId;
     private string _name = "";
-    private string _positionCode = "";
+    private readonly List<PositionRow> _rows = [];
     private string _originalPositionCode = "";
     private string _level = "";
     private bool _initialized;
@@ -126,6 +169,14 @@
     private bool _saveFailed;
     private bool _nameMissing;
 
+    /// <summary>Une ligne de poste en cours de saisie ; la première est le poste principal.</summary>
+    private sealed class PositionRow
+    {
+        public string Code { get; set; } = "";
+
+        public string Rating { get; set; } = PlayerPosition.DefaultRating.ToString();
+    }
+
     /// <summary>Identifiant du joueur à modifier ; null pour un nouveau joueur.</summary>
     [Parameter] public Guid? Id { get; set; }
 
@@ -133,11 +184,40 @@
 
     private string Title => Id is null ? L["Player_NewTitle"] : L["Player_EditTitle"];
 
-    /// <summary>Les postes du sport par défaut, plus celui du joueur s'il vient d'un autre sport.</summary>
-    private IEnumerable<string> PositionChoices =>
-        _originalPositionCode.Length == 0 || _sport.HasPosition(_originalPositionCode)
-            ? _sport.PositionCodes
-            : _sport.PositionCodes.Append(_originalPositionCode);
+    /// <summary>
+    /// Les postes du sport par défaut non pris par une autre ligne, plus celui de la ligne même
+    /// (qui peut venir d'un autre sport).
+    /// </summary>
+    private IEnumerable<string> ChoicesFor(PositionRow row)
+    {
+        var taken = _rows.Where(other => other != row).Select(other => other.Code).ToHashSet();
+        var choices = _sport.PositionCodes.Where(code => !taken.Contains(code)).ToList();
+        if (row.Code.Length > 0 && !choices.Contains(row.Code))
+        {
+            choices.Add(row.Code);
+        }
+
+        return choices;
+    }
+
+    private string? NextFreePosition() =>
+        _sport.PositionCodes.FirstOrDefault(code => _rows.All(row => row.Code != code));
+
+    private void AddRow()
+    {
+        if (NextFreePosition() is { } code && _rows.Count < Player.MaxPositions)
+        {
+            _rows.Add(new PositionRow { Code = code });
+        }
+    }
+
+    private void RemoveRow(PositionRow row) => _rows.Remove(row);
+
+    private void MakeMain(PositionRow row)
+    {
+        _rows.Remove(row);
+        _rows.Insert(0, row);
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -150,7 +230,8 @@
         _initialized = true;
         _loadedId = Id;
         _loaded = _loadFailed = _notFound = _isArchived = _saveFailed = _nameMissing = false;
-        _name = _positionCode = _originalPositionCode = _level = "";
+        _name = _originalPositionCode = _level = "";
+        _rows.Clear();
         IsMe = false;
 
         try
@@ -171,7 +252,12 @@
                 IsMe = player.ProfileId is not null;
                 _isArchived = player.IsArchived;
                 _name = player.Name;
-                _positionCode = _originalPositionCode = player.PreferredPositionCode ?? "";
+                _originalPositionCode = player.PreferredPositionCode ?? "";
+                foreach (var position in player.GetRatedPositions())
+                {
+                    _rows.Add(new PositionRow { Code = position.Code, Rating = position.Rating.ToString() });
+                }
+
                 _level = player.Level?.ToString() ?? "";
             }
 
@@ -198,9 +284,11 @@
             return;
         }
 
-        var position = _positionCode.Length == 0 ? null : _positionCode;
         int? level = int.TryParse(_level, out var parsed) ? parsed : null;
-        var input = new PlayerInput(_name, position, level);
+        var positions = _rows
+            .Select(row => new PlayerPosition(row.Code, int.TryParse(row.Rating, out var rating) ? rating : PlayerPosition.DefaultRating))
+            .ToList();
+        var input = new PlayerInput(_name, positions.FirstOrDefault()?.Code, level) { Positions = positions };
 
         await WriteThenReturnAsync(async () =>
         {

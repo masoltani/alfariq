@@ -84,7 +84,7 @@ public sealed class ProfileService
         var existing = players.FirstOrDefault(player => player.ProfileId == profile.Id);
         var own = existing ?? new Player { ProfileId = profile.Id };
         own.Name = profile.Nickname;
-        own.PreferredPositionCode = profile.PreferredPositionCode;
+        own.MakeMainPosition(profile.PreferredPositionCode);
 
         if (existing is null)
         {

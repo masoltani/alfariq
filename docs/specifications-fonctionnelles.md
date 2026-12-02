@@ -187,7 +187,8 @@ Barre inférieure à 4 entrées : **Accueil**, **Matchs**, **Joueurs** (R0) puis
 - **RG-PRO-05** : le profil local de R0 est fusionné avec le profil du compte à la première connexion (l'utilisateur confirme les champs conservés).
 
 ### 7.2 Joueurs (répertoire)
-- **RG-JOU-01** : un joueur a un nom ou pseudo (obligatoire), un poste préféré, un niveau perçu de 1 à 5 (facultatifs), des notes privées (facultatives).
+- **RG-JOU-01** : un joueur a un nom ou pseudo (obligatoire), un niveau perçu de 1 à 5 et des postes favoris (facultatifs), des notes privées (facultatives).
+- **RG-JOU-07** : un joueur a jusqu'à cinq postes favoris, chacun avec une note de 1 à 5 (3 par défaut), sans doublon ; le premier est le poste principal. Ces notes sont privées comme le niveau perçu (RG-JOU-06). Un joueur qui n'a qu'un poste préféré enregistré garde ce poste, noté 3.
 - **RG-JOU-02** : un joueur **invité** appartient au répertoire de la personne qui l'a créé et n'est visible que d'elle (et des organisateurs des matchs concernés en R1).
 - **RG-JOU-03** : un joueur archivé disparaît des sélections mais reste affiché dans l'historique.
 - **RG-JOU-04** : la suppression d'un joueur est logique ; ses participations passées restent cohérentes.
@@ -212,6 +213,8 @@ Barre inférieure à 4 entrées : **Accueil**, **Matchs**, **Joueurs** (R0) puis
 - **RG-COM-04** : un poste est facultatif ; il n'est unique que par emplacement (un seul joueur par emplacement du schéma).
 - **RG-COM-05** : un remplaçant est un participant de statut « remplaçant » rattaché à un côté, sans emplacement.
 - **RG-COM-06** : la composition est enregistrée au fur et à mesure et peut être restaurée dans son état précédent (annulation de la dernière action).
+- **RG-COM-08** : le choix d'une formation place les joueurs de l'équipe pour obtenir la plus grande somme de notes de poste : note du poste exact, ou, pour le même poste général, cette note moins 1 (au minimum 1). Aucun joueur n'est placé gardien sans ce poste, et un emplacement sans candidat reste libre.
+- **RG-COM-09** : les formations d'un format sont classées pour chaque équipe selon le total de notes qu'elles permettent ; la meilleure est recommandée, jamais appliquée sans geste de l'organisateur.
 - **RG-COM-07** : après le début du match (date passée), la composition est figée pour les joueurs mais modifiable par l'organisateur.
 
 ### 7.5 Suggestion d'équipes équilibrées

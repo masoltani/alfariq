@@ -281,7 +281,6 @@
   <data name="Player_Name" xml:space="preserve"><value>First name or nickname</value></data>
   <data name="Player_NameRequired" xml:space="preserve"><value>Enter a first name or a nickname.</value></data>
   <data name="Player_Duplicate" xml:space="preserve"><value>A player already has this name. You can still save this one.</value></data>
-  <data name="Player_Position" xml:space="preserve"><value>Preferred position ({0}, optional)</value></data>
   <data name="Player_Level" xml:space="preserve"><value>Perceived level, from {0} to {1} (optional)</value></data>
   <data name="Player_NoLevel" xml:space="preserve"><value>Not set</value></data>
   <data name="Player_LevelHint" xml:space="preserve"><value>1 = beginner, 5 = very strong.</value></data>
@@ -372,6 +371,18 @@
   <data name="Events_MinuteMore" xml:space="preserve"><value>Minute, one more</value></data>
   <data name="Events_MinuteFromClock" xml:space="preserve"><value>Minute suggested by the clock: change or clear it if needed.</value></data>
   <data name="Events_MinuteUseClock" xml:space="preserve"><value>Use the clock's minute</value></data>
+  <data name="Player_PositionsLegend" xml:space="preserve"><value>Favourite positions ({0}, optional)</value></data>
+  <data name="Player_PositionsHint" xml:space="preserve"><value>Up to {0} positions, rated from {1} (can cope) to {2} (ideal position). The first one is the main position.</value></data>
+  <data name="Player_PositionSelect" xml:space="preserve"><value>Position {0}</value></data>
+  <data name="Player_PositionRating" xml:space="preserve"><value>Rating of position {0}</value></data>
+  <data name="Player_PositionMain" xml:space="preserve"><value>Main</value></data>
+  <data name="Player_PositionMakeMain" xml:space="preserve"><value>Make main</value></data>
+  <data name="Player_PositionMakeMainLabel" xml:space="preserve"><value>Make the {0} position the main one</value></data>
+  <data name="Player_PositionRemove" xml:space="preserve"><value>Remove</value></data>
+  <data name="Player_PositionRemoveLabel" xml:space="preserve"><value>Remove the {0} position</value></data>
+  <data name="Player_PositionAdd" xml:space="preserve"><value>Add a position</value></data>
+  <data name="Players_PositionRated" xml:space="preserve"><value>{0} ({1}/{2})</value></data>
+  <data name="Players_MorePositions" xml:space="preserve"><value>+{0}</value></data>
   <data name="Theme_Label" xml:space="preserve"><value>Theme</value></data>
   <data name="Theme_Auto" xml:space="preserve"><value>Automatic</value></data>
   <data name="Theme_Light" xml:space="preserve"><value>Light</value></data>

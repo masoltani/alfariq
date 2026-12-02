@@ -1,0 +1,22 @@
+@inject IStringLocalizer<Strings> L
+
+@* Les postes favoris d'un joueur avec leur note (US-048) ; par défaut, seul le poste principal est montré. *@
+@foreach (var position in Shown)
+{
+    <span @key="position.Code">@L["Players_PositionRated", L[SportLabels.PositionKey(position.Code)].Value, position.Rating, PlayerPosition.MaxRating]</span>
+}
+@if (Hidden > 0)
+{
+    <span>@L["Players_MorePositions", Hidden]</span>
+}
+
+@code {
+    [Parameter, EditorRequired] public Player Player { get; set; } = default!;
+
+    /// <summary>Vrai pour lister tous les postes ; sinon le poste principal et le nombre des autres.</summary>
+    [Parameter] public bool All { get; set; }
+
+    private IEnumerable<PlayerPosition> Shown => All ? Player.GetRatedPositions() : Player.GetRatedPositions().Take(1);
+
+    private int Hidden => All ? 0 : Math.Max(0, Player.GetRatedPositions().Count - 1);
+}
