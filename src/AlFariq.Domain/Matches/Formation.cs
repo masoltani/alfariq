@@ -20,13 +20,40 @@ public sealed record FormationSlot(int Index, string PositionCode)
 
         return SportCatalog.BaseOf(positionCode) == SportCatalog.BaseOf(PositionCode) ? 1 : 0;
     }
+
+    /// <summary>
+    /// La note qu'un joueur obtient à cet emplacement (US-049) : sa note pour le poste exact, sinon sa note pour le
+    /// même poste général moins un (au minimum 1), la meilleure l'emportant ; 0 si aucun de ses postes ne convient.
+    /// </summary>
+    public int RatingFor(IReadOnlyList<PlayerPosition> ratings)
+    {
+        ArgumentNullException.ThrowIfNull(ratings);
+
+        var best = 0;
+        foreach (var rating in ratings)
+        {
+            var value = Affinity(rating.Code) switch
+            {
+                2 => rating.Rating,
+                1 => Math.Max(PlayerPosition.MinRating, rating.Rating - 1),
+                _ => 0,
+            };
+            best = Math.Max(best, value);
+        }
+
+        return best;
+    }
 }
 
 /// <summary>Un joueur d'une équipe à répartir sur les emplacements d'une formation.</summary>
 /// <param name="PlayerId">Identifiant du joueur.</param>
 /// <param name="PositionCode">Son poste actuel pour ce match ; null s'il n'en a pas.</param>
 /// <param name="WasOnPitch">Vrai s'il occupait déjà un emplacement.</param>
-public sealed record SlotCandidate(Guid PlayerId, string? PositionCode, bool WasOnPitch);
+/// <param name="Ratings">
+/// Ses postes favoris notés, limités au sport du match (US-049) ; null pour le comportement sans notes.
+/// </param>
+public sealed record SlotCandidate(
+    Guid PlayerId, string? PositionCode, bool WasOnPitch, IReadOnlyList<PlayerPosition>? Ratings = null);
 
 /// <summary>Une disposition d'une équipe sur le terrain, gardien compris.</summary>
 /// <param name="Code">Nom usuel (« 4-4-2 »), unique pour un format et enregistré avec les données.</param>
@@ -46,10 +73,21 @@ public sealed record Formation(string Code, IReadOnlyList<IReadOnlyList<Formatio
     /// sauf le but : personne ne devient gardien automatiquement. Les autres joueurs ne sont placés que si leur poste
     /// correspond.
     /// </summary>
+    /// <remarks>
+    /// Dès qu'un joueur porte ses postes notés (<see cref="SlotCandidate.Ratings"/>), le placement vise la plus
+    /// grande somme de notes (US-049, <see cref="RatingFor"/>) ; à somme égale, les joueurs déjà sur le terrain,
+    /// puis l'ordre de la liste, départagent. Les emplacements sans candidat restent libres, hors le cas des
+    /// joueurs déjà sur le terrain qui gardent une place hors du but.
+    /// </remarks>
     /// <returns>L'emplacement de chaque joueur placé.</returns>
     public IReadOnlyDictionary<Guid, int> Distribute(IReadOnlyList<SlotCandidate> candidates)
     {
         ArgumentNullException.ThrowIfNull(candidates);
+
+        if (candidates.Any(candidate => candidate.Ratings is not null))
+        {
+            return DistributeByRatings(candidates);
+        }
 
         var ordered = candidates.OrderByDescending(candidate => candidate.WasOnPitch).ToList();
         var free = Slots.ToList();
@@ -57,8 +95,7 @@ public sealed record Formation(string Code, IReadOnlyList<IReadOnlyList<Formatio
 
         Fill((candidate, slot) => slot.Affinity(candidate.PositionCode) == 2);
         Fill((candidate, slot) => slot.Affinity(candidate.PositionCode) == 1);
-        Fill((candidate, slot) =>
-            candidate.WasOnPitch && !slot.PositionCode.EndsWith(".goalkeeper", StringComparison.Ordinal));
+        Fill((candidate, slot) => candidate.WasOnPitch && !IsGoalkeeper(slot));
 
         return placed;
 
@@ -72,6 +109,121 @@ public sealed record Formation(string Code, IReadOnlyList<IReadOnlyList<Formatio
                     placed[candidate.PlayerId] = slot.Index;
                     free.Remove(slot);
                 }
+            }
+        }
+    }
+
+    private static bool IsGoalkeeper(FormationSlot slot) =>
+        slot.PositionCode.EndsWith(".goalkeeper", StringComparison.Ordinal);
+
+    private IReadOnlyDictionary<Guid, int> DistributeByRatings(IReadOnlyList<SlotCandidate> candidates)
+    {
+        // Le tri est stable : l'ordre reçu départage les joueurs de même situation.
+        var ordered = candidates.ToList();
+        var count = ordered.Count;
+        var slotCount = Slots.Count;
+        var masks = 1 << slotCount;
+
+        var fit = new int[count, slotCount];
+        for (var player = 0; player < count; player++)
+        {
+            var ratings = ordered[player].Ratings ?? [];
+            for (var slot = 0; slot < slotCount; slot++)
+            {
+                fit[player, slot] = Slots[slot].RatingFor(ratings);
+            }
+        }
+
+        // best[i, mask] : meilleur total en ayant examiné i joueurs et occupé les emplacements de mask.
+        // Poids : la note d'abord, puis la présence sur le terrain, puis le rang dans la liste.
+        var best = new long[count + 1, masks];
+        var before = new int[count + 1, masks];
+        var took = new int[count + 1, masks];
+        for (var i = 0; i <= count; i++)
+        {
+            for (var mask = 0; mask < masks; mask++)
+            {
+                best[i, mask] = -1;
+            }
+        }
+
+        best[0, 0] = 0;
+        for (var player = 0; player < count; player++)
+        {
+            var bonus = (ordered[player].WasOnPitch ? 10_000L : 0L) + (count - player);
+            for (var mask = 0; mask < masks; mask++)
+            {
+                var current = best[player, mask];
+                if (current < 0)
+                {
+                    continue;
+                }
+
+                Improve(player + 1, mask, current, mask, -1);
+                for (var slot = 0; slot < slotCount; slot++)
+                {
+                    if ((mask & (1 << slot)) == 0 && fit[player, slot] > 0)
+                    {
+                        Improve(
+                            player + 1,
+                            mask | (1 << slot),
+                            current + (fit[player, slot] * 1_000_000L) + bonus,
+                            mask,
+                            slot);
+                    }
+                }
+            }
+        }
+
+        var end = 0;
+        for (var mask = 1; mask < masks; mask++)
+        {
+            if (best[count, mask] > best[count, end])
+            {
+                end = mask;
+            }
+        }
+
+        var placed = new Dictionary<Guid, int>();
+        var free = Slots.ToList();
+        var state = end;
+        for (var player = count; player > 0; player--)
+        {
+            var slot = took[player, state];
+            if (slot >= 0)
+            {
+                placed[ordered[player - 1].PlayerId] = Slots[slot].Index;
+                free.Remove(Slots[slot]);
+            }
+
+            state = before[player, state];
+        }
+
+        // Comme sans notes : un joueur déjà sur le terrain garde une place libre, jamais celle du gardien.
+        foreach (var candidate in ordered.Where(candidate => candidate.WasOnPitch))
+        {
+            if (placed.ContainsKey(candidate.PlayerId))
+            {
+                continue;
+            }
+
+            var slot = free.FirstOrDefault(open => !IsGoalkeeper(open));
+            if (slot is not null)
+            {
+                placed[candidate.PlayerId] = slot.Index;
+                free.Remove(slot);
+            }
+        }
+
+        return placed;
+
+        void Improve(int row, int mask, long value, int previousMask, int slot)
+        {
+            if (value > best[row, mask])
+            {
+                best[row, mask] = value;
+                before[row, mask] = previousMask;
+                took[row, mask] = slot;
             }
         }
     }

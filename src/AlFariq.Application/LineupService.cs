@@ -292,10 +292,14 @@ public sealed class LineupService
 
             var team = lineup.Team(side);
             var previous = team.OnPitch.ToDictionary(entry => entry.Value.Id, entry => entry.Key);
+            var sport = SportCatalog.Find(lineup.Match.SportCode);
             var candidates = team.Players
                 .OrderBy(player => previous.GetValueOrDefault(player.Id, int.MaxValue))
                 .Select(player => new SlotCandidate(
-                    player.Id, team.Positions.GetValueOrDefault(player.Id), previous.ContainsKey(player.Id)))
+                    player.Id,
+                    team.Positions.GetValueOrDefault(player.Id),
+                    previous.ContainsKey(player.Id),
+                    RatingsFor(player, sport, team.Positions.GetValueOrDefault(player.Id))))
                 .ToList();
             var placed = formation?.Distribute(candidates) ?? new Dictionary<Guid, int>();
             var members = team.Players.Select(player => player.Id).ToHashSet();
@@ -327,6 +331,23 @@ public sealed class LineupService
         {
             _writeGate.Release();
         }
+    }
+
+    /// <summary>
+    /// Les postes notés d'un joueur dans le sport du match (US-049). Un joueur sans poste favori garde, comme avant,
+    /// son poste du match, noté par défaut.
+    /// </summary>
+    internal static IReadOnlyList<PlayerPosition> RatingsFor(Player player, Sport? sport, string? matchPositionCode)
+    {
+        var ratings = player.GetRatedPositions()
+            .Where(position => sport is not null && sport.HasPosition(position.Code))
+            .ToList();
+        if (ratings.Count == 0 && matchPositionCode is not null)
+        {
+            ratings.Add(new PlayerPosition(matchPositionCode));
+        }
+
+        return ratings;
     }
 
     /// <summary>

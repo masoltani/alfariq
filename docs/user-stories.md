@@ -462,6 +462,8 @@ Critères d'acceptation :
 - Aucune note n'est modifiée par l'attribution ; le poste de chaque joueur placé devient celui de son emplacement, comme aujourd'hui.
 - Tous les textes existent en trois langues ; écran utilisable sur 320 px, cibles d'au moins 44 px, écriture de droite à gauche.
 
+**Note (US-049)** : `Formation.Distribute` garde l'ancien comportement quand aucun candidat ne porte de notes. Dès qu'un `SlotCandidate` porte `Ratings` (ce que fait `LineupService.SetFormationAsync`, avec les postes du sport du match), le placement maximise la somme des notes par programmation dynamique sur les emplacements (11 au plus) : `FormationSlot.RatingFor` vaut la note du poste exact, sinon celle du même poste général moins 1 (au minimum 1), sinon 0, et seul un emplacement noté plus de 0 peut être occupé. Départage : joueurs déjà sur le terrain, puis ordre de la liste. Un joueur déjà placé que rien ne convient prend ensuite une place libre hors du but. Un joueur sans poste favori garde, comme avant, son poste du match noté 3. Aucune note n'est modifiée. Reste à faire : classement des formations (US-066).
+
 ### US-066 — Formations recommandées selon les notes
 En tant qu'organisateur ou entraîneur, je veux que les formations proposées (4-4-2, 4-3-3...) soient classées selon les meilleures notes qu'elles permettent d'obtenir afin de choisir celle qui met mon équipe en valeur.
 Priorité : S — Taille : M — Dépend de : US-049

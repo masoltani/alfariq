@@ -1,0 +1,616 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index f612c0a..c2288db 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.22.0</Version>
++    <Version>0.23.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 0c52af3..2b8e9e1 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -462,6 +462,8 @@ Critères d'acceptation :
+ - Aucune note n'est modifiée par l'attribution ; le poste de chaque joueur placé devient celui de son emplacement, comme aujourd'hui.
+ - Tous les textes existent en trois langues ; écran utilisable sur 320 px, cibles d'au moins 44 px, écriture de droite à gauche.
+ 
++**Note (US-049)** : `Formation.Distribute` garde l'ancien comportement quand aucun candidat ne porte de notes. Dès qu'un `SlotCandidate` porte `Ratings` (ce que fait `LineupService.SetFormationAsync`, avec les postes du sport du match), le placement maximise la somme des notes par programmation dynamique sur les emplacements (11 au plus) : `FormationSlot.RatingFor` vaut la note du poste exact, sinon celle du même poste général moins 1 (au minimum 1), sinon 0, et seul un emplacement noté plus de 0 peut être occupé. Départage : joueurs déjà sur le terrain, puis ordre de la liste. Un joueur déjà placé que rien ne convient prend ensuite une place libre hors du but. Un joueur sans poste favori garde, comme avant, son poste du match noté 3. Aucune note n'est modifiée. Reste à faire : classement des formations (US-066).
++
+ ### US-066 — Formations recommandées selon les notes
+ En tant qu'organisateur ou entraîneur, je veux que les formations proposées (4-4-2, 4-3-3...) soient classées selon les meilleures notes qu'elles permettent d'obtenir afin de choisir celle qui met mon équipe en valeur.
+ Priorité : S — Taille : M — Dépend de : US-049
+diff --git a/src/AlFariq.Application/LineupService.cs b/src/AlFariq.Application/LineupService.cs
+index 4628d60..24c89d3 100644
+--- a/src/AlFariq.Application/LineupService.cs
++++ b/src/AlFariq.Application/LineupService.cs
+@@ -292,10 +292,14 @@ public sealed class LineupService
+ 
+             var team = lineup.Team(side);
+             var previous = team.OnPitch.ToDictionary(entry => entry.Value.Id, entry => entry.Key);
++            var sport = SportCatalog.Find(lineup.Match.SportCode);
+             var candidates = team.Players
+                 .OrderBy(player => previous.GetValueOrDefault(player.Id, int.MaxValue))
+                 .Select(player => new SlotCandidate(
+-                    player.Id, team.Positions.GetValueOrDefault(player.Id), previous.ContainsKey(player.Id)))
++                    player.Id,
++                    team.Positions.GetValueOrDefault(player.Id),
++                    previous.ContainsKey(player.Id),
++                    RatingsFor(player, sport, team.Positions.GetValueOrDefault(player.Id))))
+                 .ToList();
+             var placed = formation?.Distribute(candidates) ?? new Dictionary<Guid, int>();
+             var members = team.Players.Select(player => player.Id).ToHashSet();
+@@ -329,6 +333,23 @@ public sealed class LineupService
+         }
+     }
+ 
++    /// <summary>
++    /// Les postes notés d'un joueur dans le sport du match (US-049). Un joueur sans poste favori garde, comme avant,
++    /// son poste du match, noté par défaut.
++    /// </summary>
++    internal static IReadOnlyList<PlayerPosition> RatingsFor(Player player, Sport? sport, string? matchPositionCode)
++    {
++        var ratings = player.GetRatedPositions()
++            .Where(position => sport is not null && sport.HasPosition(position.Code))
++            .ToList();
++        if (ratings.Count == 0 && matchPositionCode is not null)
++        {
++            ratings.Add(new PlayerPosition(matchPositionCode));
++        }
++
++        return ratings;
++    }
++
+     /// <summary>
+     /// Place un joueur sur un emplacement, ou le libère (<paramref name="playerId"/> null). Un joueur non assigné
+     /// rejoint l'équipe. L'occupant précédent sort du terrain ; si le nouveau venu était déjà sur le terrain, les
+diff --git a/src/AlFariq.Domain/Matches/Formation.cs b/src/AlFariq.Domain/Matches/Formation.cs
+index d7c465d..02d91a4 100644
+--- a/src/AlFariq.Domain/Matches/Formation.cs
++++ b/src/AlFariq.Domain/Matches/Formation.cs
+@@ -20,13 +20,40 @@ public sealed record FormationSlot(int Index, string PositionCode)
+ 
+         return SportCatalog.BaseOf(positionCode) == SportCatalog.BaseOf(PositionCode) ? 1 : 0;
+     }
++
++    /// <summary>
++    /// La note qu'un joueur obtient à cet emplacement (US-049) : sa note pour le poste exact, sinon sa note pour le
++    /// même poste général moins un (au minimum 1), la meilleure l'emportant ; 0 si aucun de ses postes ne convient.
++    /// </summary>
++    public int RatingFor(IReadOnlyList<PlayerPosition> ratings)
++    {
++        ArgumentNullException.ThrowIfNull(ratings);
++
++        var best = 0;
++        foreach (var rating in ratings)
++        {
++            var value = Affinity(rating.Code) switch
++            {
++                2 => rating.Rating,
++                1 => Math.Max(PlayerPosition.MinRating, rating.Rating - 1),
++                _ => 0,
++            };
++            best = Math.Max(best, value);
++        }
++
++        return best;
++    }
+ }
+ 
+ /// <summary>Un joueur d'une équipe à répartir sur les emplacements d'une formation.</summary>
+ /// <param name="PlayerId">Identifiant du joueur.</param>
+ /// <param name="PositionCode">Son poste actuel pour ce match ; null s'il n'en a pas.</param>
+ /// <param name="WasOnPitch">Vrai s'il occupait déjà un emplacement.</param>
+-public sealed record SlotCandidate(Guid PlayerId, string? PositionCode, bool WasOnPitch);
++/// <param name="Ratings">
++/// Ses postes favoris notés, limités au sport du match (US-049) ; null pour le comportement sans notes.
++/// </param>
++public sealed record SlotCandidate(
++    Guid PlayerId, string? PositionCode, bool WasOnPitch, IReadOnlyList<PlayerPosition>? Ratings = null);
+ 
+ /// <summary>Une disposition d'une équipe sur le terrain, gardien compris.</summary>
+ /// <param name="Code">Nom usuel (« 4-4-2 »), unique pour un format et enregistré avec les données.</param>
+@@ -46,19 +73,29 @@ public sealed record Formation(string Code, IReadOnlyList<IReadOnlyList<Formatio
+     /// sauf le but : personne ne devient gardien automatiquement. Les autres joueurs ne sont placés que si leur poste
+     /// correspond.
+     /// </summary>
++    /// <remarks>
++    /// Dès qu'un joueur porte ses postes notés (<see cref="SlotCandidate.Ratings"/>), le placement vise la plus
++    /// grande somme de notes (US-049, <see cref="RatingFor"/>) ; à somme égale, les joueurs déjà sur le terrain,
++    /// puis l'ordre de la liste, départagent. Les emplacements sans candidat restent libres, hors le cas des
++    /// joueurs déjà sur le terrain qui gardent une place hors du but.
++    /// </remarks>
+     /// <returns>L'emplacement de chaque joueur placé.</returns>
+     public IReadOnlyDictionary<Guid, int> Distribute(IReadOnlyList<SlotCandidate> candidates)
+     {
+         ArgumentNullException.ThrowIfNull(candidates);
+ 
++        if (candidates.Any(candidate => candidate.Ratings is not null))
++        {
++            return DistributeByRatings(candidates);
++        }
++
+         var ordered = candidates.OrderByDescending(candidate => candidate.WasOnPitch).ToList();
+         var free = Slots.ToList();
+         var placed = new Dictionary<Guid, int>();
+ 
+         Fill((candidate, slot) => slot.Affinity(candidate.PositionCode) == 2);
+         Fill((candidate, slot) => slot.Affinity(candidate.PositionCode) == 1);
+-        Fill((candidate, slot) =>
+-            candidate.WasOnPitch && !slot.PositionCode.EndsWith(".goalkeeper", StringComparison.Ordinal));
++        Fill((candidate, slot) => candidate.WasOnPitch && !IsGoalkeeper(slot));
+ 
+         return placed;
+ 
+@@ -75,4 +112,119 @@ public sealed record Formation(string Code, IReadOnlyList<IReadOnlyList<Formatio
+             }
+         }
+     }
++
++    private static bool IsGoalkeeper(FormationSlot slot) =>
++        slot.PositionCode.EndsWith(".goalkeeper", StringComparison.Ordinal);
++
++    private IReadOnlyDictionary<Guid, int> DistributeByRatings(IReadOnlyList<SlotCandidate> candidates)
++    {
++        // Le tri est stable : l'ordre reçu départage les joueurs de même situation.
++        var ordered = candidates.ToList();
++        var count = ordered.Count;
++        var slotCount = Slots.Count;
++        var masks = 1 << slotCount;
++
++        var fit = new int[count, slotCount];
++        for (var player = 0; player < count; player++)
++        {
++            var ratings = ordered[player].Ratings ?? [];
++            for (var slot = 0; slot < slotCount; slot++)
++            {
++                fit[player, slot] = Slots[slot].RatingFor(ratings);
++            }
++        }
++
++        // best[i, mask] : meilleur total en ayant examiné i joueurs et occupé les emplacements de mask.
++        // Poids : la note d'abord, puis la présence sur le terrain, puis le rang dans la liste.
++        var best = new long[count + 1, masks];
++        var before = new int[count + 1, masks];
++        var took = new int[count + 1, masks];
++        for (var i = 0; i <= count; i++)
++        {
++            for (var mask = 0; mask < masks; mask++)
++            {
++                best[i, mask] = -1;
++            }
++        }
++
++        best[0, 0] = 0;
++        for (var player = 0; player < count; player++)
++        {
++            var bonus = (ordered[player].WasOnPitch ? 10_000L : 0L) + (count - player);
++            for (var mask = 0; mask < masks; mask++)
++            {
++                var current = best[player, mask];
++                if (current < 0)
++                {
++                    continue;
++                }
++
++                Improve(player + 1, mask, current, mask, -1);
++                for (var slot = 0; slot < slotCount; slot++)
++                {
++                    if ((mask & (1 << slot)) == 0 && fit[player, slot] > 0)
++                    {
++                        Improve(
++                            player + 1,
++                            mask | (1 << slot),
++                            current + (fit[player, slot] * 1_000_000L) + bonus,
++                            mask,
++                            slot);
++                    }
++                }
++            }
++        }
++
++        var end = 0;
++        for (var mask = 1; mask < masks; mask++)
++        {
++            if (best[count, mask] > best[count, end])
++            {
++                end = mask;
++            }
++        }
++
++        var placed = new Dictionary<Guid, int>();
++        var free = Slots.ToList();
++        var state = end;
++        for (var player = count; player > 0; player--)
++        {
++            var slot = took[player, state];
++            if (slot >= 0)
++            {
++                placed[ordered[player - 1].PlayerId] = Slots[slot].Index;
++                free.Remove(Slots[slot]);
++            }
++
++            state = before[player, state];
++        }
++
++        // Comme sans notes : un joueur déjà sur le terrain garde une place libre, jamais celle du gardien.
++        foreach (var candidate in ordered.Where(candidate => candidate.WasOnPitch))
++        {
++            if (placed.ContainsKey(candidate.PlayerId))
++            {
++                continue;
++            }
++
++            var slot = free.FirstOrDefault(open => !IsGoalkeeper(open));
++            if (slot is not null)
++            {
++                placed[candidate.PlayerId] = slot.Index;
++                free.Remove(slot);
++            }
++        }
++
++        return placed;
++
++        void Improve(int row, int mask, long value, int previousMask, int slot)
++        {
++            if (value > best[row, mask])
++            {
++                best[row, mask] = value;
++                before[row, mask] = previousMask;
++                took[row, mask] = slot;
++            }
++        }
++    }
+ }
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index d427def..01b9d7d 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.23.0",
++      "date": "2026-12-02",
++      "changes": [
++        {
++          "type": "changed",
++          "text": {
++            "fr": "Quand tu choisis une formation, les joueurs sont placés là où leurs notes de poste sont les meilleures. Un joueur n'est jamais mis gardien sans avoir ce poste, et une place que personne ne peut tenir reste libre.",
++            "en": "When you pick a formation, players are placed where their position ratings are best. Nobody is put in goal without having that position, and a spot nobody can fill stays empty.",
++            "ar": "عند اختيار تشكيلة يوضع اللاعبون حيث تكون تقييمات مراكزهم الأفضل. لا يوضع أحد حارس مرمى دون أن يملك هذا المركز، ويبقى المكان الذي لا يستطيع أحد شغله فارغًا."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.22.0",
+       "date": "2026-12-02",
+diff --git a/tests/AlFariq.Client.Core.Tests/LineupRatingsTests.cs b/tests/AlFariq.Client.Core.Tests/LineupRatingsTests.cs
+new file mode 100644
+index 0000000..3e06fdc
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/LineupRatingsTests.cs
+@@ -0,0 +1,123 @@
++using AlFariq.Application;
++using AlFariq.Domain;
++using AwesomeAssertions;
++using Microsoft.Extensions.DependencyInjection;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>Le choix d'une formation place les joueurs selon leurs notes de poste (US-049).</summary>
++public sealed class LineupRatingsTests : IDisposable
++{
++    private const string Keeper = "football.goalkeeper";
++    private const string Defender = "football.defender";
++    private const string Midfielder = "football.midfielder";
++    private const string Forward = "football.forward";
++
++    private static readonly MatchInput Evening = new(new DateOnly(2026, 12, 2), new TimeOnly(20, 0), 5);
++
++    private readonly ServiceProvider _app = MatchTestHost.Create(new FakeClock());
++
++    public void Dispose() => _app.Dispose();
++
++    private LineupService Lineups => _app.GetRequiredService<LineupService>();
++
++    private async Task<Guid> NewMatchAsync() => (await _app.GetRequiredService<MatchService>().CreateAsync(Evening)).Id;
++
++    private async Task<Guid> JoinAsync(Guid match, string name, TeamSide side, params PlayerPosition[] positions)
++    {
++        var player = (await _app.GetRequiredService<SquadService>().AddNewPlayerAsync(match, name)).Id;
++        await _app.GetRequiredService<PlayerService>()
++            .UpdateAsync(player, new PlayerInput(name, positions.FirstOrDefault()?.Code) { Positions = positions });
++        await Lineups.AssignAsync(match, player, side);
++        return player;
++    }
++
++    private async Task<TeamLineup> TeamAsync(Guid match, TeamSide side)
++    {
++        var lineup = await Lineups.GetAsync(match);
++        return side == TeamSide.A ? lineup!.TeamA : lineup!.TeamB;
++    }
++
++    [Fact]
++    public async Task Choosing_a_formation_places_each_player_where_their_rating_is_best()
++    {
++        // Arrange
++        var match = await NewMatchAsync();
++        var versatile = await JoinAsync(match, "Polyvalent", TeamSide.A, new(Forward, 5), new(Midfielder, 5));
++        var midfielder = await JoinAsync(match, "Milieu", TeamSide.A, new(Midfielder, 4), new(Forward, 3));
++        var keeper = await JoinAsync(match, "Gardien", TeamSide.A, new(Keeper, 5));
++
++        // Act
++        await Lineups.SetFormationAsync(match, TeamSide.A, "2-1-1");
++
++        // Assert
++        var team = await TeamAsync(match, TeamSide.A);
++        team.Positions[versatile].Should().Be(Forward);
++        team.Positions[midfielder].Should().Be(Midfielder);
++        team.Positions[keeper].Should().Be(Keeper);
++    }
++
++    [Fact]
++    public async Task A_field_player_is_never_put_in_goal_automatically()
++    {
++        // Arrange
++        var match = await NewMatchAsync();
++        var player = await JoinAsync(match, "Défenseur", TeamSide.A, new(Defender, 5));
++
++        // Act
++        await Lineups.SetFormationAsync(match, TeamSide.A, "2-1-1");
++
++        // Assert
++        var team = await TeamAsync(match, TeamSide.A);
++        team.Positions[player].Should().Be(Defender);
++        team.OnPitch.Values.Select(placed => placed.Id).Should().Equal(player);
++    }
++
++    [Fact]
++    public async Task Ratings_of_another_sport_are_ignored()
++    {
++        // Arrange
++        var match = await NewMatchAsync();
++        var player = await JoinAsync(match, "Basketteur", TeamSide.A, new("basketball.guard", 5));
++
++        // Act
++        await Lineups.SetFormationAsync(match, TeamSide.A, "2-1-1");
++
++        // Assert
++        (await TeamAsync(match, TeamSide.A)).OnPitch.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task The_formation_of_one_team_does_not_move_the_other_team()
++    {
++        // Arrange
++        var match = await NewMatchAsync();
++        var home = await JoinAsync(match, "Domicile", TeamSide.A, new(Forward, 4));
++        var away = await JoinAsync(match, "Extérieur", TeamSide.B, new(Forward, 4));
++        await Lineups.SetFormationAsync(match, TeamSide.B, "2-1-1");
++
++        // Act
++        await Lineups.SetFormationAsync(match, TeamSide.A, "1-2-1");
++
++        // Assert
++        (await TeamAsync(match, TeamSide.A)).Positions[home].Should().Be(Forward);
++        (await TeamAsync(match, TeamSide.B)).Formation!.Code.Should().Be("2-1-1");
++        (await TeamAsync(match, TeamSide.B)).Positions[away].Should().Be(Forward);
++    }
++
++    [Fact]
++    public async Task Ratings_never_change_when_a_formation_is_chosen()
++    {
++        // Arrange
++        var match = await NewMatchAsync();
++        var player = await JoinAsync(match, "Sami", TeamSide.A, new(Defender, 5), new(Midfielder, 2));
++
++        // Act
++        await Lineups.SetFormationAsync(match, TeamSide.A, "2-1-1");
++
++        // Assert
++        var stored = await _app.GetRequiredService<PlayerService>().FindAsync(player);
++        stored!.Positions.Select(position => (position.Code, position.Rating))
++            .Should().Equal((Defender, 5), (Midfielder, 2));
++    }
++}
+diff --git a/tests/AlFariq.Domain.Tests/FormationRatingsTests.cs b/tests/AlFariq.Domain.Tests/FormationRatingsTests.cs
+new file mode 100644
+index 0000000..d34bb8e
+--- /dev/null
++++ b/tests/AlFariq.Domain.Tests/FormationRatingsTests.cs
+@@ -0,0 +1,189 @@
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++
++namespace AlFariq.Domain.Tests;
++
++/// <summary>Attribution des postes selon les notes (US-049).</summary>
++public sealed class FormationRatingsTests
++{
++    private const string Keeper = "football.goalkeeper";
++    private const string Defender = "football.defender";
++    private const string LeftBack = "football.left_back";
++    private const string Midfielder = "football.midfielder";
++    private const string Forward = "football.forward";
++
++    private readonly Fixture _fixture = new();
++
++    // 2-1-1 : gardien (0), deux défenseurs (1, 2), milieu (3), attaquant (4).
++    private static Formation FiveASide => FormationCatalog.Find("football", 5, "2-1-1")!;
++
++    private SlotCandidate Candidate(bool onPitch, params PlayerPosition[] ratings) =>
++        new(_fixture.Create<Guid>(), null, onPitch, ratings);
++
++    private static string PositionOf(Formation formation, IReadOnlyDictionary<Guid, int> placed, SlotCandidate who) =>
++        formation.Slots[placed[who.PlayerId]].PositionCode;
++
++    [Theory]
++    [InlineData(LeftBack, 4, "football.left_back", 4)]
++    [InlineData(Defender, 5, "football.left_back", 4)]
++    [InlineData(Defender, 1, "football.left_back", 1)]
++    [InlineData("football.right_back", 5, "football.left_back", 4)]
++    [InlineData(Forward, 5, "football.left_back", 0)]
++    public void A_slot_rates_a_position_by_exact_match_or_one_point_less_for_the_same_family(
++        string positionCode, int rating, string slotCode, int expected)
++    {
++        // Arrange
++        var slot = new FormationSlot(0, slotCode);
++        var ratings = new[] { new PlayerPosition(positionCode, rating) };
++
++        // Act
++        var result = slot.RatingFor(ratings);
++
++        // Assert
++        result.Should().Be(expected);
++    }
++
++    [Fact]
++    public void A_slot_keeps_the_best_of_the_exact_and_the_neighbour_positions()
++    {
++        // Arrange
++        var slot = new FormationSlot(0, LeftBack);
++        var ratings = new[] { new PlayerPosition(LeftBack, 2), new PlayerPosition(Defender, 5) };
++
++        // Act
++        var result = slot.RatingFor(ratings);
++
++        // Assert
++        result.Should().Be(4);
++    }
++
++    [Fact]
++    public void Players_are_placed_for_the_best_total_not_one_after_the_other()
++    {
++        // Arrange
++        var formation = FiveASide;
++        var keeper = Candidate(false, new(Keeper, 5));
++        var firstDefender = Candidate(false, new(Defender, 3));
++        var secondDefender = Candidate(false, new(Defender, 3));
++        var versatile = Candidate(false, new(Forward, 5), new(Midfielder, 5));
++        var midfielder = Candidate(false, new(Midfielder, 4), new(Forward, 3));
++
++        // Act
++        var placed = formation.Distribute([versatile, keeper, firstDefender, secondDefender, midfielder]);
++
++        // Assert
++        PositionOf(formation, placed, versatile).Should().Be(Forward);
++        PositionOf(formation, placed, midfielder).Should().Be(Midfielder);
++        placed.Should().HaveCount(5);
++    }
++
++    [Fact]
++    public void Nobody_becomes_goalkeeper_without_the_goalkeeper_position()
++    {
++        // Arrange
++        var formation = FiveASide;
++        var players = Enumerable.Range(0, 4).Select(_ => Candidate(false, new(Defender, 5), new(Forward, 5))).ToList();
++
++        // Act
++        var placed = formation.Distribute(players);
++
++        // Assert
++        placed.Values.Should().NotContain(0);
++        placed.Should().HaveCount(3);
++    }
++
++    [Fact]
++    public void A_slot_nobody_fits_stays_free()
++    {
++        // Arrange
++        var formation = FiveASide;
++        var defenders = new[] { Candidate(false, new(Defender, 4)), Candidate(false, new(Defender, 2)) };
++
++        // Act
++        var placed = formation.Distribute(defenders);
++
++        // Assert
++        placed.Values.Should().BeEquivalentTo([1, 2]);
++    }
++
++    [Fact]
++    public void On_equal_ratings_the_player_already_on_the_pitch_keeps_the_place()
++    {
++        // Arrange
++        var formation = FiveASide;
++        var listedFirst = Candidate(false, new(Forward, 4));
++        var onPitch = Candidate(true, new(Forward, 4));
++
++        // Act
++        var placed = formation.Distribute([listedFirst, onPitch]);
++
++        // Assert
++        placed.Should().ContainKey(onPitch.PlayerId).And.NotContainKey(listedFirst.PlayerId);
++    }
++
++    [Fact]
++    public void On_equal_ratings_and_situation_the_list_order_decides()
++    {
++        // Arrange
++        var formation = FiveASide;
++        var first = Candidate(false, new(Forward, 4));
++        var second = Candidate(false, new(Forward, 4));
++
++        // Act
++        var placed = formation.Distribute([first, second]);
++
++        // Assert
++        placed.Should().ContainKey(first.PlayerId).And.NotContainKey(second.PlayerId);
++    }
++
++    [Fact]
++    public void The_same_data_always_gives_the_same_result()
++    {
++        // Arrange
++        var formation = FiveASide;
++        var players = new[]
++        {
++            Candidate(false, new(Keeper, 3)), Candidate(true, new(Defender, 3), new(Midfielder, 3)),
++            Candidate(false, new(Defender, 3), new(Midfielder, 3)), Candidate(false, new(Midfielder, 3)),
++            Candidate(true, new(Forward, 3), new(Midfielder, 3)),
++        };
++
++        // Act
++        var first = formation.Distribute(players);
++        var second = formation.Distribute(players);
++
++        // Assert
++        second.Should().BeEquivalentTo(first);
++    }
++
++    [Fact]
++    public void A_player_already_on_the_pitch_without_rating_keeps_a_free_place_outside_the_goal()
++    {
++        // Arrange
++        var formation = FiveASide;
++        var keeper = Candidate(false, new(Keeper, 4));
++        var unrated = Candidate(true);
++
++        // Act
++        var placed = formation.Distribute([keeper, unrated]);
++
++        // Assert
++        placed[keeper.PlayerId].Should().Be(0);
++        placed[unrated.PlayerId].Should().NotBe(0);
++    }
++
++    [Fact]
++    public void A_player_off_the_pitch_without_rating_is_not_placed()
++    {
++        // Arrange
++        var formation = FiveASide;
++        var unrated = Candidate(false);
++
++        // Act
++        var placed = formation.Distribute([unrated]);
++
++        // Assert
++        placed.Should().BeEmpty();
++    }
++}

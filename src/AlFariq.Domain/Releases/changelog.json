@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.23.0",
+      "date": "2026-12-02",
+      "changes": [
+        {
+          "type": "changed",
+          "text": {
+            "fr": "Quand tu choisis une formation, les joueurs sont placés là où leurs notes de poste sont les meilleures. Un joueur n'est jamais mis gardien sans avoir ce poste, et une place que personne ne peut tenir reste libre.",
+            "en": "When you pick a formation, players are placed where their position ratings are best. Nobody is put in goal without having that position, and a spot nobody can fill stays empty.",
+            "ar": "عند اختيار تشكيلة يوضع اللاعبون حيث تكون تقييمات مراكزهم الأفضل. لا يوضع أحد حارس مرمى دون أن يملك هذا المركز، ويبقى المكان الذي لا يستطيع أحد شغله فارغًا."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.22.0",
       "date": "2026-12-02",
       "changes": [
