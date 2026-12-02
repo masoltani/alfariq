@@ -36,17 +36,20 @@
             @L["Home_MatchFormat", _lineup.Match.PlayersPerSide]
         </p>
 
-        <fieldset class="segmented pitch-teams">
-            <legend class="sr-only">@L["Pitch_Team"]</legend>
-            @foreach (var candidate in new[] { _lineup.TeamA, _lineup.TeamB })
-            {
-                <label @key="candidate.Side" class="segmented__option">
-                    <input type="radio" name="pitch-team" checked="@(candidate.Side == _side)"
-                           @onchange="() => ShowTeam(candidate.Side)" />
-                    <span class="team-color--@candidate.ColorCode" dir="auto">@Label(candidate)</span>
-                </label>
-            }
-        </fieldset>
+        if (_lineup.Teams.Count > 1)
+        {
+            <fieldset class="segmented pitch-teams">
+                <legend class="sr-only">@L["Pitch_Team"]</legend>
+                @foreach (var candidate in _lineup.Teams)
+                {
+                    <label @key="candidate.Side" class="segmented__option">
+                        <input type="radio" name="pitch-team" checked="@(candidate.Side == _side)"
+                               @onchange="() => ShowTeam(candidate.Side)" />
+                        <span class="team-color--@candidate.ColorCode" dir="auto">@Label(candidate)</span>
+                    </label>
+                }
+            </fieldset>
+        }
 
         <p class="sr-only" role="status">@_announcement</p>
         @if (_saveFailed)
@@ -305,7 +308,7 @@
         return ranking;
     }
 
-    private string Label(TeamLineup team) => TeamLabels.Name(L, team.Side, team.Name);
+    private string Label(TeamLineup team) => TeamLabels.Name(L, team);
 
     private string PositionName(string positionCode) => L[SportLabels.PositionKey(positionCode)];
 

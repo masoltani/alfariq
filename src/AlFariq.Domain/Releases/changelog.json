@@ -1,6 +1,28 @@
 {
   "entries": [
     {
+      "version": "0.25.0",
+      "date": "2026-12-02",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Tu peux créer un match où seule ton équipe est composée, face à un adversaire que tu nommes et colores. Les buts, cartons et remplacements ne concernent que tes joueurs, et le score des deux côtés se saisit.",
+            "en": "You can create a match where only your team is set up, against an opponent you name and colour. Goals, cards and substitutions only concern your players, and the score of both sides is entered.",
+            "ar": "يمكنك إنشاء مباراة يُكوَّن فيها فريقك وحده ضد خصم تسميه وتلوّنه. الأهداف والبطاقات والتبديلات تخص لاعبيك فقط، ويُسجَّل نتيجة الطرفين."
+          }
+        },
+        {
+          "type": "added",
+          "text": {
+            "fr": "Dans « Plus », rubrique « À propos », tu choisis les types de match proposés : les deux, deux équipes seulement ou ton équipe seulement.",
+            "en": "In \"More\", under \"About\", you choose which match types are offered: both, two teams only or your team only.",
+            "ar": "في «المزيد»، قسم «حول»، تختار أنواع المباريات المقترحة: الاثنان أو فريقان فقط أو فريقك فقط."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.24.0",
       "date": "2026-12-02",
       "changes": [

@@ -5,7 +5,7 @@
 <div>
     <h3 class="team-heading team-color--@Team.ColorCode">
         <span class="team-dot" aria-hidden="true"></span>
-        <span class="team-heading__name" dir="auto">@TeamLabels.Name(L, Team.Side, Team.Name)</span>
+        <span class="team-heading__name" dir="auto">@TeamLabels.Name(L, Team)</span>
     </h3>
     <p class="hint">@L["Teams_Count", Team.Players.Count]</p>
     @if (Team.FilledFormation is { } formation)

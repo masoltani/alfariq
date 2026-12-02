@@ -48,12 +48,22 @@ public sealed class Match : Entity
     /// <summary>Motif facultatif d'un match annulé ; null dans les autres états.</summary>
     public string? CancellationReason { get; set; }
 
+    /// <summary>
+    /// Deux équipes composées (par défaut, y compris pour les matchs enregistrés avant US-033) ou une seule face à un
+    /// adversaire sans joueurs.
+    /// </summary>
+    public MatchMode Mode { get; set; } = MatchMode.TwoTeams;
+
     /// <summary>Le chronomètre (US-019), jamais lancé tant que l'organisateur ne le décide pas.</summary>
     public MatchClock Clock { get; set; } = MatchClock.Empty;
 
-    /// <summary>Nombre de joueurs attendus : les deux équipes au format du match.</summary>
+    /// <summary>Vrai pour un match d'une seule équipe face à un adversaire sans joueurs (US-033).</summary>
     [JsonIgnore]
-    public int ExpectedPlayers => 2 * PlayersPerSide;
+    public bool IsSingleTeam => Mode == MatchMode.SingleTeam;
+
+    /// <summary>Nombre de joueurs attendus : les deux équipes au format du match, ou une seule (US-033).</summary>
+    [JsonIgnore]
+    public int ExpectedPlayers => (IsSingleTeam ? 1 : 2) * PlayersPerSide;
 
     [JsonIgnore]
     public DateTimeOffset EndsAt => StartsAt.AddMinutes(DurationMinutes);

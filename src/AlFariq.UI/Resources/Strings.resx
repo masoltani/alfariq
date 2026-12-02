@@ -399,6 +399,23 @@
   <data name="Pitch_FormationFit" xml:space="preserve"><value>{0} sur {1}</value></data>
   <data name="Pitch_FormationRecommended" xml:space="preserve"><value>Recommandée</value></data>
   <data name="Pitch_ChooseBest" xml:space="preserve"><value>Choisir la meilleure</value></data>
+  <data name="Teams_DefaultOpponent" xml:space="preserve"><value>Adversaire</value></data>
+  <data name="Match_ModeLegend" xml:space="preserve"><value>Type de match</value></data>
+  <data name="Match_ModeTwoTeams" xml:space="preserve"><value>Deux équipes</value></data>
+  <data name="Match_ModeSingleTeam" xml:space="preserve"><value>Mon équipe contre un adversaire</value></data>
+  <data name="Match_OpponentName" xml:space="preserve"><value>Nom de l'adversaire (facultatif)</value></data>
+  <data name="Match_OpponentColor" xml:space="preserve"><value>Couleur de l'adversaire : {0}</value></data>
+  <data name="Match_ModeBlocked" xml:space="preserve"><value>L'équipe B a encore des joueurs. Retire-les d'abord dans l'écran des équipes, puis choisis « Mon équipe contre un adversaire ».</value></data>
+  <data name="Match_ModeLabel" xml:space="preserve"><value>Type</value></data>
+  <data name="Match_ModeVs" xml:space="preserve"><value>Contre {0}</value></data>
+  <data name="Suggest_SingleTeam" xml:space="preserve"><value>L'équilibrage n'est pas proposé dans un match d'une seule équipe.</value></data>
+  <data name="Suggest_BackToTeams" xml:space="preserve"><value>Retour aux équipes</value></data>
+  <data name="Teams_OpponentHint" xml:space="preserve"><value>Adversaire : {0}. Son nom et sa couleur se règlent en modifiant le match.</value></data>
+  <data name="MatchModes_Title" xml:space="preserve"><value>Types de match proposés</value></data>
+  <data name="MatchModes_Hint" xml:space="preserve"><value>Choisis ce qui est proposé quand tu crées un match. Les matchs existants ne changent pas.</value></data>
+  <data name="MatchModes_Both" xml:space="preserve"><value>Les deux</value></data>
+  <data name="MatchModes_Two" xml:space="preserve"><value>Deux équipes seulement</value></data>
+  <data name="MatchModes_Single" xml:space="preserve"><value>Mon équipe seulement</value></data>
   <data name="Theme_Label" xml:space="preserve"><value>Thème</value></data>
   <data name="Theme_Auto" xml:space="preserve"><value>Automatique</value></data>
   <data name="Theme_Light" xml:space="preserve"><value>Clair</value></data>

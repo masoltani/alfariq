@@ -1,0 +1,36 @@
+@implements IDisposable
+@inject MatchModeSettings Settings
+@inject IStringLocalizer<Strings> L
+
+@* Réglage de « À propos » (US-033) : les types de match proposés à la création. *@
+<fieldset class="segmented segmented--stacked">
+    <legend>@L["MatchModes_Title"]</legend>
+    @foreach (var (value, labelKey) in Options)
+    {
+        <label @key="value" class="segmented__option">
+            <input type="radio" name="match-modes" checked="@(Settings.Choice == value)"
+                   @onchange="() => Settings.SetAsync(value)" />
+            <span>@L[labelKey]</span>
+        </label>
+    }
+</fieldset>
+<p class="hint">@L["MatchModes_Hint"]</p>
+
+@code {
+    private static readonly (MatchModeChoice Value, string LabelKey)[] Options =
+    [
+        (MatchModeChoice.Both, "MatchModes_Both"),
+        (MatchModeChoice.TwoTeams, "MatchModes_Two"),
+        (MatchModeChoice.SingleTeam, "MatchModes_Single"),
+    ];
+
+    protected override async Task OnInitializedAsync()
+    {
+        Settings.Changed += OnChanged;
+        await Settings.EnsureLoadedAsync();
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Settings.Changed -= OnChanged;
+}

@@ -6,8 +6,8 @@ namespace AlFariq.UI;
 public static class DependencyInjection
 {
     /// <summary>
-    /// Enregistre les services de l'interface (traductions, langue, calendrier, connexion, thème, mises à jour,
-    /// nouveautés, filtres des matchs et des statistiques).
+    /// Enregistre les services de l'interface (traductions, langue, calendrier, types de match, connexion, thème,
+    /// mises à jour, nouveautés, filtres des matchs et des statistiques).
     /// </summary>
     public static IServiceCollection AddAlFariqUi(this IServiceCollection services)
     {
@@ -17,6 +17,7 @@ public static class DependencyInjection
         services.AddScoped<ThemeService>();
         services.AddScoped<LanguageService>();
         services.AddScoped<CalendarService>();
+        services.AddScoped<MatchModeSettings>();
         services.AddScoped<UpdateService>();
         services.AddScoped<WhatsNewService>();
         services.AddScoped<MatchListState>();

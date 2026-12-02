@@ -5,6 +5,8 @@
 @using AlFariq.Application
 @inject IStringLocalizer<Strings> L
 @inject MatchService Service
+@inject LineupService Lineups
+@inject MatchModeSettings ModeSettings
 @inject ProfileService Profiles
 @inject IStoragePersistence StoragePersistence
 @inject TimeProvider Clock
@@ -56,6 +58,44 @@
                     <p class="field__error" role="alert">@L["Match_TimeRequired"]</p>
                 }
             </div>
+
+            @if (OfferedModes.Count > 1)
+            {
+                <fieldset class="field segmented">
+                    <legend>@L["Match_ModeLegend"]</legend>
+                    @foreach (var mode in OfferedModes)
+                    {
+                        <label @key="mode" class="segmented__option">
+                            <input type="radio" name="match-mode" checked="@(_mode == mode)"
+                                   @onchange="() => _mode = mode" />
+                            <span>@L[mode == MatchMode.SingleTeam ? "Match_ModeSingleTeam" : "Match_ModeTwoTeams"]</span>
+                        </label>
+                    }
+                </fieldset>
+            }
+
+            @if (_mode == MatchMode.SingleTeam)
+            {
+                <div class="field">
+                    <label for="match-opponent">@L["Match_OpponentName"]</label>
+                    <input id="match-opponent" type="text" dir="auto" autocomplete="off"
+                           maxlength="@MatchSide.MaxNameLength"
+                           placeholder="@L["Teams_DefaultOpponent"]"
+                           @bind="_opponentName" @bind:event="oninput" />
+                </div>
+                <fieldset class="swatches">
+                    <legend>@L["Match_OpponentColor", L[TeamLabels.ColorKey(_opponentColor)].Value]</legend>
+                    @foreach (var color in TeamColors.All)
+                    {
+                        <label @key="color" class="swatch team-color--@color" title="@L[TeamLabels.ColorKey(color)]">
+                            <input type="radio" name="match-opponent-color" checked="@(_opponentColor == color)"
+                                   @onchange="() => _opponentColor = color" />
+                            <span class="swatch__dot" aria-hidden="true"></span>
+                            <span class="sr-only">@L[TeamLabels.ColorKey(color)]</span>
+                        </label>
+                    }
+                </fieldset>
+            }
 
             <div class="field">
                 <label for="match-sport">@L["Match_Sport"]</label>
@@ -123,6 +163,11 @@
                 </button>
             </div>
 
+            @if (_modeBlocked)
+            {
+                <p class="field__error" role="alert">@L["Match_ModeBlocked"]</p>
+            }
+
             @if (_saveFailed)
             {
                 <p class="field__error" role="alert">@L["Match_SaveFailed"]</p>
@@ -146,6 +191,11 @@
     private string _duration = "";
     private string _location = "";
     private string _notes = "";
+    private MatchMode _mode = MatchMode.TwoTeams;
+    private MatchMode _originalMode = MatchMode.TwoTeams;
+    private string _opponentName = "";
+    private string _opponentColor = TeamColors.DefaultFor(TeamSide.B);
+    private bool _modeBlocked;
     private bool _loaded;
     private bool _loadFailed;
     private bool _notFound;
@@ -168,6 +218,9 @@
 
     private string BackLink => (Id ?? SourceId) is { } origin ? $"matchs/{origin}" : "matchs";
 
+    private IReadOnlyList<MatchMode> OfferedModes =>
+        MatchModes.Offered(ModeSettings.Choice, _originalMode);
+
     private Sport CurrentSport => SportCatalog.Find(_sportCode) ?? SportCatalog.Default;
 
     private bool IsPast =>
@@ -185,10 +238,13 @@
 
         _loadedFor = (Id, SourceId);
         _loaded = _loadFailed = _notFound = _saveFailed = _formatLocked = false;
-        _dateError = _timeError = _formatError = _durationError = false;
+        _dateError = _timeError = _formatError = _durationError = _modeBlocked = false;
+        _opponentName = "";
+        _opponentColor = TeamColors.DefaultFor(TeamSide.B);
 
         try
         {
+            await ModeSettings.EnsureLoadedAsync();
             if ((Id ?? SourceId) is not null)
             {
                 var input = Id is { } id
@@ -201,6 +257,13 @@
                 }
 
                 Fill(input);
+                _originalMode = input.Mode;
+                if (Id is { } existing && await Lineups.GetAsync(existing) is { } lineup)
+                {
+                    // Le nom de l'adversaire n'est pas repris à la duplication (US-033).
+                    _opponentName = lineup.TeamB.Name ?? "";
+                    _opponentColor = lineup.TeamB.ColorCode;
+                }
                 // RG-MAT-02 : un match terminé garde son sport et son format (la duplication, elle, reste libre).
                 _formatLocked = Id is { } edited
                     && (await Service.FindAsync(edited))?.Status == MatchStatus.Finished;
@@ -213,6 +276,7 @@
                 _playersPerSide = sport.DefaultPlayersPerSide.ToString(CultureInfo.InvariantCulture);
                 _duration = Match.DefaultDurationMinutes.ToString(CultureInfo.InvariantCulture);
                 _date = _time = _location = _notes = "";
+                _mode = _originalMode = MatchModes.DefaultFor(ModeSettings.Choice);
             }
 
             _loaded = true;
@@ -233,6 +297,7 @@
         _duration = input.DurationMinutes.ToString(CultureInfo.InvariantCulture);
         _location = input.Location ?? "";
         _notes = input.Notes ?? "";
+        _mode = input.Mode;
     }
 
     /// <summary>Au changement de sport, un format qui n'y est pas courant revient au format par défaut.</summary>
@@ -261,7 +326,7 @@
             return;
         }
 
-        _saveFailed = false;
+        _saveFailed = _modeBlocked = false;
         _dateError = !TryGetDate(out var date);
         _timeError = !TryGetTime(out var time);
         _formatError = !TryGetNumber(_playersPerSide, out var format)
@@ -281,10 +346,23 @@
         _saving = true;
         try
         {
-            var input = new MatchInput(date, time, format, _sportCode, duration, _location, _notes);
+            if (Id is { } edited && _mode == MatchMode.SingleTeam && _originalMode != MatchMode.SingleTeam
+                && (await Lineups.GetAsync(edited))?.TeamB.Players.Count > 0)
+            {
+                // US-033 : l'adversaire n'a pas de joueurs ; il faut d'abord retirer ceux de l'équipe B.
+                _modeBlocked = true;
+                return;
+            }
+
+            var input = new MatchInput(date, time, format, _sportCode, duration, _location, _notes, _mode);
             var saved = Id is { } id
                 ? await Service.UpdateAsync(id, input)
                 : await Service.CreateAsync(input, duplicatedFrom: SourceId);
+
+            if (_mode == MatchMode.SingleTeam)
+            {
+                await Lineups.SetTeamAsync(saved.Id, TeamSide.B, _opponentName, _opponentColor);
+            }
 
             // US-002 : des données viennent d'être saisies, on redemande au navigateur de les conserver.
             await StoragePersistence.RequestAsync();

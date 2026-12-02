@@ -68,7 +68,7 @@
             </div>
 
             <div role="status">
-                @foreach (var team in teams)
+                @foreach (var team in _sheet.Lineup.Teams)
                 {
                     <GoalMismatch @key="team.Side" Score="score" Side="team.Side" TeamName="@Name(team)"
                                   PlayerGoals="team.Players.Sum(player => _tallies[player.Id].Goals) + _sheet.OwnGoalsFor(team.Side)" />
@@ -240,7 +240,7 @@
         }
     }
 
-    private string Name(TeamLineup team) => TeamLabels.Name(L, team.Side, team.Name);
+    private string Name(TeamLineup team) => TeamLabels.Name(L, team);
 
     private void SetScore(TeamSide side, int value)
     {

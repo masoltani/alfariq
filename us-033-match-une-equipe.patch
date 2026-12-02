@@ -1,0 +1,1524 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 0f77845..7197354 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.24.0</Version>
++    <Version>0.25.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 1c1bbb0..3603783 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -331,9 +331,11 @@ Critères d'acceptation :
+ - Le résultat, l'historique, la recherche par joueur (US-013) et les statistiques individuelles (US-014) comptent ces matchs comme les autres : mes joueurs ont joué, gagné ou perdu selon le score.
+ - Un match peut passer de « Deux équipes » à « Mon équipe contre un adversaire » seulement si l'équipe B n'a aucun joueur ; sinon un message demande de les retirer d'abord. Le passage inverse est toujours possible.
+ - Dupliquer un match (US-006) garde le mode ; le nom de l'adversaire n'est pas repris.
+-- Tant que l'US-039 n'est pas livrée, le partage de la composition (US-011) n'est pas proposé pour ces matchs, plutôt que d'afficher une équipe B vide.
+ - Les matchs existants restent des matchs à deux équipes, sans changement. La sauvegarde (US-015) contient le mode ; un fichier sans ce champ s'importe comme un match à deux équipes.
+ - Tous les textes existent en français, en anglais et en arabe ; l'écran est utilisable sur 320 px, avec des cibles d'au moins 44 px, et en écriture de droite à gauche.
++- Dans « À propos », je choisis quels types de match sont proposés à la création : les deux (par défaut), « Deux équipes » seulement, ou « Mon équipe contre un adversaire » seulement. Le réglage est propre à l'appareil et ne change aucun match existant.
++
++**Note (US-033)** : `Match.Mode` (`MatchMode` : `TwoTeams` par défaut, `SingleTeam`) est enregistré en texte ; un match ou un fichier sans ce champ reste à deux équipes, sans migration et sans changer la version de la sauvegarde. L'adversaire est le côté B tel qu'il existe déjà (`MatchSide` : nom et couleur), sans joueur : `LineupService` refuse d'y affecter un joueur, de lui donner une formation ou d'y placer quelqu'un, et `TeamLineup.IsOpponent` le désigne pour l'affichage (« Adversaire » sans nom). `MatchLineup.Teams` ne contient que l'équipe A dans ce mode ; les écrans des équipes, du terrain, des événements, du résultat et du partage s'en servent. Le score des deux côtés se saisit ; les buts contre son camp de mes joueurs comptent déjà pour l'autre côté, et les statistiques, comptant par joueur, n'ont pas changé. `MatchService.UpdateAsync` refuse de passer à une seule équipe tant que le côté B a des joueurs. Le réglage des types proposés (`MatchModeChoice`) est un réglage de l'appareil, comme le thème (`MatchModeSettings`, stockage local du navigateur) ; le mode d'un match existant reste proposé à la modification même s'il n'est plus autorisé. La carte de partage de la composition ne montre que mon équipe ; le nom de l'adversaire dans le titre de la carte reste à faire (US-039).
+ 
+ ### US-034 — Créer et gérer mon équipe
+ En tant qu'entraîneur ou président d'équipe, je veux créer mon équipe et son effectif afin de retrouver le même groupe d'un match à l'autre.
+diff --git a/src/AlFariq.Application/LineupCard.cs b/src/AlFariq.Application/LineupCard.cs
+index d0262c2..615e308 100644
+--- a/src/AlFariq.Application/LineupCard.cs
++++ b/src/AlFariq.Application/LineupCard.cs
+@@ -82,9 +82,9 @@ public static class LineupCardBuilder
+         ArgumentNullException.ThrowIfNull(lineup);
+         ArgumentNullException.ThrowIfNull(labels);
+ 
+-        var composed = lineup.TeamA.Players.Count + lineup.TeamB.Players.Count > 0;
++        var composed = lineup.Teams.Sum(team => team.Players.Count) > 0;
+         IReadOnlyList<CardTeam> teams = composed
+-            ? [Describe(lineup.TeamA, labels), Describe(lineup.TeamB, labels)]
++            ? lineup.Teams.Select(team => Describe(team, labels)).ToList()
+             : [];
+ 
+         return new LineupCard(
+diff --git a/src/AlFariq.Application/LineupService.cs b/src/AlFariq.Application/LineupService.cs
+index 12c8a1a..82bd7cd 100644
+--- a/src/AlFariq.Application/LineupService.cs
++++ b/src/AlFariq.Application/LineupService.cs
+@@ -11,6 +11,7 @@ namespace AlFariq.Application;
+ /// <param name="Formation">Sa formation ; null sans formation, ou si celle enregistrée ne convient plus au format.</param>
+ /// <param name="OnPitch">Le joueur de chaque emplacement occupé de la formation.</param>
+ /// <param name="Positions">Le poste des joueurs qui en ont un pour ce match.</param>
++/// <param name="IsOpponent">Vrai pour l'adversaire d'un match d'une seule équipe (US-033), sans joueurs.</param>
+ public sealed record TeamLineup(
+     TeamSide Side,
+     string? Name,
+@@ -18,7 +19,8 @@ public sealed record TeamLineup(
+     IReadOnlyList<Player> Players,
+     Formation? Formation,
+     IReadOnlyDictionary<int, Player> OnPitch,
+-    IReadOnlyDictionary<Guid, string> Positions)
++    IReadOnlyDictionary<Guid, string> Positions,
++    bool IsOpponent = false)
+ {
+     /// <summary>Les joueurs de l'équipe sans emplacement (RG-COM-05), triés par nom.</summary>
+     public IReadOnlyList<Player> OffPitch =>
+@@ -50,6 +52,9 @@ public sealed record MatchLineup(Match Match, TeamLineup TeamA, TeamLineup TeamB
+     public int PlayerCount => TeamA.Players.Count + TeamB.Players.Count + Unassigned.Count;
+ 
+     public TeamLineup Team(TeamSide side) => side == TeamSide.A ? TeamA : TeamB;
++
++    /// <summary>Les équipes composées : A seule dans un match d'une seule équipe (US-033), sinon A et B.</summary>
++    public IReadOnlyList<TeamLineup> Teams => Match.IsSingleTeam ? [TeamA] : [TeamA, TeamB];
+ }
+ 
+ /// <summary>
+@@ -133,7 +138,15 @@ public sealed class LineupService
+                 positions[player.Id] = formation!.Slots[slot].PositionCode;
+             }
+ 
+-            return new TeamLineup(side, custom?.Name, color, players, formation, onPitch, positions);
++            return new TeamLineup(
++                side,
++                custom?.Name,
++                color,
++                players,
++                formation,
++                onPitch,
++                positions,
++                IsOpponent: side == TeamSide.B && squad.Match.IsSingleTeam);
+         }
+ 
+         return new MatchLineup(squad.Match, TeamOn(TeamSide.A), TeamOn(TeamSide.B), PlayersOn(null));
+@@ -155,7 +168,7 @@ public sealed class LineupService
+         await _writeGate.WaitAsync(cancellationToken);
+         try
+         {
+-            await RequireMatchAsync(matchId, cancellationToken);
++            RequireTeamAllowed(await RequireMatchAsync(matchId, cancellationToken), side);
+ 
+             var registrations = (await RegistrationsAsync(matchId, cancellationToken))
+                 .Where(participant => participant.PlayerId == playerId)
+@@ -200,6 +213,11 @@ public sealed class LineupService
+         {
+             var squad = await _squads.GetAsync(matchId, cancellationToken)
+                 ?? throw new KeyNotFoundException($"Aucun match actif avec l'identifiant {matchId}.");
++            foreach (var side in sides.Values.Distinct())
++            {
++                RequireTeamAllowed(squad.Match, side);
++            }
++
+             if (squad.Selected.Count != sides.Count || !squad.Selected.All(player => sides.ContainsKey(player.Id)))
+             {
+                 throw new InvalidOperationException("Les joueurs du match ont changé depuis la proposition.");
+@@ -283,6 +301,7 @@ public sealed class LineupService
+         try
+         {
+             var lineup = await RequireLineupAsync(matchId, cancellationToken);
++            RequireTeamAllowed(lineup.Match, side);
+             var formation = FormationCatalog.Find(
+                 lineup.Match.SportCode, lineup.Match.PlayersPerSide, formationCode);
+             if (formationCode is not null && formation is null)
+@@ -373,6 +392,7 @@ public sealed class LineupService
+         try
+         {
+             var lineup = await RequireLineupAsync(matchId, cancellationToken);
++            RequireTeamAllowed(lineup.Match, side);
+             var team = lineup.Team(side);
+             var formation = team.Formation
+                 ?? throw new InvalidOperationException("Cette équipe n'a pas de formation.");
+@@ -544,11 +564,16 @@ public sealed class LineupService
+         await GetAsync(matchId, cancellationToken)
+             ?? throw new KeyNotFoundException($"Aucun match actif avec l'identifiant {matchId}.");
+ 
+-    private async Task RequireMatchAsync(Guid matchId, CancellationToken cancellationToken)
++    private async Task<Match> RequireMatchAsync(Guid matchId, CancellationToken cancellationToken) =>
++        await _matches.GetAsync(matchId, cancellationToken: cancellationToken)
++            ?? throw new KeyNotFoundException($"Aucun match actif avec l'identifiant {matchId}.");
++
++    /// <summary>US-033 : l'adversaire d'un match d'une seule équipe n'a ni joueurs, ni formation.</summary>
++    private static void RequireTeamAllowed(Match match, TeamSide? side)
+     {
+-        if (await _matches.GetAsync(matchId, cancellationToken: cancellationToken) is null)
++        if (side == TeamSide.B && match.IsSingleTeam)
+         {
+-            throw new KeyNotFoundException($"Aucun match actif avec l'identifiant {matchId}.");
++            throw new InvalidOperationException("Dans un match d'une seule équipe, l'adversaire n'a pas de joueurs.");
+         }
+     }
+ }
+diff --git a/src/AlFariq.Application/MatchService.cs b/src/AlFariq.Application/MatchService.cs
+index 96bf155..14e0b87 100644
+--- a/src/AlFariq.Application/MatchService.cs
++++ b/src/AlFariq.Application/MatchService.cs
+@@ -10,7 +10,8 @@ public sealed record MatchInput(
+     string SportCode = SportCatalog.FootballCode,
+     int DurationMinutes = Match.DefaultDurationMinutes,
+     string? Location = null,
+-    string? Notes = null);
++    string? Notes = null,
++    MatchMode Mode = MatchMode.TwoTeams);
+ 
+ /// <summary>Création, modification, duplication, suppression (US-006) et annulation (US-012) des matchs.</summary>
+ public sealed class MatchService
+@@ -80,7 +81,10 @@ public sealed class MatchService
+ 
+     /// <exception cref="ArgumentException">Saisie invalide.</exception>
+     /// <exception cref="KeyNotFoundException">Le match n'existe pas ou est supprimé.</exception>
+-    /// <exception cref="InvalidOperationException">Le sport ou le format d'un match terminé a changé.</exception>
++    /// <exception cref="InvalidOperationException">
++    /// Le sport ou le format d'un match terminé a changé, ou l'équipe B a encore des joueurs alors que le match
++    /// passe à une seule équipe (US-033).
++    /// </exception>
+     public async Task<Match> UpdateAsync(Guid id, MatchInput input, CancellationToken cancellationToken = default)
+     {
+         ArgumentNullException.ThrowIfNull(input);
+@@ -93,6 +97,14 @@ public sealed class MatchService
+             throw new InvalidOperationException("Le sport et le format d'un match terminé ne changent plus.");
+         }
+ 
++        if (input.Mode == MatchMode.SingleTeam && match.Mode != MatchMode.SingleTeam
++            && (await _participants.ListAsync(cancellationToken: cancellationToken))
++                .Any(participant => participant.MatchId == id && participant.Side == TeamSide.B))
++        {
++            // US-033 : l'adversaire n'a pas de joueurs.
++            throw new InvalidOperationException("L'équipe B a encore des joueurs : retire-les d'abord.");
++        }
++
+         Apply(match, input);
+         return await _matches.UpdateAsync(match, cancellationToken);
+     }
+@@ -149,7 +161,8 @@ public sealed class MatchService
+             match.SportCode,
+             match.DurationMinutes,
+             match.Location,
+-            match.Notes);
++            match.Notes,
++            match.Mode);
+     }
+ 
+     private async Task CopyPlayersAsync(Guid sourceId, Guid targetId, CancellationToken cancellationToken)
+@@ -202,6 +215,9 @@ public sealed class MatchService
+         match.DurationMinutes = input.DurationMinutes;
+         match.Location = location;
+         match.Notes = notes;
++        match.Mode = Enum.IsDefined(input.Mode)
++            ? input.Mode
++            : throw new ArgumentException("Mode de match inconnu.", nameof(input));
+     }
+ 
+     /// <summary>Texte facultatif : null s'il est vide.</summary>
+diff --git a/src/AlFariq.Domain/Matches/Match.cs b/src/AlFariq.Domain/Matches/Match.cs
+index d5d46bb..4ac3eb6 100644
+--- a/src/AlFariq.Domain/Matches/Match.cs
++++ b/src/AlFariq.Domain/Matches/Match.cs
+@@ -48,12 +48,22 @@ public sealed class Match : Entity
+     /// <summary>Motif facultatif d'un match annulé ; null dans les autres états.</summary>
+     public string? CancellationReason { get; set; }
+ 
++    /// <summary>
++    /// Deux équipes composées (par défaut, y compris pour les matchs enregistrés avant US-033) ou une seule face à un
++    /// adversaire sans joueurs.
++    /// </summary>
++    public MatchMode Mode { get; set; } = MatchMode.TwoTeams;
++
+     /// <summary>Le chronomètre (US-019), jamais lancé tant que l'organisateur ne le décide pas.</summary>
+     public MatchClock Clock { get; set; } = MatchClock.Empty;
+ 
+-    /// <summary>Nombre de joueurs attendus : les deux équipes au format du match.</summary>
++    /// <summary>Vrai pour un match d'une seule équipe face à un adversaire sans joueurs (US-033).</summary>
++    [JsonIgnore]
++    public bool IsSingleTeam => Mode == MatchMode.SingleTeam;
++
++    /// <summary>Nombre de joueurs attendus : les deux équipes au format du match, ou une seule (US-033).</summary>
+     [JsonIgnore]
+-    public int ExpectedPlayers => 2 * PlayersPerSide;
++    public int ExpectedPlayers => (IsSingleTeam ? 1 : 2) * PlayersPerSide;
+ 
+     [JsonIgnore]
+     public DateTimeOffset EndsAt => StartsAt.AddMinutes(DurationMinutes);
+diff --git a/src/AlFariq.Domain/Matches/MatchMode.cs b/src/AlFariq.Domain/Matches/MatchMode.cs
+new file mode 100644
+index 0000000..89823f3
+--- /dev/null
++++ b/src/AlFariq.Domain/Matches/MatchMode.cs
+@@ -0,0 +1,71 @@
++using System.Text.Json.Serialization;
++
++namespace AlFariq.Domain;
++
++/// <summary>Qui est composé dans un match (US-033), enregistré en texte.</summary>
++[JsonConverter(typeof(JsonStringEnumConverter<MatchMode>))]
++public enum MatchMode
++{
++    /// <summary>Deux équipes composées, A et B : le comportement d'origine.</summary>
++    TwoTeams,
++
++    /// <summary>Seule l'équipe A a des joueurs ; l'équipe B est un adversaire sans joueurs gérés.</summary>
++    SingleTeam,
++}
++
++/// <summary>Les modes de match qu'un appareil propose à la création (réglage de « À propos », US-033).</summary>
++public enum MatchModeChoice
++{
++    /// <summary>Les deux modes sont proposés.</summary>
++    Both,
++
++    /// <summary>Seulement « Deux équipes ».</summary>
++    TwoTeams,
++
++    /// <summary>Seulement « Mon équipe contre un adversaire ».</summary>
++    SingleTeam,
++}
++
++/// <summary>Règles du choix des modes.</summary>
++public static class MatchModes
++{
++    /// <summary>Le mode d'un nouveau match : celui qui est permis, « Deux équipes » si les deux le sont.</summary>
++    public static MatchMode DefaultFor(MatchModeChoice choice) =>
++        choice == MatchModeChoice.SingleTeam ? MatchMode.SingleTeam : MatchMode.TwoTeams;
++
++    /// <summary>
++    /// Les modes à proposer pour un match : ceux du réglage, plus le mode actuel d'un match existant, pour ne jamais
++    /// l'obliger à en changer.
++    /// </summary>
++    public static IReadOnlyList<MatchMode> Offered(MatchModeChoice choice, MatchMode? current = null)
++    {
++        var modes = choice switch
++        {
++            MatchModeChoice.TwoTeams => new List<MatchMode> { MatchMode.TwoTeams },
++            MatchModeChoice.SingleTeam => new List<MatchMode> { MatchMode.SingleTeam },
++            _ => new List<MatchMode> { MatchMode.TwoTeams, MatchMode.SingleTeam },
++        };
++
++        if (current is { } existing && !modes.Contains(existing))
++        {
++            modes.Add(existing);
++        }
++
++        return modes;
++    }
++
++    /// <summary>Lit un réglage enregistré ; inconnu ou absent : les deux modes.</summary>
++    public static MatchModeChoice ParseChoice(string? key) => key switch
++    {
++        "two" => MatchModeChoice.TwoTeams,
++        "single" => MatchModeChoice.SingleTeam,
++        _ => MatchModeChoice.Both,
++    };
++
++    public static string ToKey(MatchModeChoice choice) => choice switch
++    {
++        MatchModeChoice.TwoTeams => "two",
++        MatchModeChoice.SingleTeam => "single",
++        _ => "both",
++    };
++}
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index 8a91baf..eef963b 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,27 @@
+ {
+   "entries": [
++    {
++      "version": "0.25.0",
++      "date": "2026-12-02",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Tu peux créer un match où seule ton équipe est composée, face à un adversaire que tu nommes et colores. Les buts, cartons et remplacements ne concernent que tes joueurs, et le score des deux côtés se saisit.",
++            "en": "You can create a match where only your team is set up, against an opponent you name and colour. Goals, cards and substitutions only concern your players, and the score of both sides is entered.",
++            "ar": "يمكنك إنشاء مباراة يُكوَّن فيها فريقك وحده ضد خصم تسميه وتلوّنه. الأهداف والبطاقات والتبديلات تخص لاعبيك فقط، ويُسجَّل نتيجة الطرفين."
++          }
++        },
++        {
++          "type": "added",
++          "text": {
++            "fr": "Dans « Plus », rubrique « À propos », tu choisis les types de match proposés : les deux, deux équipes seulement ou ton équipe seulement.",
++            "en": "In \"More\", under \"About\", you choose which match types are offered: both, two teams only or your team only.",
++            "ar": "في «المزيد»، قسم «حول»، تختار أنواع المباريات المقترحة: الاثنان أو فريقان فقط أو فريقك فقط."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.24.0",
+       "date": "2026-12-02",
+diff --git a/src/AlFariq.UI/Components/MatchModeSelector.razor b/src/AlFariq.UI/Components/MatchModeSelector.razor
+new file mode 100644
+index 0000000..34cdc23
+--- /dev/null
++++ b/src/AlFariq.UI/Components/MatchModeSelector.razor
+@@ -0,0 +1,36 @@
++@implements IDisposable
++@inject MatchModeSettings Settings
++@inject IStringLocalizer<Strings> L
++
++@* Réglage de « À propos » (US-033) : les types de match proposés à la création. *@
++<fieldset class="segmented segmented--stacked">
++    <legend>@L["MatchModes_Title"]</legend>
++    @foreach (var (value, labelKey) in Options)
++    {
++        <label @key="value" class="segmented__option">
++            <input type="radio" name="match-modes" checked="@(Settings.Choice == value)"
++                   @onchange="() => Settings.SetAsync(value)" />
++            <span>@L[labelKey]</span>
++        </label>
++    }
++</fieldset>
++<p class="hint">@L["MatchModes_Hint"]</p>
++
++@code {
++    private static readonly (MatchModeChoice Value, string LabelKey)[] Options =
++    [
++        (MatchModeChoice.Both, "MatchModes_Both"),
++        (MatchModeChoice.TwoTeams, "MatchModes_Two"),
++        (MatchModeChoice.SingleTeam, "MatchModes_Single"),
++    ];
++
++    protected override async Task OnInitializedAsync()
++    {
++        Settings.Changed += OnChanged;
++        await Settings.EnsureLoadedAsync();
++    }
++
++    private void OnChanged() => InvokeAsync(StateHasChanged);
++
++    public void Dispose() => Settings.Changed -= OnChanged;
++}
+diff --git a/src/AlFariq.UI/Components/MatchResultCard.razor b/src/AlFariq.UI/Components/MatchResultCard.razor
+index 28f6260..a25c8e6 100644
+--- a/src/AlFariq.UI/Components/MatchResultCard.razor
++++ b/src/AlFariq.UI/Components/MatchResultCard.razor
+@@ -55,7 +55,7 @@
+             }
+         }
+ 
+-        foreach (var team in teams)
++        foreach (var team in Sheet.Lineup.Teams)
+         {
+             <GoalMismatch @key="team.Side" Score="score" Side="team.Side" TeamName="@Name(team)"
+                           PlayerGoals="Sheet.GoalsCredited(team.Side)" />
+@@ -81,7 +81,7 @@
+ @code {
+     [Parameter, EditorRequired] public MatchSheet Sheet { get; set; } = default!;
+ 
+-    private string Name(TeamLineup team) => TeamLabels.Name(L, team.Side, team.Name);
++    private string Name(TeamLineup team) => TeamLabels.Name(L, team);
+ 
+     private string Describe(PlayerTally tally)
+     {
+diff --git a/src/AlFariq.UI/Components/TeamSheet.razor b/src/AlFariq.UI/Components/TeamSheet.razor
+index 7c8505a..1162245 100644
+--- a/src/AlFariq.UI/Components/TeamSheet.razor
++++ b/src/AlFariq.UI/Components/TeamSheet.razor
+@@ -5,7 +5,7 @@
+ <div>
+     <h3 class="team-heading team-color--@Team.ColorCode">
+         <span class="team-dot" aria-hidden="true"></span>
+-        <span class="team-heading__name" dir="auto">@TeamLabels.Name(L, Team.Side, Team.Name)</span>
++        <span class="team-heading__name" dir="auto">@TeamLabels.Name(L, Team)</span>
+     </h3>
+     <p class="hint">@L["Teams_Count", Team.Players.Count]</p>
+     @if (Team.FilledFormation is { } formation)
+diff --git a/src/AlFariq.UI/DependencyInjection.cs b/src/AlFariq.UI/DependencyInjection.cs
+index 1ec05ab..33ea274 100644
+--- a/src/AlFariq.UI/DependencyInjection.cs
++++ b/src/AlFariq.UI/DependencyInjection.cs
+@@ -6,8 +6,8 @@ namespace AlFariq.UI;
+ public static class DependencyInjection
+ {
+     /// <summary>
+-    /// Enregistre les services de l'interface (traductions, langue, calendrier, connexion, thème, mises à jour,
+-    /// nouveautés, filtres des matchs et des statistiques).
++    /// Enregistre les services de l'interface (traductions, langue, calendrier, types de match, connexion, thème,
++    /// mises à jour, nouveautés, filtres des matchs et des statistiques).
+     /// </summary>
+     public static IServiceCollection AddAlFariqUi(this IServiceCollection services)
+     {
+@@ -17,6 +17,7 @@ public static class DependencyInjection
+         services.AddScoped<ThemeService>();
+         services.AddScoped<LanguageService>();
+         services.AddScoped<CalendarService>();
++        services.AddScoped<MatchModeSettings>();
+         services.AddScoped<UpdateService>();
+         services.AddScoped<WhatsNewService>();
+         services.AddScoped<MatchListState>();
+diff --git a/src/AlFariq.UI/Pages/MatchDetails.razor b/src/AlFariq.UI/Pages/MatchDetails.razor
+index e087c4a..5b9341a 100644
+--- a/src/AlFariq.UI/Pages/MatchDetails.razor
++++ b/src/AlFariq.UI/Pages/MatchDetails.razor
+@@ -41,6 +41,12 @@
+             <dl class="facts">
+                 <dt>@L["Match_Sport"]</dt>
+                 <dd>@L[SportLabels.SportKey(_match.SportCode)]</dd>
++                <dt>@L["Match_ModeLabel"]</dt>
++                <dd class="user-text" dir="auto">
++                    @(_match.IsSingleTeam
++                        ? L["Match_ModeVs", TeamLabels.Name(L, _sheet!.Lineup.TeamB)].Value
++                        : L["Match_ModeTwoTeams"].Value)
++                </dd>
+                 <dt>@L["Match_Format"]</dt>
+                 <dd>@L["Home_MatchFormat", _match.PlayersPerSide]</dd>
+                 <dt>@L["Match_Duration"]</dt>
+@@ -68,7 +74,7 @@
+         }
+ 
+         var lineup = _sheet!.Lineup;
+-        var assigned = lineup.TeamA.Players.Count + lineup.TeamB.Players.Count;
++        var assigned = lineup.Teams.Sum(team => team.Players.Count);
+ 
+         <div class="card">
+             <h2>@L["Squad_Title"]</h2>
+@@ -105,8 +111,10 @@
+                 @if (assigned > 0)
+                 {
+                     <div class="team-columns">
+-                        <TeamSheet @key="TeamSide.A" Team="lineup.TeamA" />
+-                        <TeamSheet @key="TeamSide.B" Team="lineup.TeamB" />
++                        @foreach (var team in lineup.Teams)
++                        {
++                            <TeamSheet @key="team.Side" Team="team" />
++                        }
+                     </div>
+                     if (lineup.Unassigned.Count > 0)
+                     {
+diff --git a/src/AlFariq.UI/Pages/MatchEdit.razor b/src/AlFariq.UI/Pages/MatchEdit.razor
+index 62c36b4..f21ca51 100644
+--- a/src/AlFariq.UI/Pages/MatchEdit.razor
++++ b/src/AlFariq.UI/Pages/MatchEdit.razor
+@@ -5,6 +5,8 @@
+ @using AlFariq.Application
+ @inject IStringLocalizer<Strings> L
+ @inject MatchService Service
++@inject LineupService Lineups
++@inject MatchModeSettings ModeSettings
+ @inject ProfileService Profiles
+ @inject IStoragePersistence StoragePersistence
+ @inject TimeProvider Clock
+@@ -57,6 +59,44 @@
+                 }
+             </div>
+ 
++            @if (OfferedModes.Count > 1)
++            {
++                <fieldset class="field segmented">
++                    <legend>@L["Match_ModeLegend"]</legend>
++                    @foreach (var mode in OfferedModes)
++                    {
++                        <label @key="mode" class="segmented__option">
++                            <input type="radio" name="match-mode" checked="@(_mode == mode)"
++                                   @onchange="() => _mode = mode" />
++                            <span>@L[mode == MatchMode.SingleTeam ? "Match_ModeSingleTeam" : "Match_ModeTwoTeams"]</span>
++                        </label>
++                    }
++                </fieldset>
++            }
++
++            @if (_mode == MatchMode.SingleTeam)
++            {
++                <div class="field">
++                    <label for="match-opponent">@L["Match_OpponentName"]</label>
++                    <input id="match-opponent" type="text" dir="auto" autocomplete="off"
++                           maxlength="@MatchSide.MaxNameLength"
++                           placeholder="@L["Teams_DefaultOpponent"]"
++                           @bind="_opponentName" @bind:event="oninput" />
++                </div>
++                <fieldset class="swatches">
++                    <legend>@L["Match_OpponentColor", L[TeamLabels.ColorKey(_opponentColor)].Value]</legend>
++                    @foreach (var color in TeamColors.All)
++                    {
++                        <label @key="color" class="swatch team-color--@color" title="@L[TeamLabels.ColorKey(color)]">
++                            <input type="radio" name="match-opponent-color" checked="@(_opponentColor == color)"
++                                   @onchange="() => _opponentColor = color" />
++                            <span class="swatch__dot" aria-hidden="true"></span>
++                            <span class="sr-only">@L[TeamLabels.ColorKey(color)]</span>
++                        </label>
++                    }
++                </fieldset>
++            }
++
+             <div class="field">
+                 <label for="match-sport">@L["Match_Sport"]</label>
+                 <select id="match-sport" @bind="_sportCode" @bind:after="ApplySportFormat" disabled="@_formatLocked">
+@@ -123,6 +163,11 @@
+                 </button>
+             </div>
+ 
++            @if (_modeBlocked)
++            {
++                <p class="field__error" role="alert">@L["Match_ModeBlocked"]</p>
++            }
++
+             @if (_saveFailed)
+             {
+                 <p class="field__error" role="alert">@L["Match_SaveFailed"]</p>
+@@ -146,6 +191,11 @@
+     private string _duration = "";
+     private string _location = "";
+     private string _notes = "";
++    private MatchMode _mode = MatchMode.TwoTeams;
++    private MatchMode _originalMode = MatchMode.TwoTeams;
++    private string _opponentName = "";
++    private string _opponentColor = TeamColors.DefaultFor(TeamSide.B);
++    private bool _modeBlocked;
+     private bool _loaded;
+     private bool _loadFailed;
+     private bool _notFound;
+@@ -168,6 +218,9 @@
+ 
+     private string BackLink => (Id ?? SourceId) is { } origin ? $"matchs/{origin}" : "matchs";
+ 
++    private IReadOnlyList<MatchMode> OfferedModes =>
++        MatchModes.Offered(ModeSettings.Choice, _originalMode);
++
+     private Sport CurrentSport => SportCatalog.Find(_sportCode) ?? SportCatalog.Default;
+ 
+     private bool IsPast =>
+@@ -185,10 +238,13 @@
+ 
+         _loadedFor = (Id, SourceId);
+         _loaded = _loadFailed = _notFound = _saveFailed = _formatLocked = false;
+-        _dateError = _timeError = _formatError = _durationError = false;
++        _dateError = _timeError = _formatError = _durationError = _modeBlocked = false;
++        _opponentName = "";
++        _opponentColor = TeamColors.DefaultFor(TeamSide.B);
+ 
+         try
+         {
++            await ModeSettings.EnsureLoadedAsync();
+             if ((Id ?? SourceId) is not null)
+             {
+                 var input = Id is { } id
+@@ -201,6 +257,13 @@
+                 }
+ 
+                 Fill(input);
++                _originalMode = input.Mode;
++                if (Id is { } existing && await Lineups.GetAsync(existing) is { } lineup)
++                {
++                    // Le nom de l'adversaire n'est pas repris à la duplication (US-033).
++                    _opponentName = lineup.TeamB.Name ?? "";
++                    _opponentColor = lineup.TeamB.ColorCode;
++                }
+                 // RG-MAT-02 : un match terminé garde son sport et son format (la duplication, elle, reste libre).
+                 _formatLocked = Id is { } edited
+                     && (await Service.FindAsync(edited))?.Status == MatchStatus.Finished;
+@@ -213,6 +276,7 @@
+                 _playersPerSide = sport.DefaultPlayersPerSide.ToString(CultureInfo.InvariantCulture);
+                 _duration = Match.DefaultDurationMinutes.ToString(CultureInfo.InvariantCulture);
+                 _date = _time = _location = _notes = "";
++                _mode = _originalMode = MatchModes.DefaultFor(ModeSettings.Choice);
+             }
+ 
+             _loaded = true;
+@@ -233,6 +297,7 @@
+         _duration = input.DurationMinutes.ToString(CultureInfo.InvariantCulture);
+         _location = input.Location ?? "";
+         _notes = input.Notes ?? "";
++        _mode = input.Mode;
+     }
+ 
+     /// <summary>Au changement de sport, un format qui n'y est pas courant revient au format par défaut.</summary>
+@@ -261,7 +326,7 @@
+             return;
+         }
+ 
+-        _saveFailed = false;
++        _saveFailed = _modeBlocked = false;
+         _dateError = !TryGetDate(out var date);
+         _timeError = !TryGetTime(out var time);
+         _formatError = !TryGetNumber(_playersPerSide, out var format)
+@@ -281,11 +346,24 @@
+         _saving = true;
+         try
+         {
+-            var input = new MatchInput(date, time, format, _sportCode, duration, _location, _notes);
++            if (Id is { } edited && _mode == MatchMode.SingleTeam && _originalMode != MatchMode.SingleTeam
++                && (await Lineups.GetAsync(edited))?.TeamB.Players.Count > 0)
++            {
++                // US-033 : l'adversaire n'a pas de joueurs ; il faut d'abord retirer ceux de l'équipe B.
++                _modeBlocked = true;
++                return;
++            }
++
++            var input = new MatchInput(date, time, format, _sportCode, duration, _location, _notes, _mode);
+             var saved = Id is { } id
+                 ? await Service.UpdateAsync(id, input)
+                 : await Service.CreateAsync(input, duplicatedFrom: SourceId);
+ 
++            if (_mode == MatchMode.SingleTeam)
++            {
++                await Lineups.SetTeamAsync(saved.Id, TeamSide.B, _opponentName, _opponentColor);
++            }
++
+             // US-002 : des données viennent d'être saisies, on redemande au navigateur de les conserver.
+             await StoragePersistence.RequestAsync();
+             Navigation.NavigateTo($"matchs/{saved.Id}", replace: true);
+diff --git a/src/AlFariq.UI/Pages/MatchEventsPage.razor b/src/AlFariq.UI/Pages/MatchEventsPage.razor
+index 0745b48..29aa483 100644
+--- a/src/AlFariq.UI/Pages/MatchEventsPage.razor
++++ b/src/AlFariq.UI/Pages/MatchEventsPage.razor
+@@ -30,7 +30,7 @@
+     else if (_sheet is not null)
+     {
+         var match = _sheet.Match;
+-        TeamLineup[] teams = [_sheet.Lineup.TeamA, _sheet.Lineup.TeamB];
++        var teams = _sheet.Lineup.Teams;
+         var maxMinute = MatchEvents.MaxMinute(match);
+ 
+         if (match.Status == MatchStatus.Cancelled)
+@@ -143,7 +143,7 @@
+                             var choices = PlayersFor(team);
+                             if (choices.Count > 0)
+                             {
+-                                <optgroup @key="team.Side" label="@TeamLabels.Name(L, team.Side, team.Name)">
++                                <optgroup @key="team.Side" label="@TeamLabels.Name(L, team)">
+                                     @foreach (var player in choices)
+                                     {
+                                         <option @key="player.Id" value="@player.Id">@player.Name</option>
+diff --git a/src/AlFariq.UI/Pages/MatchPitch.razor b/src/AlFariq.UI/Pages/MatchPitch.razor
+index ab851e0..08ec77d 100644
+--- a/src/AlFariq.UI/Pages/MatchPitch.razor
++++ b/src/AlFariq.UI/Pages/MatchPitch.razor
+@@ -36,17 +36,20 @@
+             @L["Home_MatchFormat", _lineup.Match.PlayersPerSide]
+         </p>
+ 
+-        <fieldset class="segmented pitch-teams">
+-            <legend class="sr-only">@L["Pitch_Team"]</legend>
+-            @foreach (var candidate in new[] { _lineup.TeamA, _lineup.TeamB })
+-            {
+-                <label @key="candidate.Side" class="segmented__option">
+-                    <input type="radio" name="pitch-team" checked="@(candidate.Side == _side)"
+-                           @onchange="() => ShowTeam(candidate.Side)" />
+-                    <span class="team-color--@candidate.ColorCode" dir="auto">@Label(candidate)</span>
+-                </label>
+-            }
+-        </fieldset>
++        if (_lineup.Teams.Count > 1)
++        {
++            <fieldset class="segmented pitch-teams">
++                <legend class="sr-only">@L["Pitch_Team"]</legend>
++                @foreach (var candidate in _lineup.Teams)
++                {
++                    <label @key="candidate.Side" class="segmented__option">
++                        <input type="radio" name="pitch-team" checked="@(candidate.Side == _side)"
++                               @onchange="() => ShowTeam(candidate.Side)" />
++                        <span class="team-color--@candidate.ColorCode" dir="auto">@Label(candidate)</span>
++                    </label>
++                }
++            </fieldset>
++        }
+ 
+         <p class="sr-only" role="status">@_announcement</p>
+         @if (_saveFailed)
+@@ -305,7 +308,7 @@
+         return ranking;
+     }
+ 
+-    private string Label(TeamLineup team) => TeamLabels.Name(L, team.Side, team.Name);
++    private string Label(TeamLineup team) => TeamLabels.Name(L, team);
+ 
+     private string PositionName(string positionCode) => L[SportLabels.PositionKey(positionCode)];
+ 
+diff --git a/src/AlFariq.UI/Pages/MatchResult.razor b/src/AlFariq.UI/Pages/MatchResult.razor
+index 97dae4a..db1a7c4 100644
+--- a/src/AlFariq.UI/Pages/MatchResult.razor
++++ b/src/AlFariq.UI/Pages/MatchResult.razor
+@@ -68,7 +68,7 @@
+             </div>
+ 
+             <div role="status">
+-                @foreach (var team in teams)
++                @foreach (var team in _sheet.Lineup.Teams)
+                 {
+                     <GoalMismatch @key="team.Side" Score="score" Side="team.Side" TeamName="@Name(team)"
+                                   PlayerGoals="team.Players.Sum(player => _tallies[player.Id].Goals) + _sheet.OwnGoalsFor(team.Side)" />
+@@ -240,7 +240,7 @@
+         }
+     }
+ 
+-    private string Name(TeamLineup team) => TeamLabels.Name(L, team.Side, team.Name);
++    private string Name(TeamLineup team) => TeamLabels.Name(L, team);
+ 
+     private void SetScore(TeamSide side, int value)
+     {
+diff --git a/src/AlFariq.UI/Pages/MatchSuggestion.razor b/src/AlFariq.UI/Pages/MatchSuggestion.razor
+index a432618..6af72b5 100644
+--- a/src/AlFariq.UI/Pages/MatchSuggestion.razor
++++ b/src/AlFariq.UI/Pages/MatchSuggestion.razor
+@@ -40,7 +40,16 @@
+             <p class="field__warning" role="alert">@L["Suggest_SquadChanged"]</p>
+         }
+ 
+-        if (_balancer is null || _proposal is null)
++        if (_lineup.Match.IsSingleTeam)
++        {
++            <div class="card card--empty">
++                <p>@L["Suggest_SingleTeam"]</p>
++            </div>
++            <div class="actions">
++                <a class="button" href="matchs/@Id/equipes">@L["Suggest_BackToTeams"]</a>
++            </div>
++        }
++        else if (_balancer is null || _proposal is null)
+         {
+             <div class="card card--empty">
+                 <p>@L["Suggest_TooFew"]</p>
+@@ -238,7 +247,7 @@
+         return new TeamBalancer(players, Random.Shared);
+     }
+ 
+-    private string Label(TeamLineup team) => TeamLabels.Name(L, team.Side, team.Name);
++    private string Label(TeamLineup team) => TeamLabels.Name(L, team);
+ 
+     private TeamSide? LockOf(Guid playerId) => _locks.TryGetValue(playerId, out var side) ? side : null;
+ 
+diff --git a/src/AlFariq.UI/Pages/MatchTeams.razor b/src/AlFariq.UI/Pages/MatchTeams.razor
+index bab8022..c1e3c0f 100644
+--- a/src/AlFariq.UI/Pages/MatchTeams.razor
++++ b/src/AlFariq.UI/Pages/MatchTeams.razor
+@@ -49,7 +49,7 @@
+         else
+         {
+             <div class="actions">
+-                @if (_players.Count >= 2)
++                @if (_players.Count >= 2 && !_match.IsSingleTeam)
+                 {
+                     <a class="button button--ghost" href="matchs/@_match.Id/equipes/proposition">@L["Teams_Suggest"]</a>
+                 }
+@@ -69,7 +69,7 @@
+                     }
+                 </div>
+                 <div role="status">
+-                    @if (Math.Abs(countA - countB) > 1)
++                    @if (!_match.IsSingleTeam && Math.Abs(countA - countB) > 1)
+                     {
+                         <p class="field__warning">@L["Teams_Unbalanced", Math.Abs(countA - countB)]</p>
+                     }
+@@ -80,6 +80,11 @@
+                 }
+             </div>
+ 
++            if (_match.IsSingleTeam)
++            {
++                <p class="hint user-text">@L["Teams_OpponentHint", _opponentName]</p>
++            }
++
+             <p class="sr-only" role="status">@_announcement</p>
+ 
+             var unassigned = PlayersOn(null);
+@@ -175,6 +180,7 @@
+     }
+ 
+     private Match? _match;
++    private string _opponentName = "";
+     private List<Player> _players = [];
+     private Dictionary<Guid, TeamSide> _assignments = [];
+     private List<TeamForm> _teams = [];
+@@ -208,7 +214,9 @@
+                 return;
+             }
+ 
+-            TeamLineup[] teams = [lineup.TeamA, lineup.TeamB];
++            // Un match d'une seule équipe n'a que l'équipe A (US-033) : l'adversaire n'a pas de joueurs.
++            var teams = lineup.Teams;
++            _opponentName = TeamLabels.Name(L, lineup.TeamB);
+             _teams = teams
+                 .Select(team => new TeamForm { Side = team.Side, Name = team.Name ?? "", ColorCode = team.ColorCode })
+                 .ToList();
+diff --git a/src/AlFariq.UI/Pages/More.razor b/src/AlFariq.UI/Pages/More.razor
+index 88a3a19..0921503 100644
+--- a/src/AlFariq.UI/Pages/More.razor
++++ b/src/AlFariq.UI/Pages/More.razor
+@@ -37,6 +37,7 @@
+             <dd>@L["About_Version"] @AppInfo.Version</dd>
+         </dl>
+         <p>@L["About_Storage"]</p>
++        <MatchModeSelector />
+         <a class="button button--small button--ghost" href="nouveautes">@L["WhatsNew_See"]</a>
+     </div>
+ </section>
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index 097b3e5..188a361 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -386,6 +386,23 @@
+   <data name="Pitch_FormationFit" xml:space="preserve"><value>{0} من {1}</value></data>
+   <data name="Pitch_FormationRecommended" xml:space="preserve"><value>موصى بها</value></data>
+   <data name="Pitch_ChooseBest" xml:space="preserve"><value>اختيار الأفضل</value></data>
++  <data name="Teams_DefaultOpponent" xml:space="preserve"><value>الخصم</value></data>
++  <data name="Match_ModeLegend" xml:space="preserve"><value>نوع المباراة</value></data>
++  <data name="Match_ModeTwoTeams" xml:space="preserve"><value>فريقان</value></data>
++  <data name="Match_ModeSingleTeam" xml:space="preserve"><value>فريقي ضد خصم</value></data>
++  <data name="Match_OpponentName" xml:space="preserve"><value>اسم الخصم (اختياري)</value></data>
++  <data name="Match_OpponentColor" xml:space="preserve"><value>لون الخصم: {0}</value></data>
++  <data name="Match_ModeBlocked" xml:space="preserve"><value>ما زال في الفريق ب لاعبون. أزلهم أولًا من شاشة الفرق، ثم اختر «فريقي ضد خصم».</value></data>
++  <data name="Match_ModeLabel" xml:space="preserve"><value>النوع</value></data>
++  <data name="Match_ModeVs" xml:space="preserve"><value>ضد {0}</value></data>
++  <data name="Suggest_SingleTeam" xml:space="preserve"><value>لا يتوفر الموازنة في مباراة لفريق واحد.</value></data>
++  <data name="Suggest_BackToTeams" xml:space="preserve"><value>العودة إلى الفرق</value></data>
++  <data name="Teams_OpponentHint" xml:space="preserve"><value>الخصم: {0}. يُضبط اسمه ولونه عند تعديل المباراة.</value></data>
++  <data name="MatchModes_Title" xml:space="preserve"><value>أنواع المباريات المقترحة</value></data>
++  <data name="MatchModes_Hint" xml:space="preserve"><value>اختر ما يُعرض عند إنشاء مباراة. لا تتغير المباريات الحالية.</value></data>
++  <data name="MatchModes_Both" xml:space="preserve"><value>الاثنان</value></data>
++  <data name="MatchModes_Two" xml:space="preserve"><value>فريقان فقط</value></data>
++  <data name="MatchModes_Single" xml:space="preserve"><value>فريقي فقط</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>المظهر</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>تلقائي</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>فاتح</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index d5ecf7f..1590664 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -386,6 +386,23 @@
+   <data name="Pitch_FormationFit" xml:space="preserve"><value>{0} of {1}</value></data>
+   <data name="Pitch_FormationRecommended" xml:space="preserve"><value>Recommended</value></data>
+   <data name="Pitch_ChooseBest" xml:space="preserve"><value>Choose the best one</value></data>
++  <data name="Teams_DefaultOpponent" xml:space="preserve"><value>Opponent</value></data>
++  <data name="Match_ModeLegend" xml:space="preserve"><value>Match type</value></data>
++  <data name="Match_ModeTwoTeams" xml:space="preserve"><value>Two teams</value></data>
++  <data name="Match_ModeSingleTeam" xml:space="preserve"><value>My team against an opponent</value></data>
++  <data name="Match_OpponentName" xml:space="preserve"><value>Opponent name (optional)</value></data>
++  <data name="Match_OpponentColor" xml:space="preserve"><value>Opponent colour: {0}</value></data>
++  <data name="Match_ModeBlocked" xml:space="preserve"><value>Team B still has players. Remove them first on the teams screen, then choose "My team against an opponent".</value></data>
++  <data name="Match_ModeLabel" xml:space="preserve"><value>Type</value></data>
++  <data name="Match_ModeVs" xml:space="preserve"><value>Against {0}</value></data>
++  <data name="Suggest_SingleTeam" xml:space="preserve"><value>Balancing is not offered in a single-team match.</value></data>
++  <data name="Suggest_BackToTeams" xml:space="preserve"><value>Back to teams</value></data>
++  <data name="Teams_OpponentHint" xml:space="preserve"><value>Opponent: {0}. Set its name and colour by editing the match.</value></data>
++  <data name="MatchModes_Title" xml:space="preserve"><value>Match types offered</value></data>
++  <data name="MatchModes_Hint" xml:space="preserve"><value>Choose what is offered when you create a match. Existing matches do not change.</value></data>
++  <data name="MatchModes_Both" xml:space="preserve"><value>Both</value></data>
++  <data name="MatchModes_Two" xml:space="preserve"><value>Two teams only</value></data>
++  <data name="MatchModes_Single" xml:space="preserve"><value>My team only</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>Theme</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>Automatic</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>Light</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index 29279f0..4f3d444 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -399,6 +399,23 @@
+   <data name="Pitch_FormationFit" xml:space="preserve"><value>{0} sur {1}</value></data>
+   <data name="Pitch_FormationRecommended" xml:space="preserve"><value>Recommandée</value></data>
+   <data name="Pitch_ChooseBest" xml:space="preserve"><value>Choisir la meilleure</value></data>
++  <data name="Teams_DefaultOpponent" xml:space="preserve"><value>Adversaire</value></data>
++  <data name="Match_ModeLegend" xml:space="preserve"><value>Type de match</value></data>
++  <data name="Match_ModeTwoTeams" xml:space="preserve"><value>Deux équipes</value></data>
++  <data name="Match_ModeSingleTeam" xml:space="preserve"><value>Mon équipe contre un adversaire</value></data>
++  <data name="Match_OpponentName" xml:space="preserve"><value>Nom de l'adversaire (facultatif)</value></data>
++  <data name="Match_OpponentColor" xml:space="preserve"><value>Couleur de l'adversaire : {0}</value></data>
++  <data name="Match_ModeBlocked" xml:space="preserve"><value>L'équipe B a encore des joueurs. Retire-les d'abord dans l'écran des équipes, puis choisis « Mon équipe contre un adversaire ».</value></data>
++  <data name="Match_ModeLabel" xml:space="preserve"><value>Type</value></data>
++  <data name="Match_ModeVs" xml:space="preserve"><value>Contre {0}</value></data>
++  <data name="Suggest_SingleTeam" xml:space="preserve"><value>L'équilibrage n'est pas proposé dans un match d'une seule équipe.</value></data>
++  <data name="Suggest_BackToTeams" xml:space="preserve"><value>Retour aux équipes</value></data>
++  <data name="Teams_OpponentHint" xml:space="preserve"><value>Adversaire : {0}. Son nom et sa couleur se règlent en modifiant le match.</value></data>
++  <data name="MatchModes_Title" xml:space="preserve"><value>Types de match proposés</value></data>
++  <data name="MatchModes_Hint" xml:space="preserve"><value>Choisis ce qui est proposé quand tu crées un match. Les matchs existants ne changent pas.</value></data>
++  <data name="MatchModes_Both" xml:space="preserve"><value>Les deux</value></data>
++  <data name="MatchModes_Two" xml:space="preserve"><value>Deux équipes seulement</value></data>
++  <data name="MatchModes_Single" xml:space="preserve"><value>Mon équipe seulement</value></data>
+   <data name="Theme_Label" xml:space="preserve"><value>Thème</value></data>
+   <data name="Theme_Auto" xml:space="preserve"><value>Automatique</value></data>
+   <data name="Theme_Light" xml:space="preserve"><value>Clair</value></data>
+diff --git a/src/AlFariq.UI/Resources/TeamLabels.cs b/src/AlFariq.UI/Resources/TeamLabels.cs
+index 4533db7..42585c7 100644
+--- a/src/AlFariq.UI/Resources/TeamLabels.cs
++++ b/src/AlFariq.UI/Resources/TeamLabels.cs
+@@ -1,3 +1,4 @@
++using AlFariq.Application;
+ using AlFariq.Domain;
+ using Microsoft.Extensions.Localization;
+ 
+@@ -18,4 +19,14 @@ public static class TeamLabels
+ 
+         return localizer[side == TeamSide.A ? "Teams_DefaultA" : "Teams_DefaultB"].Value;
+     }
++
++    /// <summary>Le nom d'une équipe d'un match : celui choisi, sinon « Équipe A / B » ou « Adversaire ».</summary>
++    public static string Name(IStringLocalizer localizer, TeamLineup team)
++    {
++        ArgumentNullException.ThrowIfNull(team);
++
++        return team.IsOpponent && string.IsNullOrWhiteSpace(team.Name)
++            ? localizer["Teams_DefaultOpponent"].Value
++            : Name(localizer, team.Side, team.Name);
++    }
+ }
+diff --git a/src/AlFariq.UI/Services/MatchModeSettings.cs b/src/AlFariq.UI/Services/MatchModeSettings.cs
+new file mode 100644
+index 0000000..3a55c2f
+--- /dev/null
++++ b/src/AlFariq.UI/Services/MatchModeSettings.cs
+@@ -0,0 +1,49 @@
++using AlFariq.Domain;
++
++namespace AlFariq.UI.Services;
++
++/// <summary>
++/// Les types de match proposés à la création (US-033) : les deux, ou un seul. Réglage de l'appareil, comme le
++/// thème : il n'entre pas dans la sauvegarde et ne change aucun match existant.
++/// </summary>
++public sealed class MatchModeSettings
++{
++    private readonly ShellInterop _interop;
++    private bool _loaded;
++
++    public MatchModeSettings(ShellInterop interop) => _interop = interop;
++
++    public MatchModeChoice Choice { get; private set; } = MatchModeChoice.Both;
++
++    public event Action? Changed;
++
++    /// <summary>Lit le réglage une seule fois ; en cas d'échec, les deux modes restent proposés.</summary>
++    public async Task EnsureLoadedAsync()
++    {
++        if (_loaded)
++        {
++            return;
++        }
++
++        try
++        {
++            Choice = MatchModes.ParseChoice(await _interop.InvokeAsync<string?>("getMatchModes"));
++        }
++        catch (Exception exception)
++        {
++            Console.Error.WriteLine(exception);
++            Choice = MatchModeChoice.Both;
++        }
++
++        _loaded = true;
++        Changed?.Invoke();
++    }
++
++    public async Task SetAsync(MatchModeChoice choice)
++    {
++        Choice = choice;
++        _loaded = true;
++        await _interop.InvokeVoidAsync("setMatchModes", MatchModes.ToKey(choice));
++        Changed?.Invoke();
++    }
++}
+diff --git a/src/AlFariq.UI/wwwroot/js/alfariq.js b/src/AlFariq.UI/wwwroot/js/alfariq.js
+index daed40b..81f125e 100644
+--- a/src/AlFariq.UI/wwwroot/js/alfariq.js
++++ b/src/AlFariq.UI/wwwroot/js/alfariq.js
+@@ -59,6 +59,34 @@ export function applyTheme(theme) {
+   }
+ }
+ 
++// ---------- Types de match proposés (US-033) ----------
++
++const MATCH_MODES_KEY = "alfariq.matchModes";
++const MATCH_MODES = ["both", "two", "single"];
++
++/** Les types de match proposés à la création : « both » (par défaut), « two » ou « single ». */
++export function getMatchModes() {
++  try {
++    const stored = localStorage.getItem(MATCH_MODES_KEY);
++    return MATCH_MODES.includes(stored) ? stored : "both";
++  } catch {
++    return "both";
++  }
++}
++
++export function setMatchModes(value) {
++  const key = MATCH_MODES.includes(value) ? value : "both";
++  try {
++    if (key === "both") {
++      localStorage.removeItem(MATCH_MODES_KEY);
++    } else {
++      localStorage.setItem(MATCH_MODES_KEY, key);
++    }
++  } catch {
++    // Stockage indisponible : le choix reste valable pour la session.
++  }
++}
++
+ // ---------- Nouveautés ----------
+ 
+ const SEEN_VERSION_KEY = "alfariq.lastSeenVersion";
+diff --git a/tests/AlFariq.Client.Core.Tests/SingleTeamMatchTests.cs b/tests/AlFariq.Client.Core.Tests/SingleTeamMatchTests.cs
+new file mode 100644
+index 0000000..11fed68
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/SingleTeamMatchTests.cs
+@@ -0,0 +1,329 @@
++using AlFariq.Application;
++using AlFariq.Domain;
++using AwesomeAssertions;
++using Microsoft.Extensions.DependencyInjection;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>Match d'une seule équipe face à un adversaire sans joueurs (US-033).</summary>
++public sealed class SingleTeamMatchTests : IDisposable
++{
++    private static readonly MatchInput Single =
++        new(new DateOnly(2026, 12, 2), new TimeOnly(20, 0), 7, Mode: MatchMode.SingleTeam);
++
++    private readonly ServiceProvider _app = MatchTestHost.Create(new FakeClock());
++
++    public void Dispose() => _app.Dispose();
++
++    private MatchService Matches => _app.GetRequiredService<MatchService>();
++
++    private LineupService Lineups => _app.GetRequiredService<LineupService>();
++
++    private ResultService Results => _app.GetRequiredService<ResultService>();
++
++    private async Task<Guid> JoinAsync(Guid match, string name, TeamSide? side = TeamSide.A)
++    {
++        var player = (await _app.GetRequiredService<SquadService>().AddNewPlayerAsync(match, name)).Id;
++        await Lineups.AssignAsync(match, player, side);
++        return player;
++    }
++
++    [Fact]
++    public async Task A_single_team_match_is_saved_with_its_mode_and_expects_one_team()
++    {
++        // Arrange & Act
++        var created = await Matches.CreateAsync(Single);
++
++        // Assert
++        var stored = await Matches.FindAsync(created.Id);
++        stored!.Mode.Should().Be(MatchMode.SingleTeam);
++        stored.ExpectedPlayers.Should().Be(7);
++    }
++
++    [Fact]
++    public async Task A_match_created_without_a_mode_has_two_teams()
++    {
++        // Arrange
++        var input = Single with { Mode = MatchMode.TwoTeams };
++
++        // Act
++        var created = await Matches.CreateAsync(input);
++
++        // Assert
++        created.Mode.Should().Be(MatchMode.TwoTeams);
++        created.ExpectedPlayers.Should().Be(14);
++    }
++
++    [Fact]
++    public async Task The_opponent_has_a_name_a_colour_and_no_composed_team()
++    {
++        // Arrange
++        var match = (await Matches.CreateAsync(Single)).Id;
++
++        // Act
++        await Lineups.SetTeamAsync(match, TeamSide.B, "Les Rivaux", "red");
++
++        // Assert
++        var lineup = (await Lineups.GetAsync(match))!;
++        lineup.TeamB.Name.Should().Be("Les Rivaux");
++        lineup.TeamB.ColorCode.Should().Be("red");
++        lineup.TeamB.IsOpponent.Should().BeTrue();
++        lineup.Teams.Select(team => team.Side).Should().Equal(TeamSide.A);
++    }
++
++    [Fact]
++    public async Task Without_a_name_the_opponent_is_still_flagged_so_it_can_be_called_opponent()
++    {
++        // Arrange
++        var match = (await Matches.CreateAsync(Single)).Id;
++
++        // Act
++        var lineup = (await Lineups.GetAsync(match))!;
++
++        // Assert
++        lineup.TeamB.Name.Should().BeNull();
++        lineup.TeamB.IsOpponent.Should().BeTrue();
++        lineup.TeamA.IsOpponent.Should().BeFalse();
++    }
++
++    [Fact]
++    public async Task A_two_team_match_keeps_both_teams_and_no_opponent()
++    {
++        // Arrange
++        var match = (await Matches.CreateAsync(Single with { Mode = MatchMode.TwoTeams })).Id;
++
++        // Act
++        var lineup = (await Lineups.GetAsync(match))!;
++
++        // Assert
++        lineup.Teams.Select(team => team.Side).Should().Equal(TeamSide.A, TeamSide.B);
++        lineup.TeamB.IsOpponent.Should().BeFalse();
++    }
++
++    [Fact]
++    public async Task A_player_can_join_team_A_but_not_the_opponent()
++    {
++        // Arrange
++        var match = (await Matches.CreateAsync(Single)).Id;
++        var player = await JoinAsync(match, "Sami");
++
++        // Act
++        var toOpponent = () => Lineups.AssignAsync(match, player, TeamSide.B);
++
++        // Assert
++        await toOpponent.Should().ThrowAsync<InvalidOperationException>();
++        (await Lineups.GetAsync(match))!.TeamA.Players.Should().ContainSingle();
++    }
++
++    [Fact]
++    public async Task A_proposed_split_cannot_put_players_in_the_opponent()
++    {
++        // Arrange
++        var match = (await Matches.CreateAsync(Single)).Id;
++        var player = await JoinAsync(match, "Sami", side: null);
++        var sides = new Dictionary<Guid, TeamSide> { [player] = TeamSide.B };
++
++        // Act
++        var apply = () => Lineups.ApplyAsync(match, sides);
++
++        // Assert
++        await apply.Should().ThrowAsync<InvalidOperationException>();
++    }
++
++    [Fact]
++    public async Task The_opponent_has_no_formation()
++    {
++        // Arrange
++        var match = (await Matches.CreateAsync(Single with { PlayersPerSide = 5 })).Id;
++
++        // Act
++        var setFormation = () => Lineups.SetFormationAsync(match, TeamSide.B, "2-1-1");
++
++        // Assert
++        await setFormation.Should().ThrowAsync<InvalidOperationException>();
++    }
++
++    [Fact]
++    public async Task The_own_team_can_have_a_formation_in_a_single_team_match()
++    {
++        // Arrange
++        var match = (await Matches.CreateAsync(Single with { PlayersPerSide = 5 })).Id;
++        await JoinAsync(match, "Sami");
++
++        // Act
++        await Lineups.SetFormationAsync(match, TeamSide.A, "2-1-1");
++
++        // Assert
++        (await Lineups.GetAsync(match))!.TeamA.Formation!.Code.Should().Be("2-1-1");
++    }
++
++    [Fact]
++    public async Task Switching_to_a_single_team_is_refused_while_team_B_has_players()
++    {
++        // Arrange
++        var match = (await Matches.CreateAsync(Single with { Mode = MatchMode.TwoTeams })).Id;
++        await JoinAsync(match, "Zoé", TeamSide.B);
++
++        // Act
++        var switchMode = () => Matches.UpdateAsync(match, Single);
++
++        // Assert
++        await switchMode.Should().ThrowAsync<InvalidOperationException>();
++        (await Matches.FindAsync(match))!.Mode.Should().Be(MatchMode.TwoTeams);
++    }
++
++    [Fact]
++    public async Task Switching_to_a_single_team_works_once_team_B_is_empty()
++    {
++        // Arrange
++        var match = (await Matches.CreateAsync(Single with { Mode = MatchMode.TwoTeams })).Id;
++        var player = await JoinAsync(match, "Zoé", TeamSide.B);
++        await Lineups.AssignAsync(match, player, null);
++
++        // Act
++        var updated = await Matches.UpdateAsync(match, Single);
++
++        // Assert
++        updated.Mode.Should().Be(MatchMode.SingleTeam);
++    }
++
++    [Fact]
++    public async Task Switching_back_to_two_teams_is_always_possible()
++    {
++        // Arrange
++        var match = (await Matches.CreateAsync(Single)).Id;
++        await JoinAsync(match, "Sami");
++
++        var sami = (await Lineups.GetAsync(match))!.TeamA.Players[0].Id;
++
++        // Act
++        var updated = await Matches.UpdateAsync(match, Single with { Mode = MatchMode.TwoTeams });
++        var moveToB = () => Lineups.AssignAsync(match, sami, TeamSide.B);
++
++        // Assert
++        updated.Mode.Should().Be(MatchMode.TwoTeams);
++        await moveToB.Should().NotThrowAsync();
++    }
++
++    [Fact]
++    public async Task Duplicating_keeps_the_mode_but_not_the_opponent_name()
++    {
++        // Arrange
++        var source = (await Matches.CreateAsync(Single)).Id;
++        await Lineups.SetTeamAsync(source, TeamSide.B, "Les Rivaux", "red");
++
++        // Act
++        var input = await Matches.GetDuplicateInputAsync(source);
++        var copy = await Matches.CreateAsync(input!, duplicatedFrom: source);
++
++        // Assert
++        copy.Mode.Should().Be(MatchMode.SingleTeam);
++        (await Lineups.GetAsync(copy.Id))!.TeamB.Name.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task The_score_of_both_sides_is_saved_and_decides_the_winner()
++    {
++        // Arrange
++        var match = (await Matches.CreateAsync(Single)).Id;
++        var scorer = await JoinAsync(match, "Sami");
++
++        // Act
++        await Results.SaveAsync(match, new ResultInput(3, 1, [new PlayerTally(scorer, 3, 0)]));
++
++        // Assert
++        var sheet = (await Results.GetAsync(match))!;
++        sheet.Score!.A.Should().Be(3);
++        sheet.Score.B.Should().Be(1);
++        sheet.Score.Winner.Should().Be(TeamSide.A);
++    }
++
++    [Fact]
++    public async Task An_own_goal_of_my_player_counts_for_the_opponent()
++    {
++        // Arrange
++        var match = (await Matches.CreateAsync(Single)).Id;
++        var player = await JoinAsync(match, "Sami");
++        await Results.AddEventAsync(match, new EventInput(MatchEventType.OwnGoal, player));
++
++        // Act
++        var sheet = (await Results.GetAsync(match))!;
++
++        // Assert
++        sheet.GoalsCredited(TeamSide.B).Should().Be(1);
++        sheet.GoalsCredited(TeamSide.A).Should().Be(0);
++    }
++
++    [Fact]
++    public async Task Events_are_refused_for_a_player_who_is_not_in_my_team()
++    {
++        // Arrange
++        var match = (await Matches.CreateAsync(Single)).Id;
++        var outsider = await JoinAsync(match, "Zoé", side: null);
++
++        // Act
++        var add = () => Results.AddEventAsync(match, new EventInput(MatchEventType.Goal, outsider));
++
++        // Assert
++        await add.Should().ThrowAsync<InvalidOperationException>();
++    }
++
++    [Fact]
++    public async Task My_players_win_or_lose_according_to_the_score_in_the_statistics()
++    {
++        // Arrange
++        var won = (await Matches.CreateAsync(Single)).Id;
++        var lost = (await Matches.CreateAsync(Single with { Date = new DateOnly(2026, 12, 3) })).Id;
++        var sami = await JoinAsync(won, "Sami");
++        await _app.GetRequiredService<SquadService>().SetSelectedAsync(lost, sami, selected: true);
++        await Lineups.AssignAsync(lost, sami, TeamSide.A);
++        await Results.SaveAsync(won, new ResultInput(2, 0));
++        await Results.SaveAsync(lost, new ResultInput(0, 1));
++
++        // Act
++        var history = await _app.GetRequiredService<StatisticsService>().GetAsync();
++        var stats = StatsCalculator.Compute(history.Matches, new StatsPeriod(), TimeZoneInfo.Utc).For(sami);
++
++        // Assert
++        stats.Played.Should().Be(2);
++        stats.Wins.Should().Be(1);
++        stats.Losses.Should().Be(1);
++    }
++
++    [Fact]
++    public async Task The_share_card_lists_only_my_team()
++    {
++        // Arrange
++        var match = (await Matches.CreateAsync(Single)).Id;
++        await JoinAsync(match, "Sami");
++        var lineup = (await Lineups.GetAsync(match))!;
++        var labels = new LineupCardLabels(
++            "Titre", "Détails", (side, name) => name ?? side.ToString(), code => code, code => code,
++            "Remplaçants", "Autres", "Non assignés", "Joueurs", "Aucun joueur");
++
++        // Act
++        var card = LineupCardBuilder.Build(lineup, labels);
++
++        // Assert
++        card.Teams.Should().ContainSingle();
++    }
++
++    [Fact]
++    public async Task The_mode_and_the_opponent_survive_a_backup()
++    {
++        // Arrange
++        var match = (await Matches.CreateAsync(Single)).Id;
++        await Lineups.SetTeamAsync(match, TeamSide.B, "Les Rivaux", "red");
++        var file = await _app.GetRequiredService<BackupService>().ExportAsync();
++        using var other = MatchTestHost.Create(new FakeClock());
++
++        // Act
++        var content = BackupCodec.Read(file.Content).Content!;
++        await other.GetRequiredService<BackupService>().ImportAsync(content, ImportMode.Replace);
++
++        // Assert
++        var lineup = (await other.GetRequiredService<LineupService>().GetAsync(match))!;
++        lineup.Match.Mode.Should().Be(MatchMode.SingleTeam);
++        lineup.TeamB.Name.Should().Be("Les Rivaux");
++    }
++}
+diff --git a/tests/AlFariq.Domain.Tests/MatchModeTests.cs b/tests/AlFariq.Domain.Tests/MatchModeTests.cs
+new file mode 100644
+index 0000000..ddea4fc
+--- /dev/null
++++ b/tests/AlFariq.Domain.Tests/MatchModeTests.cs
+@@ -0,0 +1,134 @@
++using System.Text.Json;
++using AlFariq.Domain;
++using AwesomeAssertions;
++
++namespace AlFariq.Domain.Tests;
++
++/// <summary>Match d'une seule équipe et choix des modes proposés (US-033).</summary>
++public sealed class MatchModeTests
++{
++    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
++
++    [Fact]
++    public void A_new_match_has_two_teams()
++    {
++        // Arrange & Act
++        var match = new Match { PlayersPerSide = 7 };
++
++        // Assert
++        match.Mode.Should().Be(MatchMode.TwoTeams);
++        match.IsSingleTeam.Should().BeFalse();
++        match.ExpectedPlayers.Should().Be(14);
++    }
++
++    [Fact]
++    public void A_single_team_match_expects_one_team_of_players()
++    {
++        // Arrange
++        var match = new Match { PlayersPerSide = 7, Mode = MatchMode.SingleTeam };
++
++        // Act
++        var expected = match.ExpectedPlayers;
++
++        // Assert
++        expected.Should().Be(7);
++    }
++
++    [Fact]
++    public void The_mode_is_saved_as_text()
++    {
++        // Arrange
++        var match = new Match { Mode = MatchMode.SingleTeam };
++
++        // Act
++        var json = JsonSerializer.Serialize(match, Web);
++
++        // Assert
++        json.Should().Contain("\"mode\":\"SingleTeam\"");
++        JsonSerializer.Deserialize<Match>(json, Web)!.Mode.Should().Be(MatchMode.SingleTeam);
++    }
++
++    [Fact]
++    public void A_match_saved_without_a_mode_has_two_teams()
++    {
++        // Arrange
++        const string old = "{\"sportCode\":\"football\",\"playersPerSide\":5}";
++
++        // Act
++        var match = JsonSerializer.Deserialize<Match>(old, Web)!;
++
++        // Assert
++        match.Mode.Should().Be(MatchMode.TwoTeams);
++    }
++
++    [Theory]
++    [InlineData(MatchModeChoice.Both, MatchMode.TwoTeams)]
++    [InlineData(MatchModeChoice.TwoTeams, MatchMode.TwoTeams)]
++    [InlineData(MatchModeChoice.SingleTeam, MatchMode.SingleTeam)]
++    public void A_new_match_starts_in_the_allowed_mode(MatchModeChoice choice, MatchMode expected)
++    {
++        // Arrange & Act
++        var mode = MatchModes.DefaultFor(choice);
++
++        // Assert
++        mode.Should().Be(expected);
++    }
++
++    [Fact]
++    public void Both_modes_are_offered_by_default()
++    {
++        // Arrange & Act
++        var offered = MatchModes.Offered(MatchModeChoice.Both);
++
++        // Assert
++        offered.Should().Equal(MatchMode.TwoTeams, MatchMode.SingleTeam);
++    }
++
++    [Fact]
++    public void A_single_allowed_mode_is_the_only_one_offered_for_a_new_match()
++    {
++        // Arrange & Act
++        var offered = MatchModes.Offered(MatchModeChoice.SingleTeam);
++
++        // Assert
++        offered.Should().Equal(MatchMode.SingleTeam);
++    }
++
++    [Fact]
++    public void The_mode_of_an_existing_match_stays_offered_even_if_not_allowed()
++    {
++        // Arrange & Act
++        var offered = MatchModes.Offered(MatchModeChoice.SingleTeam, MatchMode.TwoTeams);
++
++        // Assert
++        offered.Should().BeEquivalentTo([MatchMode.SingleTeam, MatchMode.TwoTeams]);
++    }
++
++    [Theory]
++    [InlineData(null, MatchModeChoice.Both)]
++    [InlineData("both", MatchModeChoice.Both)]
++    [InlineData("two", MatchModeChoice.TwoTeams)]
++    [InlineData("single", MatchModeChoice.SingleTeam)]
++    [InlineData("unknown", MatchModeChoice.Both)]
++    public void A_stored_setting_is_read_and_unknown_values_offer_both(string? key, MatchModeChoice expected)
++    {
++        // Arrange & Act
++        var choice = MatchModes.ParseChoice(key);
++
++        // Assert
++        choice.Should().Be(expected);
++    }
++
++    [Theory]
++    [InlineData(MatchModeChoice.Both)]
++    [InlineData(MatchModeChoice.TwoTeams)]
++    [InlineData(MatchModeChoice.SingleTeam)]
++    public void A_setting_survives_its_key(MatchModeChoice choice)
++    {
++        // Arrange & Act
++        var read = MatchModes.ParseChoice(MatchModes.ToKey(choice));
++
++        // Assert
++        read.Should().Be(choice);
++    }
++}

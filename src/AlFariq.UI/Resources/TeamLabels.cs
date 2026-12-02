@@ -1,3 +1,4 @@
+using AlFariq.Application;
 using AlFariq.Domain;
 using Microsoft.Extensions.Localization;
 
@@ -17,5 +18,15 @@ public static class TeamLabels
         }
 
         return localizer[side == TeamSide.A ? "Teams_DefaultA" : "Teams_DefaultB"].Value;
+    }
+
+    /// <summary>Le nom d'une équipe d'un match : celui choisi, sinon « Équipe A / B » ou « Adversaire ».</summary>
+    public static string Name(IStringLocalizer localizer, TeamLineup team)
+    {
+        ArgumentNullException.ThrowIfNull(team);
+
+        return team.IsOpponent && string.IsNullOrWhiteSpace(team.Name)
+            ? localizer["Teams_DefaultOpponent"].Value
+            : Name(localizer, team.Side, team.Name);
     }
 }

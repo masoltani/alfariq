@@ -11,6 +11,7 @@ namespace AlFariq.Application;
 /// <param name="Formation">Sa formation ; null sans formation, ou si celle enregistrée ne convient plus au format.</param>
 /// <param name="OnPitch">Le joueur de chaque emplacement occupé de la formation.</param>
 /// <param name="Positions">Le poste des joueurs qui en ont un pour ce match.</param>
+/// <param name="IsOpponent">Vrai pour l'adversaire d'un match d'une seule équipe (US-033), sans joueurs.</param>
 public sealed record TeamLineup(
     TeamSide Side,
     string? Name,
@@ -18,7 +19,8 @@ public sealed record TeamLineup(
     IReadOnlyList<Player> Players,
     Formation? Formation,
     IReadOnlyDictionary<int, Player> OnPitch,
-    IReadOnlyDictionary<Guid, string> Positions)
+    IReadOnlyDictionary<Guid, string> Positions,
+    bool IsOpponent = false)
 {
     /// <summary>Les joueurs de l'équipe sans emplacement (RG-COM-05), triés par nom.</summary>
     public IReadOnlyList<Player> OffPitch =>
@@ -50,6 +52,9 @@ public sealed record MatchLineup(Match Match, TeamLineup TeamA, TeamLineup TeamB
     public int PlayerCount => TeamA.Players.Count + TeamB.Players.Count + Unassigned.Count;
 
     public TeamLineup Team(TeamSide side) => side == TeamSide.A ? TeamA : TeamB;
+
+    /// <summary>Les équipes composées : A seule dans un match d'une seule équipe (US-033), sinon A et B.</summary>
+    public IReadOnlyList<TeamLineup> Teams => Match.IsSingleTeam ? [TeamA] : [TeamA, TeamB];
 }
 
 /// <summary>
@@ -133,7 +138,15 @@ public sealed class LineupService
                 positions[player.Id] = formation!.Slots[slot].PositionCode;
             }
 
-            return new TeamLineup(side, custom?.Name, color, players, formation, onPitch, positions);
+            return new TeamLineup(
+                side,
+                custom?.Name,
+                color,
+                players,
+                formation,
+                onPitch,
+                positions,
+                IsOpponent: side == TeamSide.B && squad.Match.IsSingleTeam);
         }
 
         return new MatchLineup(squad.Match, TeamOn(TeamSide.A), TeamOn(TeamSide.B), PlayersOn(null));
@@ -155,7 +168,7 @@ public sealed class LineupService
         await _writeGate.WaitAsync(cancellationToken);
         try
         {
-            await RequireMatchAsync(matchId, cancellationToken);
+            RequireTeamAllowed(await RequireMatchAsync(matchId, cancellationToken), side);
 
             var registrations = (await RegistrationsAsync(matchId, cancellationToken))
                 .Where(participant => participant.PlayerId == playerId)
@@ -200,6 +213,11 @@ public sealed class LineupService
         {
             var squad = await _squads.GetAsync(matchId, cancellationToken)
                 ?? throw new KeyNotFoundException($"Aucun match actif avec l'identifiant {matchId}.");
+            foreach (var side in sides.Values.Distinct())
+            {
+                RequireTeamAllowed(squad.Match, side);
+            }
+
             if (squad.Selected.Count != sides.Count || !squad.Selected.All(player => sides.ContainsKey(player.Id)))
             {
                 throw new InvalidOperationException("Les joueurs du match ont changé depuis la proposition.");
@@ -283,6 +301,7 @@ public sealed class LineupService
         try
         {
             var lineup = await RequireLineupAsync(matchId, cancellationToken);
+            RequireTeamAllowed(lineup.Match, side);
             var formation = FormationCatalog.Find(
                 lineup.Match.SportCode, lineup.Match.PlayersPerSide, formationCode);
             if (formationCode is not null && formation is null)
@@ -373,6 +392,7 @@ public sealed class LineupService
         try
         {
             var lineup = await RequireLineupAsync(matchId, cancellationToken);
+            RequireTeamAllowed(lineup.Match, side);
             var team = lineup.Team(side);
             var formation = team.Formation
                 ?? throw new InvalidOperationException("Cette équipe n'a pas de formation.");
@@ -544,11 +564,16 @@ public sealed class LineupService
         await GetAsync(matchId, cancellationToken)
             ?? throw new KeyNotFoundException($"Aucun match actif avec l'identifiant {matchId}.");
 
-    private async Task RequireMatchAsync(Guid matchId, CancellationToken cancellationToken)
+    private async Task<Match> RequireMatchAsync(Guid matchId, CancellationToken cancellationToken) =>
+        await _matches.GetAsync(matchId, cancellationToken: cancellationToken)
+            ?? throw new KeyNotFoundException($"Aucun match actif avec l'identifiant {matchId}.");
+
+    /// <summary>US-033 : l'adversaire d'un match d'une seule équipe n'a ni joueurs, ni formation.</summary>
+    private static void RequireTeamAllowed(Match match, TeamSide? side)
     {
-        if (await _matches.GetAsync(matchId, cancellationToken: cancellationToken) is null)
+        if (side == TeamSide.B && match.IsSingleTeam)
         {
-            throw new KeyNotFoundException($"Aucun match actif avec l'identifiant {matchId}.");
+            throw new InvalidOperationException("Dans un match d'une seule équipe, l'adversaire n'a pas de joueurs.");
         }
     }
 }

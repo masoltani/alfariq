@@ -55,7 +55,7 @@
             }
         }
 
-        foreach (var team in teams)
+        foreach (var team in Sheet.Lineup.Teams)
         {
             <GoalMismatch @key="team.Side" Score="score" Side="team.Side" TeamName="@Name(team)"
                           PlayerGoals="Sheet.GoalsCredited(team.Side)" />
@@ -81,7 +81,7 @@
 @code {
     [Parameter, EditorRequired] public MatchSheet Sheet { get; set; } = default!;
 
-    private string Name(TeamLineup team) => TeamLabels.Name(L, team.Side, team.Name);
+    private string Name(TeamLineup team) => TeamLabels.Name(L, team);
 
     private string Describe(PlayerTally tally)
     {

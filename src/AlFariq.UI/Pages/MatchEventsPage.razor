@@ -30,7 +30,7 @@
     else if (_sheet is not null)
     {
         var match = _sheet.Match;
-        TeamLineup[] teams = [_sheet.Lineup.TeamA, _sheet.Lineup.TeamB];
+        var teams = _sheet.Lineup.Teams;
         var maxMinute = MatchEvents.MaxMinute(match);
 
         if (match.Status == MatchStatus.Cancelled)
@@ -143,7 +143,7 @@
                             var choices = PlayersFor(team);
                             if (choices.Count > 0)
                             {
-                                <optgroup @key="team.Side" label="@TeamLabels.Name(L, team.Side, team.Name)">
+                                <optgroup @key="team.Side" label="@TeamLabels.Name(L, team)">
                                     @foreach (var player in choices)
                                     {
                                         <option @key="player.Id" value="@player.Id">@player.Name</option>

@@ -41,6 +41,12 @@
             <dl class="facts">
                 <dt>@L["Match_Sport"]</dt>
                 <dd>@L[SportLabels.SportKey(_match.SportCode)]</dd>
+                <dt>@L["Match_ModeLabel"]</dt>
+                <dd class="user-text" dir="auto">
+                    @(_match.IsSingleTeam
+                        ? L["Match_ModeVs", TeamLabels.Name(L, _sheet!.Lineup.TeamB)].Value
+                        : L["Match_ModeTwoTeams"].Value)
+                </dd>
                 <dt>@L["Match_Format"]</dt>
                 <dd>@L["Home_MatchFormat", _match.PlayersPerSide]</dd>
                 <dt>@L["Match_Duration"]</dt>
@@ -68,7 +74,7 @@
         }
 
         var lineup = _sheet!.Lineup;
-        var assigned = lineup.TeamA.Players.Count + lineup.TeamB.Players.Count;
+        var assigned = lineup.Teams.Sum(team => team.Players.Count);
 
         <div class="card">
             <h2>@L["Squad_Title"]</h2>
@@ -105,8 +111,10 @@
                 @if (assigned > 0)
                 {
                     <div class="team-columns">
-                        <TeamSheet @key="TeamSide.A" Team="lineup.TeamA" />
-                        <TeamSheet @key="TeamSide.B" Team="lineup.TeamB" />
+                        @foreach (var team in lineup.Teams)
+                        {
+                            <TeamSheet @key="team.Side" Team="team" />
+                        }
                     </div>
                     if (lineup.Unassigned.Count > 0)
                     {

@@ -386,6 +386,23 @@
   <data name="Pitch_FormationFit" xml:space="preserve"><value>{0} من {1}</value></data>
   <data name="Pitch_FormationRecommended" xml:space="preserve"><value>موصى بها</value></data>
   <data name="Pitch_ChooseBest" xml:space="preserve"><value>اختيار الأفضل</value></data>
+  <data name="Teams_DefaultOpponent" xml:space="preserve"><value>الخصم</value></data>
+  <data name="Match_ModeLegend" xml:space="preserve"><value>نوع المباراة</value></data>
+  <data name="Match_ModeTwoTeams" xml:space="preserve"><value>فريقان</value></data>
+  <data name="Match_ModeSingleTeam" xml:space="preserve"><value>فريقي ضد خصم</value></data>
+  <data name="Match_OpponentName" xml:space="preserve"><value>اسم الخصم (اختياري)</value></data>
+  <data name="Match_OpponentColor" xml:space="preserve"><value>لون الخصم: {0}</value></data>
+  <data name="Match_ModeBlocked" xml:space="preserve"><value>ما زال في الفريق ب لاعبون. أزلهم أولًا من شاشة الفرق، ثم اختر «فريقي ضد خصم».</value></data>
+  <data name="Match_ModeLabel" xml:space="preserve"><value>النوع</value></data>
+  <data name="Match_ModeVs" xml:space="preserve"><value>ضد {0}</value></data>
+  <data name="Suggest_SingleTeam" xml:space="preserve"><value>لا يتوفر الموازنة في مباراة لفريق واحد.</value></data>
+  <data name="Suggest_BackToTeams" xml:space="preserve"><value>العودة إلى الفرق</value></data>
+  <data name="Teams_OpponentHint" xml:space="preserve"><value>الخصم: {0}. يُضبط اسمه ولونه عند تعديل المباراة.</value></data>
+  <data name="MatchModes_Title" xml:space="preserve"><value>أنواع المباريات المقترحة</value></data>
+  <data name="MatchModes_Hint" xml:space="preserve"><value>اختر ما يُعرض عند إنشاء مباراة. لا تتغير المباريات الحالية.</value></data>
+  <data name="MatchModes_Both" xml:space="preserve"><value>الاثنان</value></data>
+  <data name="MatchModes_Two" xml:space="preserve"><value>فريقان فقط</value></data>
+  <data name="MatchModes_Single" xml:space="preserve"><value>فريقي فقط</value></data>
   <data name="Theme_Label" xml:space="preserve"><value>المظهر</value></data>
   <data name="Theme_Auto" xml:space="preserve"><value>تلقائي</value></data>
   <data name="Theme_Light" xml:space="preserve"><value>فاتح</value></data>

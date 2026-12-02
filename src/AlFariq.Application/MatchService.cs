@@ -10,7 +10,8 @@ public sealed record MatchInput(
     string SportCode = SportCatalog.FootballCode,
     int DurationMinutes = Match.DefaultDurationMinutes,
     string? Location = null,
-    string? Notes = null);
+    string? Notes = null,
+    MatchMode Mode = MatchMode.TwoTeams);
 
 /// <summary>Création, modification, duplication, suppression (US-006) et annulation (US-012) des matchs.</summary>
 public sealed class MatchService
@@ -80,7 +81,10 @@ public sealed class MatchService
 
     /// <exception cref="ArgumentException">Saisie invalide.</exception>
     /// <exception cref="KeyNotFoundException">Le match n'existe pas ou est supprimé.</exception>
-    /// <exception cref="InvalidOperationException">Le sport ou le format d'un match terminé a changé.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Le sport ou le format d'un match terminé a changé, ou l'équipe B a encore des joueurs alors que le match
+    /// passe à une seule équipe (US-033).
+    /// </exception>
     public async Task<Match> UpdateAsync(Guid id, MatchInput input, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -91,6 +95,14 @@ public sealed class MatchService
         {
             // RG-MAT-02.
             throw new InvalidOperationException("Le sport et le format d'un match terminé ne changent plus.");
+        }
+
+        if (input.Mode == MatchMode.SingleTeam && match.Mode != MatchMode.SingleTeam
+            && (await _participants.ListAsync(cancellationToken: cancellationToken))
+                .Any(participant => participant.MatchId == id && participant.Side == TeamSide.B))
+        {
+            // US-033 : l'adversaire n'a pas de joueurs.
+            throw new InvalidOperationException("L'équipe B a encore des joueurs : retire-les d'abord.");
         }
 
         Apply(match, input);
@@ -149,7 +161,8 @@ public sealed class MatchService
             match.SportCode,
             match.DurationMinutes,
             match.Location,
-            match.Notes);
+            match.Notes,
+            match.Mode);
     }
 
     private async Task CopyPlayersAsync(Guid sourceId, Guid targetId, CancellationToken cancellationToken)
@@ -202,6 +215,9 @@ public sealed class MatchService
         match.DurationMinutes = input.DurationMinutes;
         match.Location = location;
         match.Notes = notes;
+        match.Mode = Enum.IsDefined(input.Mode)
+            ? input.Mode
+            : throw new ArgumentException("Mode de match inconnu.", nameof(input));
     }
 
     /// <summary>Texte facultatif : null s'il est vide.</summary>

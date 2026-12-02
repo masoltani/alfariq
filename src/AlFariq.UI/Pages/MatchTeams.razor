@@ -49,7 +49,7 @@
         else
         {
             <div class="actions">
-                @if (_players.Count >= 2)
+                @if (_players.Count >= 2 && !_match.IsSingleTeam)
                 {
                     <a class="button button--ghost" href="matchs/@_match.Id/equipes/proposition">@L["Teams_Suggest"]</a>
                 }
@@ -69,7 +69,7 @@
                     }
                 </div>
                 <div role="status">
-                    @if (Math.Abs(countA - countB) > 1)
+                    @if (!_match.IsSingleTeam && Math.Abs(countA - countB) > 1)
                     {
                         <p class="field__warning">@L["Teams_Unbalanced", Math.Abs(countA - countB)]</p>
                     }
@@ -79,6 +79,11 @@
                     <p class="field__error" role="alert">@L["Teams_SaveFailed"]</p>
                 }
             </div>
+
+            if (_match.IsSingleTeam)
+            {
+                <p class="hint user-text">@L["Teams_OpponentHint", _opponentName]</p>
+            }
 
             <p class="sr-only" role="status">@_announcement</p>
 
@@ -175,6 +180,7 @@
     }
 
     private Match? _match;
+    private string _opponentName = "";
     private List<Player> _players = [];
     private Dictionary<Guid, TeamSide> _assignments = [];
     private List<TeamForm> _teams = [];
@@ -208,7 +214,9 @@
                 return;
             }
 
-            TeamLineup[] teams = [lineup.TeamA, lineup.TeamB];
+            // Un match d'une seule équipe n'a que l'équipe A (US-033) : l'adversaire n'a pas de joueurs.
+            var teams = lineup.Teams;
+            _opponentName = TeamLabels.Name(L, lineup.TeamB);
             _teams = teams
                 .Select(team => new TeamForm { Side = team.Side, Name = team.Name ?? "", ColorCode = team.ColorCode })
                 .ToList();

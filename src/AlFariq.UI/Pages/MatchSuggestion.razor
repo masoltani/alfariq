@@ -40,7 +40,16 @@
             <p class="field__warning" role="alert">@L["Suggest_SquadChanged"]</p>
         }
 
-        if (_balancer is null || _proposal is null)
+        if (_lineup.Match.IsSingleTeam)
+        {
+            <div class="card card--empty">
+                <p>@L["Suggest_SingleTeam"]</p>
+            </div>
+            <div class="actions">
+                <a class="button" href="matchs/@Id/equipes">@L["Suggest_BackToTeams"]</a>
+            </div>
+        }
+        else if (_balancer is null || _proposal is null)
         {
             <div class="card card--empty">
                 <p>@L["Suggest_TooFew"]</p>
@@ -238,7 +247,7 @@
         return new TeamBalancer(players, Random.Shared);
     }
 
-    private string Label(TeamLineup team) => TeamLabels.Name(L, team.Side, team.Name);
+    private string Label(TeamLineup team) => TeamLabels.Name(L, team);
 
     private TeamSide? LockOf(Guid playerId) => _locks.TryGetValue(playerId, out var side) ? side : null;
 

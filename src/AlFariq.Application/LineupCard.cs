@@ -82,9 +82,9 @@ public static class LineupCardBuilder
         ArgumentNullException.ThrowIfNull(lineup);
         ArgumentNullException.ThrowIfNull(labels);
 
-        var composed = lineup.TeamA.Players.Count + lineup.TeamB.Players.Count > 0;
+        var composed = lineup.Teams.Sum(team => team.Players.Count) > 0;
         IReadOnlyList<CardTeam> teams = composed
-            ? [Describe(lineup.TeamA, labels), Describe(lineup.TeamB, labels)]
+            ? lineup.Teams.Select(team => Describe(team, labels)).ToList()
             : [];
 
         return new LineupCard(

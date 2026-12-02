@@ -59,6 +59,34 @@ export function applyTheme(theme) {
   }
 }
 
+// ---------- Types de match proposés (US-033) ----------
+
+const MATCH_MODES_KEY = "alfariq.matchModes";
+const MATCH_MODES = ["both", "two", "single"];
+
+/** Les types de match proposés à la création : « both » (par défaut), « two » ou « single ». */
+export function getMatchModes() {
+  try {
+    const stored = localStorage.getItem(MATCH_MODES_KEY);
+    return MATCH_MODES.includes(stored) ? stored : "both";
+  } catch {
+    return "both";
+  }
+}
+
+export function setMatchModes(value) {
+  const key = MATCH_MODES.includes(value) ? value : "both";
+  try {
+    if (key === "both") {
+      localStorage.removeItem(MATCH_MODES_KEY);
+    } else {
+      localStorage.setItem(MATCH_MODES_KEY, key);
+    }
+  } catch {
+    // Stockage indisponible : le choix reste valable pour la session.
+  }
+}
+
 // ---------- Nouveautés ----------
 
 const SEEN_VERSION_KEY = "alfariq.lastSeenVersion";
