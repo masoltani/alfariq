@@ -1,0 +1,76 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index b88276a..ac7ae7e 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.26.0</Version>
++    <Version>0.26.1</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/Directory.Packages.props b/Directory.Packages.props
+index 7755786..531378d 100644
+--- a/Directory.Packages.props
++++ b/Directory.Packages.props
+@@ -3,6 +3,8 @@
+   <!-- Versions des paquets centralisées ici. À aligner sur la dernière version corrective de .NET 10 au premier build. -->
+   <PropertyGroup>
+     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
++    <!-- Les versions de la section « Sécurité » s'imposent aussi aux dépendances indirectes. -->
++    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+   </PropertyGroup>
+ 
+   <ItemGroup Label="Application">
+@@ -21,6 +23,12 @@
+     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.0" />
+   </ItemGroup>
+ 
++  <ItemGroup Label="Sécurité">
++    <!-- Dépendances indirectes d'EF Core Design (outils de migration) : correctifs de CVE-2026-84008, 70162 et 96958. -->
++    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
++    <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.13" />
++  </ItemGroup>
++
+   <ItemGroup Label="Tests">
+     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.0" />
+     <PackageVersion Include="AutoFixture" Version="4.18.1" />
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index cbbf47d..ffba4d4 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -510,7 +510,7 @@ Critères d'acceptation :
+ - Les secrets ne sont jamais dans le dépôt.
+ - Les journaux et les erreurs sont consultables.
+ 
+-**Note (US-020)** : même dépôt (monorepo), projets `AlFariq.Infrastructure` et `AlFariq.Api` ; le client PWA ne change pas et reste hors ligne d'abord (IndexedDB), le serveur n'étant qu'un point de synchronisation facultatif (US-021/022). `/health` répond sans toucher la base (version, environnement, commit) ; `/health/ready` vérifie la base et les migrations. Migrations EF Core dans le schéma `alfariq`, appliquées par la CI (`--migrate`, compte distinct de celui de l'API), jamais au démarrage. Déploiement Render déclenché par `.github/workflows/api.yml` : test à chaque fusion sur `master`, production à la main. Secrets : variables Render et secrets des environnements GitHub, détection par gitleaks. Journaux JSON sur la sortie standard (Render), erreurs en « problem details » avec identifiant de requête. Mise en place manuelle : `docs/backend.md` ; décisions : `docs/adr/0004-api-base-et-deploiement.md`.
++**Note (US-020)** : même dépôt (monorepo), projets `AlFariq.Infrastructure` et `AlFariq.Api` ; le client PWA ne change pas et reste hors ligne d'abord (IndexedDB), le serveur n'étant qu'un point de synchronisation facultatif (US-021/022). `/health` répond sans toucher la base (version, environnement, commit) ; `/health/ready` vérifie la base et les migrations. Migrations EF Core dans le schéma `alfariq`, appliquées par la CI (`--migrate`, compte distinct de celui de l'API), jamais au démarrage. Déploiement Render déclenché par `.github/workflows/api.yml` : test à chaque fusion sur `master`, production à la main. Secrets : variables Render et secrets des environnements GitHub, détection par gitleaks. Journaux JSON sur la sortie standard (Render), erreurs en « problem details » avec identifiant de requête. Mise en place manuelle : `docs/backend.md` ; décisions : `docs/adr/0004-api-base-et-deploiement.md`. Dépendances indirectes d'EF Core Design (`System.Security.Cryptography.Pkcs` et `.Xml`) épinglées en 10.0.13 (v0.26.1) pour les CVE-2026-84008, 70162 et 96958.
+ 
+ ### US-021 — Créer un compte et se connecter
+ En tant qu'utilisateur, je veux créer un compte et me connecter (e-mail avec lien magique ou mot de passe) afin de retrouver mes données ailleurs.
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index bdc1ce3..def1104 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.26.1",
++      "date": "2026-12-03",
++      "changes": [
++        {
++          "type": "fixed",
++          "text": {
++            "fr": "Mise à jour de sécurité de composants utilisés pour préparer le serveur. Rien ne change pour toi.",
++            "en": "Security update of components used to prepare the server. Nothing changes for you.",
++            "ar": "تحديث أمني لمكونات تُستخدم لتجهيز الخادم. لا يتغير شيء بالنسبة لك."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.26.0",
+       "date": "2026-12-03",

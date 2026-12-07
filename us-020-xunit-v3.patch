@@ -1,0 +1,81 @@
+diff --git a/Directory.Packages.props b/Directory.Packages.props
+index 531378d..c9e0f8e 100644
+--- a/Directory.Packages.props
++++ b/Directory.Packages.props
+@@ -32,11 +32,10 @@
+   <ItemGroup Label="Tests">
+     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.0" />
+     <PackageVersion Include="AutoFixture" Version="4.18.1" />
+-    <PackageVersion Include="AutoFixture.Xunit2" Version="4.18.1" />
+     <PackageVersion Include="AwesomeAssertions" Version="9.4.0" />
+-    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+-    <PackageVersion Include="xunit" Version="2.9.3" />
+-    <PackageVersion Include="xunit.runner.visualstudio" Version="3.0.2" />
++    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
++    <PackageVersion Include="xunit.v3" Version="4.0.3" />
++    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.0" />
+   </ItemGroup>
+ 
+ </Project>
+diff --git a/tests/AlFariq.Api.Tests/AlFariq.Api.Tests.csproj b/tests/AlFariq.Api.Tests/AlFariq.Api.Tests.csproj
+index 9e70be6..0738d78 100644
+--- a/tests/AlFariq.Api.Tests/AlFariq.Api.Tests.csproj
++++ b/tests/AlFariq.Api.Tests/AlFariq.Api.Tests.csproj
+@@ -7,11 +7,10 @@
+ 
+   <ItemGroup>
+     <PackageReference Include="AutoFixture" />
+-    <PackageReference Include="AutoFixture.Xunit2" />
+     <PackageReference Include="AwesomeAssertions" />
+     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+-    <PackageReference Include="xunit" />
++    <PackageReference Include="xunit.v3" />
+     <PackageReference Include="xunit.runner.visualstudio">
+       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+       <PrivateAssets>all</PrivateAssets>
+diff --git a/tests/AlFariq.Client.Core.Tests/AlFariq.Client.Core.Tests.csproj b/tests/AlFariq.Client.Core.Tests/AlFariq.Client.Core.Tests.csproj
+index 72b43e0..4214228 100644
+--- a/tests/AlFariq.Client.Core.Tests/AlFariq.Client.Core.Tests.csproj
++++ b/tests/AlFariq.Client.Core.Tests/AlFariq.Client.Core.Tests.csproj
+@@ -11,10 +11,9 @@
+   <ItemGroup>
+     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+     <PackageReference Include="AutoFixture" />
+-    <PackageReference Include="AutoFixture.Xunit2" />
+     <PackageReference Include="AwesomeAssertions" />
+     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+-    <PackageReference Include="xunit" />
++    <PackageReference Include="xunit.v3" />
+     <PackageReference Include="xunit.runner.visualstudio">
+       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+       <PrivateAssets>all</PrivateAssets>
+diff --git a/tests/AlFariq.Domain.Tests/AlFariq.Domain.Tests.csproj b/tests/AlFariq.Domain.Tests/AlFariq.Domain.Tests.csproj
+index 2999d40..a7e600c 100644
+--- a/tests/AlFariq.Domain.Tests/AlFariq.Domain.Tests.csproj
++++ b/tests/AlFariq.Domain.Tests/AlFariq.Domain.Tests.csproj
+@@ -7,10 +7,9 @@
+ 
+   <ItemGroup>
+     <PackageReference Include="AutoFixture" />
+-    <PackageReference Include="AutoFixture.Xunit2" />
+     <PackageReference Include="AwesomeAssertions" />
+     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+-    <PackageReference Include="xunit" />
++    <PackageReference Include="xunit.v3" />
+     <PackageReference Include="xunit.runner.visualstudio">
+       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+       <PrivateAssets>all</PrivateAssets>
+diff --git a/tests/AlFariq.Web.Tests/AlFariq.Web.Tests.csproj b/tests/AlFariq.Web.Tests/AlFariq.Web.Tests.csproj
+index 438655a..3c84837 100644
+--- a/tests/AlFariq.Web.Tests/AlFariq.Web.Tests.csproj
++++ b/tests/AlFariq.Web.Tests/AlFariq.Web.Tests.csproj
+@@ -10,7 +10,7 @@
+ 
+   <ItemGroup>
+     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+-    <PackageReference Include="xunit" />
++    <PackageReference Include="xunit.v3" />
+     <PackageReference Include="xunit.runner.visualstudio">
+       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+       <PrivateAssets>all</PrivateAssets>

@@ -366,7 +366,7 @@ erDiagram
 ### 10.3 Hébergement de l'API (Render)
 - Service web en **conteneur Docker** (R1).
 - Les formules gratuites peuvent **mettre le service en veille** après une période d'inactivité, avec un démarrage à froid de plusieurs secondes **[à vérifier]**. Conséquences : l'appli étant offline-first, la synchronisation absorbe ce délai ; une formule payante d'entrée de gamme supprime ce problème dès que l'usage réel le justifie.
-- Point de santé `/health`, vérifications de disponibilité externes, **journaux centralisés**.
+- Point de santé `/health` (vivacité) et `/health/ready` (base et migrations), vérifications de disponibilité externes, **journaux centralisés** (JSON sur la sortie standard). Mise en œuvre : US-020, `docs/backend.md`.
 - Variables d'environnement pour les secrets ; pas de fichiers locaux persistants (le disque est éphémère).
 
 ### 10.4 Supabase

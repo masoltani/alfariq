@@ -32,10 +32,13 @@ dotnet publish src/AlFariq.Web -c Release -o artifacts/web
 | `AlFariq.Domain` | Entités, règles métier, algorithmes. Aucune dépendance externe. |
 | `AlFariq.Application` | Cas d'usage, interfaces de dépôt. |
 | `AlFariq.Client.Core` | Services du client : stockage local IndexedDB (US-002), synchronisation (US-022). |
+| `AlFariq.Infrastructure` | Accès PostgreSQL (EF Core, Npgsql), migrations versionnées (US-020). |
+| `AlFariq.Api` | API ASP.NET Core déployée sur Render : `/health`, journaux, erreurs (US-020). Voir `docs/backend.md`. |
 | `AlFariq.UI` | Bibliothèque Razor : toute l'interface, réutilisable par un futur hôte MAUI Blazor Hybrid. |
 | `AlFariq.Web` | Hôte de la PWA : composition, manifeste, icônes, service worker. |
 | `tests/AlFariq.Domain.Tests` | Tests unitaires du domaine (versions, journal des changements, entités). |
 | `tests/AlFariq.Client.Core.Tests` | Dépôt local, suppression logique, schéma et migrations (stockage en mémoire). |
+| `tests/AlFariq.Api.Tests` | Santé, erreurs, conversion de l'adresse de la base, migrations (sans base réelle). |
 | `tests/AlFariq.Web.Tests` | Contrôles du manifeste, de la page d'accueil, du service worker et des traductions. |
 | `tests/pwa-offline` | Test Chromium (Playwright) : ouverture hors ligne, mise à jour à la demande. |
 | `tests/local-db` | Test Chromium (Playwright) : IndexedDB réel, migrations de schéma, stockage persistant. |

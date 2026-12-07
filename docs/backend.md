@@ -1,0 +1,43 @@
+# Backend : mise en place et exploitation (US-020)
+
+## Environnements
+
+| | API | Base | Déclenchement |
+|---|---|---|---|
+| Test | service Render `alfariq-api-test` | projet Supabase de test | fusion sur `master` (`api.yml`) |
+| Production | service Render `alfariq-api` | projet Supabase de production | lancement manuel de `api.yml` |
+
+## Mise en place (une fois)
+
+1. **Supabase** : créer deux projets (test, production). Pour chacun, noter l'URL de connexion (Project → Connect) : une pour l'API, une pour les migrations (compte `postgres` ou dédié, connexion directe ou « session pooler » ; le « transaction pooler » ne convient pas aux migrations).
+2. **Render** : « New → Blueprint » sur le dépôt (`render.yaml`) crée les deux services. Saisir `DATABASE_URL` de chaque service. Récupérer le « Deploy Hook » de chaque service (Settings).
+3. **GitHub** : Settings → Environments → créer `test` et `production` (approbation requise sur `production`). Dans chacun :
+   - secret `MIGRATION_DATABASE_URL` ;
+   - secret `RENDER_DEPLOY_HOOK_URL` ;
+   - variable `API_URL` (par exemple `https://alfariq-api-test.onrender.com`).
+4. Activer *Secret scanning* et *Push protection* (Settings → Code security).
+5. Supabase : activer la sécurité au niveau des lignes sur toute table créée plus tard ; le schéma `alfariq` n'est pas exposé à l'API REST de Supabase (Settings → API → Exposed schemas : ne pas l'ajouter).
+
+## Développer en local
+
+```bash
+dotnet user-secrets set DATABASE_URL "postgresql://postgres:motdepasse@localhost:5432/alfariq" --project src/AlFariq.Api
+dotnet run --project src/AlFariq.Api -- --migrate      # applique les migrations
+dotnet run --project src/AlFariq.Api                   # http://localhost:5000/health
+```
+
+Nouvelle migration après une modification du modèle :
+
+```bash
+dotnet tool restore
+dotnet ef migrations add NomDeLaMigration --project src/AlFariq.Infrastructure --startup-project src/AlFariq.Api
+```
+
+Ne jamais modifier une migration déjà appliquée dans un environnement.
+
+## Exploitation
+
+- **Santé** : `GET /health` (processus vivant, version, commit) ; `GET /health/ready` (base joignable et à jour, 503 sinon).
+- **Journaux** : Render → service → Logs (une ligne JSON par événement). Une réponse d'erreur contient `traceId` : le rechercher dans les journaux.
+- **Retour arrière** : redéployer le commit précédent depuis Render ; une migration s'annule par une nouvelle migration corrective.
+- **Formule gratuite** : le service s'endort après inactivité ; la première requête met plusieurs secondes.

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- API ASP.NET Core de R1 (US-020) : santé, journaux, erreurs, accès à la base. Les routes métier viennent ensuite. -->
+
+  <PropertyGroup>
+    <RootNamespace>AlFariq.Api</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Secrets locaux : « dotnet user-secrets set DATABASE_URL ... », jamais dans un fichier du dépôt. -->
+    <UserSecretsId>alfariq-api-0f5b6a1e-3c7d-4e0b-9a52-6d1e8c2b7f40</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AlFariq.Domain\AlFariq.Domain.csproj" />
+    <ProjectReference Include="..\AlFariq.Infrastructure\AlFariq.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

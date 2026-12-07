@@ -28,7 +28,7 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Publish
-        run: dotnet publish -c Release -o release
+        run: dotnet publish src/AlFariq.Web/AlFariq.Web.csproj -c Release -o release
 
       - name: Configure base href for GitHub Pages
         run: |

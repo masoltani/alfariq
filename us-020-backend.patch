@@ -1,0 +1,1417 @@
+diff --git a/.config/dotnet-tools.json b/.config/dotnet-tools.json
+new file mode 100644
+index 0000000..0cfa2d1
+--- /dev/null
++++ b/.config/dotnet-tools.json
+@@ -0,0 +1,11 @@
++{
++  "version": 1,
++  "isRoot": true,
++  "tools": {
++    "dotnet-ef": {
++      "version": "10.0.0",
++      "commands": ["dotnet-ef"],
++      "rollForward": false
++    }
++  }
++}
+diff --git a/.dockerignore b/.dockerignore
+new file mode 100644
+index 0000000..d226553
+--- /dev/null
++++ b/.dockerignore
+@@ -0,0 +1,9 @@
++**/bin/
++**/obj/
++.git/
++.github/
++docs/
++tests/
++artifacts/
++**/*.user
++**/.vs/
+diff --git a/.editorconfig b/.editorconfig
+index 87a9a4d..42bc7a8 100644
+--- a/.editorconfig
++++ b/.editorconfig
+@@ -18,3 +18,7 @@ trim_trailing_whitespace = false
+ csharp_style_namespace_declarations = file_scoped:suggestion
+ csharp_style_var_for_built_in_types = true:suggestion
+ dotnet_sort_system_directives_first = true
++
++[**/Migrations/*.cs]
++generated_code = true
++dotnet_analyzer_diagnostic.severity = none
+diff --git a/.github/workflows/api.yml b/.github/workflows/api.yml
+new file mode 100644
+index 0000000..115b846
+--- /dev/null
++++ b/.github/workflows/api.yml
+@@ -0,0 +1,92 @@
++name: API
++
++# Test : chaque fusion sur master applique les migrations puis déploie sur Render.
++# Production : lancement manuel (workflow_dispatch) ; l'environnement « production » peut exiger une approbation.
++on:
++  push:
++    branches: [master]
++    paths:
++      - "src/AlFariq.Api/**"
++      - "src/AlFariq.Infrastructure/**"
++      - "src/AlFariq.Domain/**"
++      - "tests/AlFariq.Api.Tests/**"
++      - "Directory.*.props"
++      - "global.json"
++      - ".github/workflows/api.yml"
++  workflow_dispatch:
++    inputs:
++      target:
++        description: "Environnement à déployer"
++        type: choice
++        options: [production]
++        default: production
++
++permissions:
++  contents: read
++
++jobs:
++  secrets-scan:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          fetch-depth: 0
++      - name: Scan for secrets
++        uses: gitleaks/gitleaks-action@v2
++        env:
++          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++
++  test:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++      - uses: actions/setup-dotnet@v4
++        with:
++          global-json-file: global.json
++      - run: dotnet test tests/AlFariq.Api.Tests/AlFariq.Api.Tests.csproj -c Release
++
++  deploy:
++    needs: [secrets-scan, test]
++    runs-on: ubuntu-latest
++    environment: ${{ github.event_name == 'workflow_dispatch' && 'production' || 'test' }}
++    concurrency:
++      group: api-${{ github.event_name == 'workflow_dispatch' && 'production' || 'test' }}
++      cancel-in-progress: false
++    steps:
++      - uses: actions/checkout@v4
++      - uses: actions/setup-dotnet@v4
++        with:
++          global-json-file: global.json
++
++      # Secrets de l'environnement GitHub : MIGRATION_DATABASE_URL, RENDER_DEPLOY_HOOK_URL. Variable : API_URL.
++      - name: Apply the migrations
++        env:
++          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
++        run: dotnet run --project src/AlFariq.Api -c Release -- --migrate
++
++      - name: Deploy to Render
++        env:
++          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
++        run: |
++          set -e
++          curl --fail --silent --show-error -X POST "${RENDER_DEPLOY_HOOK_URL}&ref=${GITHUB_SHA}" > /dev/null
++
++      - name: Wait for the new version
++        env:
++          API_URL: ${{ vars.API_URL }}
++        run: |
++          set -e
++          for i in $(seq 1 40); do
++            body=$(curl --silent --max-time 20 "${API_URL%/}/health" || true)
++            if echo "$body" | grep -q "\"commit\":\"${GITHUB_SHA}\""; then
++              echo "$body"; exit 0
++            fi
++            echo "Attente ($i/40)..."; sleep 15
++          done
++          echo "La version ${GITHUB_SHA} ne répond pas sur /health." >&2
++          exit 1
++
++      - name: Check the database
++        env:
++          API_URL: ${{ vars.API_URL }}
++        run: curl --fail --silent --show-error --max-time 30 "${API_URL%/}/health/ready"
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index a1083ea..1d4fc7b 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -2,7 +2,7 @@ name: CI
+ 
+ on:
+   push:
+-    branches: [main]
++    branches: [master]
+   pull_request:
+ 
+ permissions:
+diff --git a/.github/workflows/deploy.yml b/.github/workflows/deploy.yml
+index a30b0b0..2ea679a 100644
+--- a/.github/workflows/deploy.yml
++++ b/.github/workflows/deploy.yml
+@@ -28,7 +28,7 @@ jobs:
+           dotnet-version: '10.0.x'
+ 
+       - name: Publish
+-        run: dotnet publish -c Release -o release
++        run: dotnet publish src/AlFariq.Web/AlFariq.Web.csproj -c Release -o release
+ 
+       - name: Configure base href for GitHub Pages
+         run: |
+diff --git a/.gitignore b/.gitignore
+index a8091a5..9a4bdf8 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -15,3 +15,9 @@ node_modules/
+ ## Système
+ .DS_Store
+ Thumbs.db
++
++## Secrets locaux (US-020)
++.env
++.env.*
++appsettings.*.local.json
++secrets.json
+diff --git a/AlFariq.slnx b/AlFariq.slnx
+index 3164c9b..a6d593a 100644
+--- a/AlFariq.slnx
++++ b/AlFariq.slnx
+@@ -1,12 +1,15 @@
+ <Solution>
+   <Folder Name="/src/">
+     <Project Path="src/AlFariq.Domain/AlFariq.Domain.csproj" />
++    <Project Path="src/AlFariq.Infrastructure/AlFariq.Infrastructure.csproj" />
++    <Project Path="src/AlFariq.Api/AlFariq.Api.csproj" />
+     <Project Path="src/AlFariq.Application/AlFariq.Application.csproj" />
+     <Project Path="src/AlFariq.Client.Core/AlFariq.Client.Core.csproj" />
+     <Project Path="src/AlFariq.UI/AlFariq.UI.csproj" />
+     <Project Path="src/AlFariq.Web/AlFariq.Web.csproj" />
+   </Folder>
+   <Folder Name="/tests/">
++    <Project Path="tests/AlFariq.Api.Tests/AlFariq.Api.Tests.csproj" />
+     <Project Path="tests/AlFariq.Client.Core.Tests/AlFariq.Client.Core.Tests.csproj" />
+     <Project Path="tests/AlFariq.Domain.Tests/AlFariq.Domain.Tests.csproj" />
+     <Project Path="tests/AlFariq.Web.Tests/AlFariq.Web.Tests.csproj" />
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 7197354..b88276a 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.25.0</Version>
++    <Version>0.26.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/Directory.Packages.props b/Directory.Packages.props
+index 6d24fed..7755786 100644
+--- a/Directory.Packages.props
++++ b/Directory.Packages.props
+@@ -15,7 +15,14 @@
+     <PackageVersion Include="Microsoft.JSInterop" Version="10.0.0" />
+   </ItemGroup>
+ 
++  <ItemGroup Label="Backend">
++    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.0" />
++    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.0" />
++    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.0" />
++  </ItemGroup>
++
+   <ItemGroup Label="Tests">
++    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.0" />
+     <PackageVersion Include="AutoFixture" Version="4.18.1" />
+     <PackageVersion Include="AutoFixture.Xunit2" Version="4.18.1" />
+     <PackageVersion Include="AwesomeAssertions" Version="9.4.0" />
+diff --git a/README.md b/README.md
+index d22ed22..39eb1af 100644
+--- a/README.md
++++ b/README.md
+@@ -32,10 +32,13 @@ dotnet publish src/AlFariq.Web -c Release -o artifacts/web
+ | `AlFariq.Domain` | Entités, règles métier, algorithmes. Aucune dépendance externe. |
+ | `AlFariq.Application` | Cas d'usage, interfaces de dépôt. |
+ | `AlFariq.Client.Core` | Services du client : stockage local IndexedDB (US-002), synchronisation (US-022). |
++| `AlFariq.Infrastructure` | Accès PostgreSQL (EF Core, Npgsql), migrations versionnées (US-020). |
++| `AlFariq.Api` | API ASP.NET Core déployée sur Render : `/health`, journaux, erreurs (US-020). Voir `docs/backend.md`. |
+ | `AlFariq.UI` | Bibliothèque Razor : toute l'interface, réutilisable par un futur hôte MAUI Blazor Hybrid. |
+ | `AlFariq.Web` | Hôte de la PWA : composition, manifeste, icônes, service worker. |
+ | `tests/AlFariq.Domain.Tests` | Tests unitaires du domaine (versions, journal des changements, entités). |
+ | `tests/AlFariq.Client.Core.Tests` | Dépôt local, suppression logique, schéma et migrations (stockage en mémoire). |
++| `tests/AlFariq.Api.Tests` | Santé, erreurs, conversion de l'adresse de la base, migrations (sans base réelle). |
+ | `tests/AlFariq.Web.Tests` | Contrôles du manifeste, de la page d'accueil, du service worker et des traductions. |
+ | `tests/pwa-offline` | Test Chromium (Playwright) : ouverture hors ligne, mise à jour à la demande. |
+ | `tests/local-db` | Test Chromium (Playwright) : IndexedDB réel, migrations de schéma, stockage persistant. |
+diff --git a/docs/adr/0004-api-base-et-deploiement.md b/docs/adr/0004-api-base-et-deploiement.md
+new file mode 100644
+index 0000000..2a45c1b
+--- /dev/null
++++ b/docs/adr/0004-api-base-et-deploiement.md
+@@ -0,0 +1,34 @@
++# ADR 0004 — API, base et déploiement
++
++Statut : proposé — 03/12/2026 (US-020)
++
++## Contexte
++
++- Le client est une PWA hors ligne d'abord (ADR 0001, 0002) ; le serveur n'arrive que pour le compte et la synchronisation (US-021/022).
++- Un seul développeur : le déploiement doit être automatique, les secrets hors du dépôt, les erreurs retrouvables.
++- Choix déjà posés dans les spécifications techniques : API ASP.NET Core en Docker sur Render, PostgreSQL sur Supabase via EF Core + Npgsql.
++
++## Décision
++
++- **Un seul dépôt.** Les projets `AlFariq.Infrastructure` et `AlFariq.Api` rejoignent la solution ; le domaine est partagé avec le client (mêmes règles en local et sur le serveur). Le déploiement de la PWA (GitHub Pages) et celui de l'API sont deux workflows distincts : `deploy.yml` publie explicitement `AlFariq.Web`.
++- **Le client ne dépend pas de l'API.** Aucune référence de `AlFariq.Web` vers l'API ; hors ligne et sans compte, l'appli fonctionne comme avant.
++- **Base** : schéma `alfariq` (non exposé par l'API REST de Supabase), table d'historique `alfariq.__EFMigrationsHistory`. Migrations EF Core versionnées dans `AlFariq.Infrastructure/Migrations`.
++- **Migrations appliquées par la CI**, jamais au démarrage de l'API : commande `dotnet run --project src/AlFariq.Api -- --migrate`, avec `MIGRATION_DATABASE_URL` (compte pouvant modifier le schéma). À l'exécution, l'API utilise `DATABASE_URL` (compte aux droits limités). Les deux acceptent l'URL `postgresql://…` fournie par Supabase.
++- **Santé** : `/health` ne touche pas la base (sinon une coupure de la base ferait redémarrer le service) et renvoie version, environnement et commit ; `/health/ready` vérifie la connexion et l'absence de migration en attente (503 sinon).
++- **Déploiement** : `api.yml` — analyse de secrets (gitleaks), tests, migrations, appel du « deploy hook » Render avec le commit, puis attente que `/health` renvoie ce commit. Environnements GitHub `test` (à chaque fusion sur `master`) et `production` (lancement manuel, approbation possible).
++- **Secrets** : jamais dans le dépôt. Render (variables `sync: false` de `render.yaml`) et secrets des environnements GitHub ; en local, `dotnet user-secrets` ou variable d'environnement.
++- **Journaux et erreurs** : une ligne JSON par événement sur la sortie standard (consultable dans Render), erreurs en `ProblemDetails` avec `traceId`. Le suivi d'erreurs externe (Sentry) reste à décider.
++
++## Alternatives écartées
++
++- Dépôt séparé pour l'API : domaine à publier en paquet, deux versions à synchroniser, pour un seul développeur.
++- Migrations au démarrage : plusieurs instances en concurrence, compte à droits élevés présent au runtime, échec de démarrage au lieu d'un échec de CI.
++- Bundle `dotnet ef migrations bundle` : un outil de plus, et pas de conversion de l'URL Supabase.
++- `/health` qui interroge la base : redémarrages en cascade lors d'une indisponibilité de la base.
++
++## Conséquences
++
++- Premier déploiement : créer les projets Supabase et les services Render, renseigner les secrets (`docs/backend.md`).
++- Formule gratuite de Render : démarrage à froid de plusieurs secondes ; la CI attend jusqu'à 10 minutes.
++- Toute modification du modèle exige `dotnet ef migrations add` ; un test échoue sinon.
++- La migration initiale et son instantané ont été écrits à la main (sans SDK) : à régénérer avec `dotnet ef` au premier poste équipé si le test du modèle échoue.
+diff --git a/docs/backend.md b/docs/backend.md
+new file mode 100644
+index 0000000..cc28e63
+--- /dev/null
++++ b/docs/backend.md
+@@ -0,0 +1,43 @@
++# Backend : mise en place et exploitation (US-020)
++
++## Environnements
++
++| | API | Base | Déclenchement |
++|---|---|---|---|
++| Test | service Render `alfariq-api-test` | projet Supabase de test | fusion sur `master` (`api.yml`) |
++| Production | service Render `alfariq-api` | projet Supabase de production | lancement manuel de `api.yml` |
++
++## Mise en place (une fois)
++
++1. **Supabase** : créer deux projets (test, production). Pour chacun, noter l'URL de connexion (Project → Connect) : une pour l'API, une pour les migrations (compte `postgres` ou dédié, connexion directe ou « session pooler » ; le « transaction pooler » ne convient pas aux migrations).
++2. **Render** : « New → Blueprint » sur le dépôt (`render.yaml`) crée les deux services. Saisir `DATABASE_URL` de chaque service. Récupérer le « Deploy Hook » de chaque service (Settings).
++3. **GitHub** : Settings → Environments → créer `test` et `production` (approbation requise sur `production`). Dans chacun :
++   - secret `MIGRATION_DATABASE_URL` ;
++   - secret `RENDER_DEPLOY_HOOK_URL` ;
++   - variable `API_URL` (par exemple `https://alfariq-api-test.onrender.com`).
++4. Activer *Secret scanning* et *Push protection* (Settings → Code security).
++5. Supabase : activer la sécurité au niveau des lignes sur toute table créée plus tard ; le schéma `alfariq` n'est pas exposé à l'API REST de Supabase (Settings → API → Exposed schemas : ne pas l'ajouter).
++
++## Développer en local
++
++```bash
++dotnet user-secrets set DATABASE_URL "postgresql://postgres:motdepasse@localhost:5432/alfariq" --project src/AlFariq.Api
++dotnet run --project src/AlFariq.Api -- --migrate      # applique les migrations
++dotnet run --project src/AlFariq.Api                   # http://localhost:5000/health
++```
++
++Nouvelle migration après une modification du modèle :
++
++```bash
++dotnet tool restore
++dotnet ef migrations add NomDeLaMigration --project src/AlFariq.Infrastructure --startup-project src/AlFariq.Api
++```
++
++Ne jamais modifier une migration déjà appliquée dans un environnement.
++
++## Exploitation
++
++- **Santé** : `GET /health` (processus vivant, version, commit) ; `GET /health/ready` (base joignable et à jour, 503 sinon).
++- **Journaux** : Render → service → Logs (une ligne JSON par événement). Une réponse d'erreur contient `traceId` : le rechercher dans les journaux.
++- **Retour arrière** : redéployer le commit précédent depuis Render ; une migration s'annule par une nouvelle migration corrective.
++- **Formule gratuite** : le service s'endort après inactivité ; la première requête met plusieurs secondes.
+diff --git a/docs/specifications-techniques.md b/docs/specifications-techniques.md
+index 71287c8..7911fdf 100644
+--- a/docs/specifications-techniques.md
++++ b/docs/specifications-techniques.md
+@@ -366,7 +366,7 @@ erDiagram
+ ### 10.3 Hébergement de l'API (Render)
+ - Service web en **conteneur Docker** (R1).
+ - Les formules gratuites peuvent **mettre le service en veille** après une période d'inactivité, avec un démarrage à froid de plusieurs secondes **[à vérifier]**. Conséquences : l'appli étant offline-first, la synchronisation absorbe ce délai ; une formule payante d'entrée de gamme supprime ce problème dès que l'usage réel le justifie.
+-- Point de santé `/health`, vérifications de disponibilité externes, **journaux centralisés**.
++- Point de santé `/health` (vivacité) et `/health/ready` (base et migrations), vérifications de disponibilité externes, **journaux centralisés** (JSON sur la sortie standard). Mise en œuvre : US-020, `docs/backend.md`.
+ - Variables d'environnement pour les secrets ; pas de fichiers locaux persistants (le disque est éphémère).
+ 
+ ### 10.4 Supabase
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 3603783..cbbf47d 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -510,6 +510,8 @@ Critères d'acceptation :
+ - Les secrets ne sont jamais dans le dépôt.
+ - Les journaux et les erreurs sont consultables.
+ 
++**Note (US-020)** : même dépôt (monorepo), projets `AlFariq.Infrastructure` et `AlFariq.Api` ; le client PWA ne change pas et reste hors ligne d'abord (IndexedDB), le serveur n'étant qu'un point de synchronisation facultatif (US-021/022). `/health` répond sans toucher la base (version, environnement, commit) ; `/health/ready` vérifie la base et les migrations. Migrations EF Core dans le schéma `alfariq`, appliquées par la CI (`--migrate`, compte distinct de celui de l'API), jamais au démarrage. Déploiement Render déclenché par `.github/workflows/api.yml` : test à chaque fusion sur `master`, production à la main. Secrets : variables Render et secrets des environnements GitHub, détection par gitleaks. Journaux JSON sur la sortie standard (Render), erreurs en « problem details » avec identifiant de requête. Mise en place manuelle : `docs/backend.md` ; décisions : `docs/adr/0004-api-base-et-deploiement.md`.
++
+ ### US-021 — Créer un compte et se connecter
+ En tant qu'utilisateur, je veux créer un compte et me connecter (e-mail avec lien magique ou mot de passe) afin de retrouver mes données ailleurs.
+ Priorité : M — Taille : M — Dépend de : US-020
+diff --git a/render.yaml b/render.yaml
+new file mode 100644
+index 0000000..96865cb
+--- /dev/null
++++ b/render.yaml
+@@ -0,0 +1,36 @@
++# Services Render de l'API (US-020). Les secrets ont « sync: false » : on les saisit dans le tableau de bord Render,
++# jamais ici. Voir docs/backend.md.
++services:
++  - type: web
++    name: alfariq-api-test
++    runtime: docker
++    dockerfilePath: ./src/AlFariq.Api/Dockerfile
++    dockerContext: .
++    plan: free
++    region: frankfurt
++    healthCheckPath: /health
++    autoDeployTrigger: "off" # déclenché par la CI (api.yml) après les migrations
++    envVars:
++      - key: ASPNETCORE_ENVIRONMENT
++        value: Staging
++      - key: DATABASE_URL
++        sync: false
++      - key: Cors__AllowedOrigins__0
++        value: https://masoltani.github.io
++
++  - type: web
++    name: alfariq-api
++    runtime: docker
++    dockerfilePath: ./src/AlFariq.Api/Dockerfile
++    dockerContext: .
++    plan: free
++    region: frankfurt
++    healthCheckPath: /health
++    autoDeployTrigger: "off" # déclenché à la main par la CI (workflow_dispatch)
++    envVars:
++      - key: ASPNETCORE_ENVIRONMENT
++        value: Production
++      - key: DATABASE_URL
++        sync: false
++      - key: Cors__AllowedOrigins__0
++        value: https://masoltani.github.io
+diff --git a/src/AlFariq.Api/AlFariq.Api.csproj b/src/AlFariq.Api/AlFariq.Api.csproj
+new file mode 100644
+index 0000000..6584dae
+--- /dev/null
++++ b/src/AlFariq.Api/AlFariq.Api.csproj
+@@ -0,0 +1,17 @@
++<Project Sdk="Microsoft.NET.Sdk.Web">
++
++  <!-- API ASP.NET Core de R1 (US-020) : santé, journaux, erreurs, accès à la base. Les routes métier viennent ensuite. -->
++
++  <PropertyGroup>
++    <RootNamespace>AlFariq.Api</RootNamespace>
++    <InvariantGlobalization>true</InvariantGlobalization>
++    <!-- Secrets locaux : « dotnet user-secrets set DATABASE_URL ... », jamais dans un fichier du dépôt. -->
++    <UserSecretsId>alfariq-api-0f5b6a1e-3c7d-4e0b-9a52-6d1e8c2b7f40</UserSecretsId>
++  </PropertyGroup>
++
++  <ItemGroup>
++    <ProjectReference Include="..\AlFariq.Domain\AlFariq.Domain.csproj" />
++    <ProjectReference Include="..\AlFariq.Infrastructure\AlFariq.Infrastructure.csproj" />
++  </ItemGroup>
++
++</Project>
+diff --git a/src/AlFariq.Api/DatabaseHealthCheck.cs b/src/AlFariq.Api/DatabaseHealthCheck.cs
+new file mode 100644
+index 0000000..1f659c2
+--- /dev/null
++++ b/src/AlFariq.Api/DatabaseHealthCheck.cs
+@@ -0,0 +1,49 @@
++using AlFariq.Infrastructure;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.Extensions.Diagnostics.HealthChecks;
++
++namespace AlFariq.Api;
++
++/// <summary>
++/// La base répond-elle, et ses migrations sont-elles toutes appliquées ? Le détail renvoyé ne contient jamais le
++/// message d'une exception, qui pourrait révéler l'adresse de la base ; il est dans les journaux.
++/// </summary>
++public sealed class DatabaseHealthCheck : IHealthCheck
++{
++    private readonly IServiceProvider _services;
++    private readonly ILogger<DatabaseHealthCheck> _logger;
++
++    public DatabaseHealthCheck(IServiceProvider services, ILogger<DatabaseHealthCheck> logger)
++    {
++        _services = services;
++        _logger = logger;
++    }
++
++    public async Task<HealthCheckResult> CheckHealthAsync(
++        HealthCheckContext context, CancellationToken cancellationToken = default)
++    {
++        var database = _services.GetService<AlFariqDbContext>();
++        if (database is null)
++        {
++            return HealthCheckResult.Unhealthy("Base non configurée (DATABASE_URL absente).");
++        }
++
++        try
++        {
++            if (!await database.Database.CanConnectAsync(cancellationToken))
++            {
++                return HealthCheckResult.Unhealthy("Base injoignable.");
++            }
++
++            var pending = (await database.Database.GetPendingMigrationsAsync(cancellationToken)).Count();
++            return pending == 0
++                ? HealthCheckResult.Healthy("Base à jour.")
++                : HealthCheckResult.Unhealthy($"{pending} migration(s) en attente.");
++        }
++        catch (Exception exception) when (exception is not OperationCanceledException)
++        {
++            _logger.LogError(exception, "La vérification de la base a échoué.");
++            return HealthCheckResult.Unhealthy("Base en erreur.");
++        }
++    }
++}
+diff --git a/src/AlFariq.Api/Dockerfile b/src/AlFariq.Api/Dockerfile
+new file mode 100644
+index 0000000..8ccc557
+--- /dev/null
++++ b/src/AlFariq.Api/Dockerfile
+@@ -0,0 +1,20 @@
++# Image de l'API (US-020). Contexte de build : la racine du dépôt.
++#   docker build -f src/AlFariq.Api/Dockerfile -t alfariq-api .
++FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
++WORKDIR /src
++COPY global.json Directory.Build.props Directory.Packages.props ./
++COPY src/AlFariq.Domain/ src/AlFariq.Domain/
++COPY src/AlFariq.Infrastructure/ src/AlFariq.Infrastructure/
++COPY src/AlFariq.Api/ src/AlFariq.Api/
++RUN dotnet publish src/AlFariq.Api/AlFariq.Api.csproj -c Release -o /app --no-self-contained
++
++FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
++WORKDIR /app
++COPY --from=build /app .
++ENV ASPNETCORE_ENVIRONMENT=Production \
++    DOTNET_gcServer=0
++USER $APP_UID
++# Render fournit PORT ; sans lui, l'API écoute sur 8080.
++ENV PORT=8080
++EXPOSE 8080
++ENTRYPOINT ["dotnet", "AlFariq.Api.dll"]
+diff --git a/src/AlFariq.Api/HealthEndpoints.cs b/src/AlFariq.Api/HealthEndpoints.cs
+new file mode 100644
+index 0000000..df727e3
+--- /dev/null
++++ b/src/AlFariq.Api/HealthEndpoints.cs
+@@ -0,0 +1,55 @@
++using System.Text.Json;
++using AlFariq.Domain;
++using Microsoft.AspNetCore.Diagnostics.HealthChecks;
++using Microsoft.Extensions.Diagnostics.HealthChecks;
++
++namespace AlFariq.Api;
++
++/// <summary>Les points de santé.</summary>
++public static class HealthEndpoints
++{
++    /// <summary>Étiquette des vérifications de <c>/health/ready</c>.</summary>
++    public const string ReadyTag = "ready";
++
++    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
++
++    public static IEndpointRouteBuilder MapHealthEndpoints(this IEndpointRouteBuilder endpoints)
++    {
++        ArgumentNullException.ThrowIfNull(endpoints);
++
++        // Vivacité : le processus répond. Sans accès à la base, pour que l'hébergeur ne redémarre pas le service
++        // à chaque coupure de la base. « commit » permet à la CI de vérifier que la bonne version tourne.
++        endpoints.MapGet("/health", (IConfiguration configuration, IHostEnvironment environment) => Results.Ok(new
++        {
++            status = "Healthy",
++            name = AppInfo.Name,
++            version = AppInfo.Version,
++            commit = configuration["RENDER_GIT_COMMIT"] ?? configuration["GIT_COMMIT"],
++            environment = environment.EnvironmentName,
++            time = DateTimeOffset.UtcNow,
++        }));
++
++        // Disponibilité : la base répond et ses migrations sont appliquées.
++        endpoints.MapHealthChecks("/health/ready", new HealthCheckOptions
++        {
++            Predicate = registration => registration.Tags.Contains(ReadyTag),
++            ResponseWriter = WriteReadyAsync,
++        });
++
++        return endpoints;
++    }
++
++    private static Task WriteReadyAsync(HttpContext context, HealthReport report)
++    {
++        context.Response.ContentType = "application/json; charset=utf-8";
++        var body = new
++        {
++            status = report.Status.ToString(),
++            checks = report.Entries.ToDictionary(
++                entry => entry.Key,
++                entry => new { status = entry.Value.Status.ToString(), detail = entry.Value.Description }),
++        };
++
++        return context.Response.WriteAsync(JsonSerializer.Serialize(body, Json));
++    }
++}
+diff --git a/src/AlFariq.Api/MigrationCommand.cs b/src/AlFariq.Api/MigrationCommand.cs
+new file mode 100644
+index 0000000..d7e3fed
+--- /dev/null
++++ b/src/AlFariq.Api/MigrationCommand.cs
+@@ -0,0 +1,35 @@
++using AlFariq.Infrastructure;
++
++namespace AlFariq.Api;
++
++/// <summary>La commande <c>--migrate</c>, lancée par la CI avant chaque déploiement.</summary>
++public static class MigrationCommand
++{
++    /// <returns>0 si la base est à jour ; 1 si l'adresse manque ou si une migration échoue.</returns>
++    public static async Task<int> RunAsync(string? databaseUrl, TextWriter output)
++    {
++        ArgumentNullException.ThrowIfNull(output);
++
++        if (string.IsNullOrWhiteSpace(databaseUrl))
++        {
++            await output.WriteLineAsync("Aucune adresse de base : définir MIGRATION_DATABASE_URL ou DATABASE_URL.");
++            return 1;
++        }
++
++        try
++        {
++            var applied = await DatabaseMigrator.MigrateAsync(databaseUrl);
++            await output.WriteLineAsync(applied.Count == 0
++                ? "Base déjà à jour."
++                : $"{applied.Count} migration(s) appliquée(s) : {string.Join(", ", applied)}.");
++            return 0;
++        }
++        catch (Exception exception)
++        {
++            // Le message d'une exception de connexion peut contenir l'hôte ; il reste dans les journaux de la CI.
++            await output.WriteLineAsync($"Échec de la migration : {exception.GetType().Name}.");
++            await Console.Error.WriteLineAsync(exception.ToString());
++            return 1;
++        }
++    }
++}
+diff --git a/src/AlFariq.Api/Program.cs b/src/AlFariq.Api/Program.cs
+new file mode 100644
+index 0000000..929a4ca
+--- /dev/null
++++ b/src/AlFariq.Api/Program.cs
+@@ -0,0 +1,69 @@
++using AlFariq.Api;
++using AlFariq.Infrastructure;
++
++var builder = WebApplication.CreateBuilder(args);
++
++// Render, Supabase et la CI donnent l'adresse de la base dans DATABASE_URL ; jamais dans un fichier du dépôt.
++var databaseUrl = builder.Configuration["DATABASE_URL"] ?? builder.Configuration.GetConnectionString("Default");
++
++// « dotnet AlFariq.Api.dll --migrate » : la CI applique les migrations avec un compte qui peut modifier le schéma.
++if (args.Contains("--migrate"))
++{
++    return await MigrationCommand.RunAsync(
++        builder.Configuration["MIGRATION_DATABASE_URL"] ?? databaseUrl, Console.Out);
++}
++
++// Render impose le port d'écoute par la variable PORT.
++if (builder.Configuration["PORT"] is { Length: > 0 } port)
++{
++    builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
++}
++
++// Journaux : une ligne JSON par événement, avec l'identifiant de requête, lisibles dans les journaux de Render.
++if (!builder.Environment.IsDevelopment())
++{
++    builder.Logging.ClearProviders();
++    builder.Logging.AddJsonConsole(options =>
++    {
++        options.IncludeScopes = true;
++        options.UseUtcTimestamp = true;
++        options.TimestampFormat = "yyyy-MM-ddTHH:mm:ss.fffZ";
++    });
++}
++
++builder.Services.AddAlFariqDatabase(databaseUrl);
++
++// Toute erreur, y compris un 404, est une réponse « problem details » (RFC 9457) qui porte l'identifiant de requête
++// à donner pour retrouver la ligne du journal.
++builder.Services.AddProblemDetails(options =>
++    options.CustomizeProblemDetails = context =>
++        context.ProblemDetails.Extensions["traceId"] = context.HttpContext.TraceIdentifier);
++
++builder.Services.AddHealthChecks()
++    .AddCheck<DatabaseHealthCheck>("database", tags: [HealthEndpoints.ReadyTag]);
++
++var origins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
++if (origins.Length > 0)
++{
++    builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
++        .WithOrigins(origins)
++        .AllowAnyHeader()
++        .AllowAnyMethod()));
++}
++
++var app = builder.Build();
++
++app.UseExceptionHandler();
++app.UseStatusCodePages();
++if (origins.Length > 0)
++{
++    app.UseCors();
++}
++
++app.MapHealthEndpoints();
++
++await app.RunAsync();
++return 0;
++
++/// <summary>Rend le point d'entrée visible aux tests d'intégration.</summary>
++public partial class Program;
+diff --git a/src/AlFariq.Api/appsettings.json b/src/AlFariq.Api/appsettings.json
+new file mode 100644
+index 0000000..46bdb45
+--- /dev/null
++++ b/src/AlFariq.Api/appsettings.json
+@@ -0,0 +1,10 @@
++{
++  "Logging": {
++    "LogLevel": {
++      "Default": "Information",
++      "Microsoft.AspNetCore": "Warning",
++      "Microsoft.EntityFrameworkCore": "Warning"
++    }
++  },
++  "AllowedHosts": "*"
++}
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index eef963b..bdc1ce3 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.26.0",
++      "date": "2026-12-03",
++      "changes": [
++        {
++          "type": "changed",
++          "text": {
++            "fr": "Préparation du serveur pour la future synchronisation entre appareils. Rien ne change pour toi : l'appli continue de fonctionner entièrement hors ligne.",
++            "en": "The server is being prepared for future syncing between devices. Nothing changes for you: the app keeps working fully offline.",
++            "ar": "جارٍ تجهيز الخادم للمزامنة المستقبلية بين الأجهزة. لا يتغير شيء بالنسبة لك: يستمر التطبيق في العمل دون اتصال بالكامل."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.25.0",
+       "date": "2026-12-02",
+diff --git a/src/AlFariq.Infrastructure/AlFariq.Infrastructure.csproj b/src/AlFariq.Infrastructure/AlFariq.Infrastructure.csproj
+new file mode 100644
+index 0000000..95338d8
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/AlFariq.Infrastructure.csproj
+@@ -0,0 +1,19 @@
++<Project Sdk="Microsoft.NET.Sdk">
++
++  <!-- Accès à la base PostgreSQL de Supabase : EF Core, Npgsql, migrations versionnées (US-020). -->
++
++  <ItemGroup>
++    <PackageReference Include="Microsoft.EntityFrameworkCore" />
++    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
++    <!-- Seulement pour « dotnet ef migrations add » ; absent de l'image de l'API. -->
++    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
++      <PrivateAssets>all</PrivateAssets>
++      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
++    </PackageReference>
++  </ItemGroup>
++
++  <ItemGroup>
++    <ProjectReference Include="..\AlFariq.Domain\AlFariq.Domain.csproj" />
++  </ItemGroup>
++
++</Project>
+diff --git a/src/AlFariq.Infrastructure/AlFariqDbContext.cs b/src/AlFariq.Infrastructure/AlFariqDbContext.cs
+new file mode 100644
+index 0000000..732e276
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/AlFariqDbContext.cs
+@@ -0,0 +1,29 @@
++using Microsoft.EntityFrameworkCore;
++
++namespace AlFariq.Infrastructure;
++
++/// <summary>
++/// La base de l'application. Tout vit dans le schéma <see cref="SchemaName"/>, et non dans <c>public</c> : Supabase
++/// expose <c>public</c> à son API REST, alors que ce schéma n'est atteint que par l'API de l'application.
++/// </summary>
++/// <remarks>
++/// Les entités arrivent avec les US de R1 (comptes, synchronisation). Chaque table ajoutée active la sécurité au niveau
++/// des lignes (RLS) avec refus par défaut (spécifications techniques, § 4.3).
++/// </remarks>
++public sealed class AlFariqDbContext : DbContext
++{
++    public const string SchemaName = "alfariq";
++
++    /// <summary>La table qui liste les migrations déjà appliquées.</summary>
++    public const string MigrationsHistoryTable = "__EFMigrationsHistory";
++
++    public AlFariqDbContext(DbContextOptions<AlFariqDbContext> options)
++        : base(options)
++    {
++    }
++
++    protected override void OnModelCreating(ModelBuilder modelBuilder)
++    {
++        modelBuilder.HasDefaultSchema(SchemaName);
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/DatabaseMigrator.cs b/src/AlFariq.Infrastructure/DatabaseMigrator.cs
+new file mode 100644
+index 0000000..470fe9a
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/DatabaseMigrator.cs
+@@ -0,0 +1,24 @@
++using Microsoft.EntityFrameworkCore;
++
++namespace AlFariq.Infrastructure;
++
++/// <summary>
++/// Applique les migrations en attente. Lancé par la CI, jamais à la main en production et jamais au démarrage de
++/// l'API : ainsi l'API n'a pas besoin du droit de modifier le schéma.
++/// </summary>
++public static class DatabaseMigrator
++{
++    /// <summary>Applique les migrations et rend celles qui viennent d'être appliquées, dans l'ordre.</summary>
++    public static async Task<IReadOnlyList<string>> MigrateAsync(
++        string urlOrConnectionString, CancellationToken cancellationToken = default)
++    {
++        var options = new DbContextOptionsBuilder<AlFariqDbContext>()
++            .UseAlFariqDatabase(urlOrConnectionString)
++            .Options;
++
++        await using var context = new AlFariqDbContext(options);
++        var pending = (await context.Database.GetPendingMigrationsAsync(cancellationToken)).ToList();
++        await context.Database.MigrateAsync(cancellationToken);
++        return pending;
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs b/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs
+new file mode 100644
+index 0000000..9c2eec2
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs
+@@ -0,0 +1,47 @@
++using Microsoft.EntityFrameworkCore;
++using Microsoft.Extensions.DependencyInjection;
++
++namespace AlFariq.Infrastructure;
++
++public static class DatabaseServiceCollectionExtensions
++{
++    /// <summary>Les options de connexion, communes à l'API, au migrateur et à l'outil <c>dotnet ef</c>.</summary>
++    public static DbContextOptionsBuilder UseAlFariqDatabase(
++        this DbContextOptionsBuilder builder, string urlOrConnectionString)
++    {
++        ArgumentNullException.ThrowIfNull(builder);
++
++        builder.UseNpgsql(
++            PostgresConnectionString.Resolve(urlOrConnectionString),
++            npgsql => npgsql.MigrationsHistoryTable(
++                AlFariqDbContext.MigrationsHistoryTable, AlFariqDbContext.SchemaName));
++        return builder;
++    }
++
++    /// <summary>Version typée : <c>.Options</c> reste un <c>DbContextOptions&lt;T&gt;</c>.</summary>
++    public static DbContextOptionsBuilder<TContext> UseAlFariqDatabase<TContext>(
++        this DbContextOptionsBuilder<TContext> builder, string urlOrConnectionString)
++        where TContext : DbContext
++    {
++        ArgumentNullException.ThrowIfNull(builder);
++
++        ((DbContextOptionsBuilder)builder).UseAlFariqDatabase(urlOrConnectionString);
++        return builder;
++    }
++
++    /// <summary>
++    /// Enregistre la base. Sans adresse, rien n'est enregistré : l'API démarre quand même et son point
++    /// <c>/health/ready</c> indique que la base n'est pas configurée.
++    /// </summary>
++    public static IServiceCollection AddAlFariqDatabase(this IServiceCollection services, string? urlOrConnectionString)
++    {
++        ArgumentNullException.ThrowIfNull(services);
++
++        if (!string.IsNullOrWhiteSpace(urlOrConnectionString))
++        {
++            services.AddDbContext<AlFariqDbContext>(options => options.UseAlFariqDatabase(urlOrConnectionString));
++        }
++
++        return services;
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/DesignTimeDbContextFactory.cs b/src/AlFariq.Infrastructure/DesignTimeDbContextFactory.cs
+new file mode 100644
+index 0000000..09559d6
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/DesignTimeDbContextFactory.cs
+@@ -0,0 +1,22 @@
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Design;
++
++namespace AlFariq.Infrastructure;
++
++/// <summary>
++/// Utilisée par <c>dotnet ef migrations add</c> : créer une migration ne demande aucune connexion, mais EF a besoin
++/// d'options valides. <c>DATABASE_URL</c> est lue si elle existe ; sinon une base locale fictive suffit.
++/// </summary>
++public sealed class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<AlFariqDbContext>
++{
++    private const string LocalPlaceholder = "Host=localhost;Database=alfariq;Username=postgres";
++
++    public AlFariqDbContext CreateDbContext(string[] args)
++    {
++        var url = Environment.GetEnvironmentVariable("DATABASE_URL");
++        var options = new DbContextOptionsBuilder<AlFariqDbContext>()
++            .UseAlFariqDatabase(string.IsNullOrWhiteSpace(url) ? LocalPlaceholder : url)
++            .Options;
++        return new AlFariqDbContext(options);
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261203000000_Initial.Designer.cs b/src/AlFariq.Infrastructure/Migrations/20261203000000_Initial.Designer.cs
+new file mode 100644
+index 0000000..7813318
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261203000000_Initial.Designer.cs
+@@ -0,0 +1,28 @@
++// <auto-generated />
++using AlFariq.Infrastructure;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Infrastructure;
++using Microsoft.EntityFrameworkCore.Migrations;
++using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++[DbContext(typeof(AlFariqDbContext))]
++[Migration("20261203000000_Initial")]
++partial class Initial
++{
++    /// <inheritdoc />
++    protected override void BuildTargetModel(ModelBuilder modelBuilder)
++    {
++#pragma warning disable 612, 618
++        modelBuilder
++            .HasDefaultSchema("alfariq")
++            .HasAnnotation("ProductVersion", "10.0.0")
++            .HasAnnotation("Relational:MaxIdentifierLength", 63);
++
++        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
++#pragma warning restore 612, 618
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261203000000_Initial.cs b/src/AlFariq.Infrastructure/Migrations/20261203000000_Initial.cs
+new file mode 100644
+index 0000000..256974a
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261203000000_Initial.cs
+@@ -0,0 +1,22 @@
++using Microsoft.EntityFrameworkCore.Migrations;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++/// <summary>
++/// Première migration (US-020) : crée le schéma <c>alfariq</c>, qui contiendra toutes les tables de l'application.
++/// Les tables arrivent avec les US de R1.
++/// </summary>
++public partial class Initial : Migration
++{
++    protected override void Up(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.EnsureSchema(name: "alfariq");
++    }
++
++    protected override void Down(MigrationBuilder migrationBuilder)
++    {
++        // Rien à défaire : le schéma contient aussi la table de l'historique des migrations.
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/Migrations/AlFariqDbContextModelSnapshot.cs b/src/AlFariq.Infrastructure/Migrations/AlFariqDbContextModelSnapshot.cs
+new file mode 100644
+index 0000000..c8e19f4
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/AlFariqDbContextModelSnapshot.cs
+@@ -0,0 +1,25 @@
++// <auto-generated />
++using AlFariq.Infrastructure;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Infrastructure;
++using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++[DbContext(typeof(AlFariqDbContext))]
++partial class AlFariqDbContextModelSnapshot : ModelSnapshot
++{
++    protected override void BuildModel(ModelBuilder modelBuilder)
++    {
++#pragma warning disable 612, 618
++        modelBuilder
++            .HasDefaultSchema("alfariq")
++            .HasAnnotation("ProductVersion", "10.0.0")
++            .HasAnnotation("Relational:MaxIdentifierLength", 63);
++
++        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
++#pragma warning restore 612, 618
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/PostgresConnectionString.cs b/src/AlFariq.Infrastructure/PostgresConnectionString.cs
+new file mode 100644
+index 0000000..332289e
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/PostgresConnectionString.cs
+@@ -0,0 +1,78 @@
++using Npgsql;
++
++namespace AlFariq.Infrastructure;
++
++/// <summary>
++/// Les hébergeurs (Supabase, Render) donnent l'adresse de la base sous forme d'URL
++/// <c>postgresql://utilisateur:mot-de-passe@hôte:port/base</c> ; Npgsql attend des paires clé=valeur.
++/// </summary>
++public static class PostgresConnectionString
++{
++    private const int DefaultPort = 5432;
++
++    /// <summary>
++    /// Convertit une URL PostgreSQL en chaîne Npgsql ; une chaîne déjà au format clé=valeur est rendue telle quelle.
++    /// Sauf indication contraire dans l'URL (<c>?sslmode=</c>), TLS est exigé hors de la machine locale.
++    /// </summary>
++    /// <exception cref="ArgumentException">Valeur vide ou URL incomplète (hôte, utilisateur, base).</exception>
++    public static string Resolve(string? value)
++    {
++        if (string.IsNullOrWhiteSpace(value))
++        {
++            throw new ArgumentException("L'adresse de la base est vide.", nameof(value));
++        }
++
++        var trimmed = value.Trim();
++        return IsUrl(trimmed) ? FromUrl(trimmed) : trimmed;
++    }
++
++    /// <summary>Vrai pour une valeur qui commence par <c>postgres://</c> ou <c>postgresql://</c>.</summary>
++    public static bool IsUrl(string value) =>
++        value.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase)
++        || value.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase);
++
++    private static string FromUrl(string url)
++    {
++        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host))
++        {
++            throw new ArgumentException("L'adresse de la base n'est pas une URL PostgreSQL valide.", nameof(url));
++        }
++
++        var database = Uri.UnescapeDataString(uri.AbsolutePath.Trim('/'));
++        var credentials = uri.UserInfo.Split(':', 2);
++        var user = Uri.UnescapeDataString(credentials[0]);
++        if (database.Length == 0 || user.Length == 0)
++        {
++            throw new ArgumentException("L'URL doit contenir l'utilisateur et le nom de la base.", nameof(url));
++        }
++
++        var builder = new NpgsqlConnectionStringBuilder
++        {
++            Host = uri.Host,
++            Port = uri.Port > 0 ? uri.Port : DefaultPort,
++            Database = database,
++            Username = user,
++            SslMode = IsLocal(uri.Host) ? SslMode.Prefer : SslMode.Require,
++        };
++
++        if (credentials.Length == 2)
++        {
++            builder.Password = Uri.UnescapeDataString(credentials[1]);
++        }
++
++        foreach (var pair in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
++        {
++            var parts = pair.Split('=', 2);
++            if (parts[0].Equals("sslmode", StringComparison.OrdinalIgnoreCase) && parts.Length == 2
++                && Enum.TryParse<SslMode>(Uri.UnescapeDataString(parts[1]), ignoreCase: true, out var mode))
++            {
++                builder.SslMode = mode;
++            }
++        }
++
++        return builder.ConnectionString;
++    }
++
++    private static bool IsLocal(string host) =>
++        host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host is "127.0.0.1" or "::1" or "[::1]";
++}
+diff --git a/tests/AlFariq.Api.Tests/AlFariq.Api.Tests.csproj b/tests/AlFariq.Api.Tests/AlFariq.Api.Tests.csproj
+new file mode 100644
+index 0000000..9e70be6
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/AlFariq.Api.Tests.csproj
+@@ -0,0 +1,31 @@
++<Project Sdk="Microsoft.NET.Sdk">
++
++  <PropertyGroup>
++    <IsPackable>false</IsPackable>
++    <IsTestProject>true</IsTestProject>
++  </PropertyGroup>
++
++  <ItemGroup>
++    <PackageReference Include="AutoFixture" />
++    <PackageReference Include="AutoFixture.Xunit2" />
++    <PackageReference Include="AwesomeAssertions" />
++    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
++    <PackageReference Include="Microsoft.NET.Test.Sdk" />
++    <PackageReference Include="xunit" />
++    <PackageReference Include="xunit.runner.visualstudio">
++      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
++      <PrivateAssets>all</PrivateAssets>
++    </PackageReference>
++  </ItemGroup>
++
++  <ItemGroup>
++    <Using Include="Xunit" />
++    <Using Include="AwesomeAssertions" />
++  </ItemGroup>
++
++  <ItemGroup>
++    <ProjectReference Include="..\..\src\AlFariq.Api\AlFariq.Api.csproj" />
++    <ProjectReference Include="..\..\src\AlFariq.Infrastructure\AlFariq.Infrastructure.csproj" />
++  </ItemGroup>
++
++</Project>
+diff --git a/tests/AlFariq.Api.Tests/ApiFactory.cs b/tests/AlFariq.Api.Tests/ApiFactory.cs
+new file mode 100644
+index 0000000..3ac06dd
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/ApiFactory.cs
+@@ -0,0 +1,13 @@
++using Microsoft.AspNetCore.Mvc.Testing;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>L'API lancée en mémoire, sans base : DATABASE_URL est vidée même si la machine en définit une.</summary>
++public sealed class ApiFactory : WebApplicationFactory<Program>
++{
++    public ApiFactory()
++    {
++        Environment.SetEnvironmentVariable("DATABASE_URL", null);
++        Environment.SetEnvironmentVariable("RENDER_GIT_COMMIT", "abc123def");
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/HealthEndpointTests.cs b/tests/AlFariq.Api.Tests/HealthEndpointTests.cs
+new file mode 100644
+index 0000000..4fc2d02
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/HealthEndpointTests.cs
+@@ -0,0 +1,60 @@
++using System.Net;
++using System.Net.Http.Json;
++using System.Text.Json;
++using AlFariq.Domain;
++
++namespace AlFariq.Api.Tests;
++
++public class HealthEndpointTests : IClassFixture<ApiFactory>
++{
++    private readonly HttpClient _client;
++
++    public HealthEndpointTests(ApiFactory factory)
++    {
++        _client = factory.CreateClient();
++    }
++
++    [Fact]
++    public async Task Health_answers_200_with_version_and_commit_without_needing_the_database()
++    {
++        // Arrange
++        // Act
++        var response = await _client.GetAsync("/health");
++        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
++
++        // Assert
++        response.StatusCode.Should().Be(HttpStatusCode.OK);
++        body.GetProperty("status").GetString().Should().Be("Healthy");
++        body.GetProperty("name").GetString().Should().Be(AppInfo.Name);
++        body.GetProperty("version").GetString().Should().Be(AppInfo.Version);
++        body.GetProperty("commit").GetString().Should().Be("abc123def");
++    }
++
++    [Fact]
++    public async Task Ready_answers_503_when_no_database_is_configured()
++    {
++        // Arrange
++        // Act
++        var response = await _client.GetAsync("/health/ready");
++        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
++
++        // Assert
++        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
++        body.GetProperty("status").GetString().Should().Be("Unhealthy");
++        body.GetProperty("checks").GetProperty("database").GetProperty("status").GetString().Should().Be("Unhealthy");
++    }
++
++    [Fact]
++    public async Task Unknown_route_answers_a_problem_details_body_with_a_trace_id()
++    {
++        // Arrange
++        // Act
++        var response = await _client.GetAsync("/does-not-exist");
++        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
++
++        // Assert
++        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
++        body.GetProperty("status").GetInt32().Should().Be(404);
++        body.GetProperty("traceId").GetString().Should().NotBeNullOrWhiteSpace();
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/MigrationCommandTests.cs b/tests/AlFariq.Api.Tests/MigrationCommandTests.cs
+new file mode 100644
+index 0000000..6d3b9bb
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/MigrationCommandTests.cs
+@@ -0,0 +1,36 @@
++namespace AlFariq.Api.Tests;
++
++public class MigrationCommandTests
++{
++    [Theory]
++    [InlineData(null)]
++    [InlineData("")]
++    [InlineData("   ")]
++    public async Task RunAsync_fails_with_a_message_when_no_database_address_is_given(string? url)
++    {
++        // Arrange
++        var output = new StringWriter();
++
++        // Act
++        var code = await MigrationCommand.RunAsync(url, output);
++
++        // Assert
++        code.Should().Be(1);
++        output.ToString().Should().Contain("MIGRATION_DATABASE_URL");
++    }
++
++    [Fact]
++    public async Task RunAsync_fails_without_echoing_the_address_when_the_address_is_invalid()
++    {
++        // Arrange
++        const string url = "postgres://user:Sup3rSecret@db.example.com";
++        var output = new StringWriter();
++
++        // Act
++        var code = await MigrationCommand.RunAsync(url, output);
++
++        // Assert
++        code.Should().Be(1);
++        output.ToString().Should().NotContain("Sup3rSecret");
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/MigrationsTests.cs b/tests/AlFariq.Api.Tests/MigrationsTests.cs
+new file mode 100644
+index 0000000..4fdb9ed
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/MigrationsTests.cs
+@@ -0,0 +1,56 @@
++using AlFariq.Infrastructure;
++using Microsoft.EntityFrameworkCore;
++
++namespace AlFariq.Api.Tests;
++
++public class MigrationsTests
++{
++    private static AlFariqDbContext CreateContext()
++    {
++        var options = new DbContextOptionsBuilder<AlFariqDbContext>()
++            .UseAlFariqDatabase("Host=localhost;Database=alfariq;Username=postgres")
++            .Options;
++        return new AlFariqDbContext(options);
++    }
++
++    [Fact]
++    public void The_model_has_no_change_missing_from_the_migrations()
++    {
++        // Arrange
++        using var context = CreateContext();
++
++        // Act
++        var pending = context.Database.HasPendingModelChanges();
++
++        // Assert
++        pending.Should().BeFalse("toute modification du modèle exige « dotnet ef migrations add »");
++    }
++
++    [Fact]
++    public void Migrations_are_versioned_and_ordered_and_start_with_Initial()
++    {
++        // Arrange
++        using var context = CreateContext();
++
++        // Act
++        var migrations = context.Database.GetMigrations().ToList();
++
++        // Assert
++        migrations.Should().NotBeEmpty();
++        migrations.Should().BeInAscendingOrder();
++        migrations[0].Should().EndWith("_Initial");
++    }
++
++    [Fact]
++    public void The_history_table_lives_in_the_alfariq_schema()
++    {
++        // Arrange
++        using var context = CreateContext();
++
++        // Act
++        var schema = context.Model.GetDefaultSchema();
++
++        // Assert
++        schema.Should().Be(AlFariqDbContext.SchemaName);
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/PostgresConnectionStringTests.cs b/tests/AlFariq.Api.Tests/PostgresConnectionStringTests.cs
+new file mode 100644
+index 0000000..bb4cada
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/PostgresConnectionStringTests.cs
+@@ -0,0 +1,107 @@
++using AlFariq.Infrastructure;
++using Npgsql;
++
++namespace AlFariq.Api.Tests;
++
++public class PostgresConnectionStringTests
++{
++    [Fact]
++    public void Resolve_converts_a_supabase_url_to_npgsql_pairs_with_tls_required()
++    {
++        // Arrange
++        const string url = "postgresql://postgres.abc:p%40ss%2Fw0rd@aws-0-eu.pooler.supabase.com:6543/postgres";
++
++        // Act
++        var result = new NpgsqlConnectionStringBuilder(PostgresConnectionString.Resolve(url));
++
++        // Assert
++        result.Host.Should().Be("aws-0-eu.pooler.supabase.com");
++        result.Port.Should().Be(6543);
++        result.Database.Should().Be("postgres");
++        result.Username.Should().Be("postgres.abc");
++        result.Password.Should().Be("p@ss/w0rd");
++        result.SslMode.Should().Be(SslMode.Require);
++    }
++
++    [Fact]
++    public void Resolve_uses_the_default_port_when_the_url_has_none()
++    {
++        // Arrange
++        const string url = "postgres://user:pwd@db.example.com/alfariq";
++
++        // Act
++        var result = new NpgsqlConnectionStringBuilder(PostgresConnectionString.Resolve(url));
++
++        // Assert
++        result.Port.Should().Be(5432);
++    }
++
++    [Fact]
++    public void Resolve_does_not_force_tls_on_localhost()
++    {
++        // Arrange
++        const string url = "postgres://postgres:pwd@localhost:5432/alfariq";
++
++        // Act
++        var result = new NpgsqlConnectionStringBuilder(PostgresConnectionString.Resolve(url));
++
++        // Assert
++        result.SslMode.Should().Be(SslMode.Prefer);
++    }
++
++    [Fact]
++    public void Resolve_honours_the_sslmode_of_the_url()
++    {
++        // Arrange
++        const string url = "postgres://user:pwd@db.example.com/alfariq?sslmode=VerifyFull";
++
++        // Act
++        var result = new NpgsqlConnectionStringBuilder(PostgresConnectionString.Resolve(url));
++
++        // Assert
++        result.SslMode.Should().Be(SslMode.VerifyFull);
++    }
++
++    [Fact]
++    public void Resolve_returns_a_keyword_connection_string_unchanged()
++    {
++        // Arrange
++        const string value = "Host=localhost;Database=alfariq;Username=postgres";
++
++        // Act
++        var result = PostgresConnectionString.Resolve(value);
++
++        // Assert
++        result.Should().Be(value);
++    }
++
++    [Theory]
++    [InlineData(null)]
++    [InlineData("")]
++    [InlineData("   ")]
++    [InlineData("postgres://user:pwd@db.example.com")]
++    [InlineData("postgres://:pwd@db.example.com/alfariq")]
++    [InlineData("postgres:///alfariq")]
++    public void Resolve_rejects_an_empty_or_incomplete_value(string? value)
++    {
++        // Arrange
++        // Act
++        var act = () => PostgresConnectionString.Resolve(value);
++
++        // Assert
++        act.Should().Throw<ArgumentException>();
++    }
++
++    [Fact]
++    public void Resolve_never_puts_the_password_in_the_error_message()
++    {
++        // Arrange
++        const string url = "postgres://user:Sup3rSecret@db.example.com";
++
++        // Act
++        var act = () => PostgresConnectionString.Resolve(url);
++
++        // Assert
++        act.Should().Throw<ArgumentException>().Which.Message.Should().NotContain("Sup3rSecret");
++    }
++}

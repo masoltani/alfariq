@@ -1,0 +1,36 @@
+# Services Render de l'API (US-020). Les secrets ont « sync: false » : on les saisit dans le tableau de bord Render,
+# jamais ici. Voir docs/backend.md.
+services:
+  - type: web
+    name: alfariq-api-test
+    runtime: docker
+    dockerfilePath: ./src/AlFariq.Api/Dockerfile
+    dockerContext: .
+    plan: free
+    region: frankfurt
+    healthCheckPath: /health
+    autoDeployTrigger: "off" # déclenché par la CI (api.yml) après les migrations
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Staging
+      - key: DATABASE_URL
+        sync: false
+      - key: Cors__AllowedOrigins__0
+        value: https://masoltani.github.io
+
+  - type: web
+    name: alfariq-api
+    runtime: docker
+    dockerfilePath: ./src/AlFariq.Api/Dockerfile
+    dockerContext: .
+    plan: free
+    region: frankfurt
+    healthCheckPath: /health
+    autoDeployTrigger: "off" # déclenché à la main par la CI (workflow_dispatch)
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: DATABASE_URL
+        sync: false
+      - key: Cors__AllowedOrigins__0
+        value: https://masoltani.github.io

@@ -1,0 +1,92 @@
+name: API
+
+# Test : chaque fusion sur master applique les migrations puis déploie sur Render.
+# Production : lancement manuel (workflow_dispatch) ; l'environnement « production » peut exiger une approbation.
+on:
+  push:
+    branches: [master]
+    paths:
+      - "src/AlFariq.Api/**"
+      - "src/AlFariq.Infrastructure/**"
+      - "src/AlFariq.Domain/**"
+      - "tests/AlFariq.Api.Tests/**"
+      - "Directory.*.props"
+      - "global.json"
+      - ".github/workflows/api.yml"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Environnement à déployer"
+        type: choice
+        options: [production]
+        default: production
+
+permissions:
+  contents: read
+
+jobs:
+  secrets-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan for secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet test tests/AlFariq.Api.Tests/AlFariq.Api.Tests.csproj -c Release
+
+  deploy:
+    needs: [secrets-scan, test]
+    runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'workflow_dispatch' && 'production' || 'test' }}
+    concurrency:
+      group: api-${{ github.event_name == 'workflow_dispatch' && 'production' || 'test' }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      # Secrets de l'environnement GitHub : MIGRATION_DATABASE_URL, RENDER_DEPLOY_HOOK_URL. Variable : API_URL.
+      - name: Apply the migrations
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+        run: dotnet run --project src/AlFariq.Api -c Release -- --migrate
+
+      - name: Deploy to Render
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          set -e
+          curl --fail --silent --show-error -X POST "${RENDER_DEPLOY_HOOK_URL}&ref=${GITHUB_SHA}" > /dev/null
+
+      - name: Wait for the new version
+        env:
+          API_URL: ${{ vars.API_URL }}
+        run: |
+          set -e
+          for i in $(seq 1 40); do
+            body=$(curl --silent --max-time 20 "${API_URL%/}/health" || true)
+            if echo "$body" | grep -q "\"commit\":\"${GITHUB_SHA}\""; then
+              echo "$body"; exit 0
+            fi
+            echo "Attente ($i/40)..."; sleep 15
+          done
+          echo "La version ${GITHUB_SHA} ne répond pas sur /health." >&2
+          exit 1
+
+      - name: Check the database
+        env:
+          API_URL: ${{ vars.API_URL }}
+        run: curl --fail --silent --show-error --max-time 30 "${API_URL%/}/health/ready"

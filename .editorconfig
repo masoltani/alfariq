@@ -18,3 +18,7 @@ trim_trailing_whitespace = false
 csharp_style_namespace_declarations = file_scoped:suggestion
 csharp_style_var_for_built_in_types = true:suggestion
 dotnet_sort_system_directives_first = true
+
+[**/Migrations/*.cs]
+generated_code = true
+dotnet_analyzer_diagnostic.severity = none

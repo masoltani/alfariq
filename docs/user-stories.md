@@ -510,6 +510,8 @@ Critères d'acceptation :
 - Les secrets ne sont jamais dans le dépôt.
 - Les journaux et les erreurs sont consultables.
 
+**Note (US-020)** : même dépôt (monorepo), projets `AlFariq.Infrastructure` et `AlFariq.Api` ; le client PWA ne change pas et reste hors ligne d'abord (IndexedDB), le serveur n'étant qu'un point de synchronisation facultatif (US-021/022). `/health` répond sans toucher la base (version, environnement, commit) ; `/health/ready` vérifie la base et les migrations. Migrations EF Core dans le schéma `alfariq`, appliquées par la CI (`--migrate`, compte distinct de celui de l'API), jamais au démarrage. Déploiement Render déclenché par `.github/workflows/api.yml` : test à chaque fusion sur `master`, production à la main. Secrets : variables Render et secrets des environnements GitHub, détection par gitleaks. Journaux JSON sur la sortie standard (Render), erreurs en « problem details » avec identifiant de requête. Mise en place manuelle : `docs/backend.md` ; décisions : `docs/adr/0004-api-base-et-deploiement.md`. Dépendances indirectes d'EF Core Design (`System.Security.Cryptography.Pkcs` et `.Xml`) épinglées en 10.0.13 (v0.26.1) pour les CVE-2026-84008, 70162 et 96958.
+
 ### US-021 — Créer un compte et se connecter
 En tant qu'utilisateur, je veux créer un compte et me connecter (e-mail avec lien magique ou mot de passe) afin de retrouver mes données ailleurs.
 Priorité : M — Taille : M — Dépend de : US-020

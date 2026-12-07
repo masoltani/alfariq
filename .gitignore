@@ -15,3 +15,9 @@ node_modules/
 ## Système
 .DS_Store
 Thumbs.db
+
+## Secrets locaux (US-020)
+.env
+.env.*
+appsettings.*.local.json
+secrets.json
