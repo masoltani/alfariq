@@ -1,0 +1,40 @@
+diff --git a/.github/workflows/api.yml b/.github/workflows/api.yml
+index 115b846..42ab313 100644
+--- a/.github/workflows/api.yml
++++ b/.github/workflows/api.yml
+@@ -43,7 +43,7 @@ jobs:
+       - uses: actions/setup-dotnet@v4
+         with:
+           global-json-file: global.json
+-      - run: dotnet test tests/AlFariq.Api.Tests/AlFariq.Api.Tests.csproj -c Release
++      - run: dotnet test --project tests/AlFariq.Api.Tests/AlFariq.Api.Tests.csproj -c Release
+ 
+   deploy:
+     needs: [secrets-scan, test]
+diff --git a/README.md b/README.md
+index 39eb1af..93d8249 100644
+--- a/README.md
++++ b/README.md
+@@ -15,7 +15,8 @@ Documents de référence dans `docs/` : user stories, spécifications fonctionne
+ ```bash
+ dotnet restore
+ dotnet run --project src/AlFariq.Web      # http://localhost:5080
+-dotnet test
++dotnet test                                # xunit v3 : Microsoft.Testing.Platform, activé dans global.json
++dotnet test --project tests/AlFariq.Domain.Tests   # un seul projet (« --project », pas d'argument seul)
+ ```
+ 
+ En développement, le service worker ne met rien en cache. Pour essayer le mode hors ligne, publier puis servir le résultat :
+diff --git a/global.json b/global.json
+index 512142d..1d364c6 100644
+--- a/global.json
++++ b/global.json
+@@ -2,5 +2,8 @@
+   "sdk": {
+     "version": "10.0.100",
+     "rollForward": "latestFeature"
++  },
++  "test": {
++    "runner": "Microsoft.Testing.Platform"
+   }
+ }

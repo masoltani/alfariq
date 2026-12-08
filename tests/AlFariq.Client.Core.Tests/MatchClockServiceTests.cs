@@ -37,7 +37,7 @@ public sealed class MatchClockServiceTests : IDisposable
 
         Assert.Equal(ClockState.NotStarted, (await ClockOfAsync(match)).State);
         // Saisir un événement ou un résultat ne le lance pas non plus.
-        await Results.SaveAsync(match, new ResultInput(1, 0), CancellationToken.None);
+        await Results.SaveAsync(match, new ResultInput(1, 0));
         Assert.Equal(ClockState.NotStarted, (await ClockOfAsync(match)).State);
     }
 

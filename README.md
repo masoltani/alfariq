@@ -15,7 +15,8 @@ Documents de référence dans `docs/` : user stories, spécifications fonctionne
 ```bash
 dotnet restore
 dotnet run --project src/AlFariq.Web      # http://localhost:5080
-dotnet test
+dotnet test                                # xunit v3 : Microsoft.Testing.Platform, activé dans global.json
+dotnet test --project tests/AlFariq.Domain.Tests   # un seul projet (« --project », pas d'argument seul)
 ```
 
 En développement, le service worker ne met rien en cache. Pour essayer le mode hors ligne, publier puis servir le résultat :
