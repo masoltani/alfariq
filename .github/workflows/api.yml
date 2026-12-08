@@ -59,10 +59,25 @@ jobs:
           global-json-file: global.json
 
       # Secrets de l'environnement GitHub : MIGRATION_DATABASE_URL, RENDER_DEPLOY_HOOK_URL. Variable : API_URL.
+      - name: Check the environment configuration
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          API_URL: ${{ vars.API_URL }}
+        run: |
+          missing=""
+          [ -z "$MIGRATION_DATABASE_URL" ] && missing="$missing secret:MIGRATION_DATABASE_URL"
+          [ -z "$RENDER_DEPLOY_HOOK_URL" ] && missing="$missing secret:RENDER_DEPLOY_HOOK_URL"
+          [ -z "$API_URL" ] && missing="$missing variable:API_URL"
+          if [ -n "$missing" ]; then
+            echo "::error::Manquant dans l'environnement GitHub « ${{ github.event_name == 'workflow_dispatch' && 'production' || 'test' }} » :$missing (voir docs/backend.md)"
+            exit 1
+          fi
+
       - name: Apply the migrations
         env:
           MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
-        run: dotnet run --project src/AlFariq.Api -c Release -- --migrate
+        run: dotnet run --project src/AlFariq.Api -c Release --no-launch-profile -- --migrate
 
       - name: Deploy to Render
         env:
