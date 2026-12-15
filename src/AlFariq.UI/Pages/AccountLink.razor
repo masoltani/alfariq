@@ -1,0 +1,161 @@
+@page "/compte/lien"
+@using AlFariq.Application.Auth
+@inject IStringLocalizer<Strings> L
+@inject IAccountService Account
+@inject NavigationManager Navigation
+
+<PageTitle>@L["Account_Link_Title"] · @L["App_Name"]</PageTitle>
+
+<section class="page">
+    <h1>@L["Account_Link_Title"]</h1>
+
+    <div class="card">
+        @switch (_state)
+        {
+            case State.Working:
+                <p role="status">@L["Account_Link_Working"]</p>
+                break;
+
+            case State.Confirmed:
+                <p role="status"><strong>@L["Account_Link_Confirmed"]</strong></p>
+                <p>@L["Account_Link_OpenApp"]</p>
+                <div class="actions">
+                    <a class="button" href="compte">@L["Account_Link_Open"]</a>
+                </div>
+                break;
+
+            case State.Recovery:
+                <form @onsubmit="ChangePasswordAsync" @onsubmit:preventDefault novalidate>
+                    <p>@L["Account_Link_Recovery"]</p>
+                    <div class="field">
+                        <label for="link-new-password">@L["Account_NewPassword"]</label>
+                        <input id="link-new-password" type="password" dir="ltr" autocomplete="new-password"
+                               enterkeyhint="done" @bind="_newPassword" @bind:event="oninput" />
+                        <p class="hint">@L["Account_PasswordHint"]</p>
+                    </div>
+                    @if (_errorKey is not null)
+                    {
+                        <p class="field__error" role="alert">@L[_errorKey]</p>
+                    }
+                    <div class="actions">
+                        <button type="submit" class="button" disabled="@_busy">@L["Account_ResetPassword"]</button>
+                    </div>
+                </form>
+                break;
+
+            case State.PasswordChanged:
+                <p role="status"><strong>@L["Account_ResetDone"]</strong></p>
+                <p>@L["Account_Link_OpenApp"]</p>
+                <div class="actions">
+                    <a class="button" href="compte">@L["Account_Link_Open"]</a>
+                </div>
+                break;
+
+            case State.Unavailable:
+                <p>@L["Account_Unavailable"]</p>
+                break;
+
+            default:
+                <p class="field__error" role="alert">@L[_errorKey ?? "Account_Link_Invalid"]</p>
+                if (_canRetry)
+                {
+                    <div class="actions">
+                        <button type="button" class="button" disabled="@_busy" @onclick="CompleteAsync">
+                            @L["Account_Link_Retry"]
+                        </button>
+                    </div>
+                }
+                break;
+        }
+    </div>
+</section>
+
+@code {
+    private enum State { Working, Confirmed, Recovery, PasswordChanged, Invalid, Unavailable }
+
+    private State _state = State.Working;
+    private string _newPassword = string.Empty;
+    private string? _errorKey;
+    private bool _busy;
+    private bool _canRetry;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Account.IsConfigured)
+        {
+            _state = State.Unavailable;
+            return;
+        }
+
+        await CompleteAsync();
+    }
+
+    private async Task CompleteAsync()
+    {
+        // Les jetons sont dans le fragment de l'adresse : on ne les efface qu'une fois la session ouverte,
+        // pour pouvoir réessayer si le réseau manque.
+        var link = AuthLink.Parse(Navigation.Uri);
+        if (link is null)
+        {
+            _state = State.Invalid;
+            _errorKey = null;
+            _canRetry = false;
+            return;
+        }
+
+        _busy = true;
+        _state = State.Working;
+        try
+        {
+            await Account.InitializeAsync();
+            var result = await Account.SignInWithLinkAsync(link);
+            if (result.Error is { } error)
+            {
+                _state = State.Invalid;
+                _errorKey = error == AuthError.Offline ? AuthLabels.ErrorKey(error) : null;
+                _canRetry = error == AuthError.Offline;
+                return;
+            }
+
+            Navigation.NavigateTo($"{Navigation.BaseUri}compte/lien", replace: true);
+            _state = link.IsRecovery ? State.Recovery : State.Confirmed;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ChangePasswordAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _errorKey = null;
+        if (!AuthInput.IsValidPassword(_newPassword))
+        {
+            _errorKey = "Account_Error_PasswordTooShort";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var result = await Account.ChangePasswordAsync(_newPassword);
+            if (result.Error is { } error)
+            {
+                _errorKey = AuthLabels.ErrorKey(error);
+                return;
+            }
+
+            _newPassword = string.Empty;
+            _state = State.PasswordChanged;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

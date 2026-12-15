@@ -1,6 +1,7 @@
 using System.Globalization;
 using AlFariq.Application;
 using AlFariq.Client.Core;
+using AlFariq.Client.Core.Auth;
 using AlFariq.Client.Core.Storage;
 using AlFariq.Domain;
 using AlFariq.UI;
@@ -17,6 +18,15 @@ builder.RootComponents.Add<HeadOutlet>("head::after");
 builder.Services
     .AddAlFariqApplication()
     .AddAlFariqClientCore()
+    .AddAlFariqAccount(new AuthOptions
+    {
+        // US-021 : adresse et clé publique du projet Supabase (wwwroot/appsettings.json, remplis au déploiement).
+        SupabaseUrl = builder.Configuration["Supabase:Url"],
+        PublishableKey = builder.Configuration["Supabase:PublishableKey"],
+
+        // Page où Supabase renvoie après le lien d'un e-mail (à autoriser dans « Redirect URLs »).
+        RedirectUrl = builder.HostEnvironment.BaseAddress + "compte/lien",
+    })
     .AddLocalRepository<Profile>(LocalSchema.ProfilesStore)
     .AddLocalRepository<Player>(LocalSchema.PlayersStore)
     .AddLocalRepository<Match>(LocalSchema.MatchesStore)

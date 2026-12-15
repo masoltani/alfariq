@@ -21,3 +21,4 @@ Thumbs.db
 .env.*
 appsettings.*.local.json
 secrets.json
+src/AlFariq.Web/wwwroot/appsettings.Development.json

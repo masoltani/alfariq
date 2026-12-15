@@ -1,5 +1,7 @@
 @page "/plus"
+@implements IDisposable
 @inject IStringLocalizer<Strings> L
+@inject AlFariq.Application.Auth.IAccountService Account
 
 <PageTitle>@L["More_Title"] · @L["App_Name"]</PageTitle>
 
@@ -11,6 +13,15 @@
         <p>@L["Profile_MoreHint"]</p>
         <a class="button button--small button--ghost" href="profil">@L["Profile_Open"]</a>
     </div>
+
+    @if (Account.IsConfigured)
+    {
+        <div class="card">
+            <h2>@L["Account_Title"]</h2>
+            <p>@(Account.Session is { } session ? L["Account_SignedInAs", session.Email] : L["Account_MoreHint"])</p>
+            <a class="button button--small button--ghost" href="compte">@L["Account_Open"]</a>
+        </div>
+    }
 
     <div class="card">
         <h2>@L["Backup_Title"]</h2>
@@ -41,3 +52,11 @@
         <a class="button button--small button--ghost" href="nouveautes">@L["WhatsNew_See"]</a>
     </div>
 </section>
+
+@code {
+    protected override void OnInitialized() => Account.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Account.Changed -= OnChanged;
+}

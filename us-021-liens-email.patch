@@ -1,0 +1,880 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index d90790b..e9ce833 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.27.0</Version>
++    <Version>0.27.1</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/adr/0005-comptes-supabase-auth-depuis-la-pwa.md b/docs/adr/0005-comptes-supabase-auth-depuis-la-pwa.md
+index f74f8f5..29d0a4e 100644
+--- a/docs/adr/0005-comptes-supabase-auth-depuis-la-pwa.md
++++ b/docs/adr/0005-comptes-supabase-auth-depuis-la-pwa.md
+@@ -33,3 +33,13 @@ Statut : proposé — 09/12/2026 (US-021)
+ - Les jetons sont lisibles par tout script de l'origine : aucun script tiers n'est chargé, et une politique de sécurité du contenu (CSP) reste à ajouter avant de s'ouvrir au public.
+ - La session n'a de sens côté API qu'avec l'US-022 : validation de signature (JWKS) et lecture de l'identifiant à ce moment-là.
+ - Les comptes créés sur le projet Supabase de test n'existent pas sur celui de production.
++
++## Amendement du 12/12/2026 : le lien d'abord, le code en option
++
++Décision du propriétaire : les e-mails (confirmation, mot de passe oublié) restent gérés par Supabase Auth, avec un SMTP interchangeable, et le service d'envoi peut changer sans toucher à l'appli.
++
++- Les e-mails contiennent le **lien** par défaut (gabarits standard de Supabase, rien à modifier). Il renvoie vers `compte/lien` avec la session dans le fragment de l'adresse (flux implicite) ; la page l'ouvre, retire les jetons de l'adresse et affiche « compte confirmé » ou le formulaire de nouveau mot de passe.
++- Le lien ne peut pas garantir l'ouverture de la PWA installée (iOS : jamais ; Android et ordinateur : selon le navigateur) : la page ne s'appuie donc pas sur un transfert de session. Elle confirme, puis l'utilisateur se connecte dans l'appli avec son mot de passe. Elle ouvre aussi la session dans le contexte où le lien s'ouvre, ce qui est un plus quand c'est la PWA.
++- Le **code** reste possible pour qui ajoute `{{ .Token }}` aux gabarits : même service, deux chemins.
++- Le fragment est conservé tant que la session n'est pas ouverte (réessai possible hors ligne) puis effacé de l'adresse et de l'historique.
++- Migration future : le seul point de contact avec Supabase est `IAccountService` ; remplacer Supabase Auth ou le service d'envoi revient à changer une implémentation ou la configuration SMTP.
+diff --git a/docs/auth.md b/docs/auth.md
+index 0f38b2c..55e3587 100644
+--- a/docs/auth.md
++++ b/docs/auth.md
+@@ -4,19 +4,20 @@ L'appli appelle Supabase Auth directement. Le compte est facultatif : tant que l
+ 
+ ## 1. Réglages Supabase (projet de test)
+ 
+-Dans le tableau de bord du projet :
++Supabase envoie lui-même tous les e-mails (confirmation, mot de passe oublié). Changer de service d'envoi plus tard ne touche pas à l'appli : on change seulement le SMTP dans Supabase.
+ 
+ 1. **Authentication → Sign In / Providers → Email** : activé, **Confirm email** activé. Mot de passe de 8 caractères au moins.
+-2. **Authentication → Emails → Templates** : modifier **Confirm signup**, **Magic Link** et **Reset Password** pour afficher le code (sans lien). Exemple :
+-   ```html
+-   <h2>Ton code AlFariq</h2>
+-   <p>Saisis ce code dans l'appli : <strong>{{ .Token }}</strong></p>
+-   <p>Il est valable peu de temps. Si tu n'as rien demandé, ignore ce message.</p>
+-   ```
+-   Objets conseillés : « Ton code AlFariq ». Le gabarit « Magic Link » sert à la connexion par code d'un compte existant.
+-3. **Longueur et durée du code** : par défaut 6 chiffres, valables 1 h ; l'appli accepte 6 à 10 chiffres.
+-4. **E-mails** : le service intégré de Supabase est très limité (quelques e-mails par heure, et seulement vers les membres de ton organisation, **à vérifier selon ton compte**). Pour de vrais testeurs, configure un **SMTP personnalisé** (Project Settings → Authentication → SMTP Settings) avec un service d'envoi (Resend, Brevo, etc.) et un domaine ou une adresse d'expédition validés.
+-5. **Authentication → Rate Limits** : garder des limites basses ; elles protègent l'envoi d'e-mails.
++2. **Authentication → URL Configuration** :
++   - **Site URL** : `https://masoltani.github.io/alfariq/`
++   - **Redirect URLs** : `https://masoltani.github.io/alfariq/compte/lien` (et `http://localhost:<port>/compte/lien` pour le développement local). Sans cela, Supabase refuse la redirection et renvoie vers la Site URL.
++3. **E-mails (SMTP)** : le service intégré de Supabase envoie **2 messages par heure** et **seulement aux membres de l'équipe**. Pour de vrais testeurs, configurer un **SMTP personnalisé** (Project Settings → Authentication → SMTP Settings) : Brevo (300 e-mails par jour gratuits), Mailjet, SMTP2GO, Resend... Avec un SMTP personnalisé, la limite passe à 30 e-mails par heure (réglable dans Authentication → Rate Limits).
++4. **Gabarits d'e-mail** : les gabarits par défaut contiennent déjà le lien (`{{ .ConfirmationURL }}`) : **rien à modifier**. Depuis juin 2026, un nouveau projet gratuit ne peut d'ailleurs modifier ses gabarits qu'avec un SMTP personnalisé. Pour proposer en plus un code à saisir, ajouter `{{ .Token }}` dans les gabarits **Confirm signup** et **Reset Password** (facultatif).
++
++### Comment ça se passe pour l'utilisateur
++
++- **Inscription** : l'e-mail contient un lien. Il ouvre le site dans le navigateur (sur iPhone, jamais dans la PWA installée) : la page affiche « Compte confirmé » et l'utilisateur se connecte avec son mot de passe dans l'appli. S'il y a un code dans l'e-mail, il peut aussi le saisir dans l'appli.
++- **Mot de passe oublié** : le lien ouvre une page « Choisis ton nouveau mot de passe ». Ensuite il se connecte dans l'appli avec ce mot de passe.
++- Un lien expiré ou déjà utilisé affiche un message et invite à redemander un e-mail.
+ 
+ ## 2. Récupérer l'adresse et la clé
+ 
+@@ -47,9 +48,9 @@ Créer `src/AlFariq.Web/wwwroot/appsettings.Development.json` (ignoré par Git)
+ ## 5. Vérifier
+ 
+ 1. **Plus → Compte** apparaît.
+-2. *Créer un compte* → un code arrive par e-mail → le saisir → connecté.
++2. *Créer un compte* → un e-mail arrive → toucher le lien → « Compte confirmé » → se connecter dans l'appli.
+ 3. Fermer et rouvrir l'appli, puis couper le réseau : toujours connecté.
+-4. *Se déconnecter*, puis *Recevoir un code par e-mail*, puis *Mot de passe oublié*.
++4. *Se déconnecter*, puis *Mot de passe oublié* → lien → nouveau mot de passe → se reconnecter.
+ 5. Dans Supabase → Authentication → Users : l'utilisateur est listé.
+ 
+ ## Sécurité
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index fce74f0..1a1b23f 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -522,7 +522,7 @@ Critères d'acceptation :
+ - L'appli reste utilisable hors ligne pour un utilisateur déjà connecté.
+ - Un utilisateur non connecté continue d'utiliser R0 sans restriction.
+ 
+-**Note (US-021)** : la PWA appelle Supabase Auth directement (REST, clé publique) ; l'API validera le jeton à partir de l'US-022. Connexion par mot de passe ou par code à usage unique reçu par e-mail (6 à 10 chiffres), plutôt que par lien magique, qui s'ouvrirait hors de la PWA installée ; le même code sert à confirmer l'inscription et à réinitialiser le mot de passe. Session (jetons et identité) dans le stockage local, renouvelée 5 minutes avant son expiration et au retour du réseau ; hors ligne, on reste connecté, et seul un jeton de renouvellement refusé déconnecte. Se déconnecter marche sans réseau et ne touche pas aux données locales. Le compte est facultatif et masqué tant que `Supabase:Url` et `Supabase:PublishableKey` ne sont pas renseignés (variables `SUPABASE_URL` et `SUPABASE_PUBLISHABLE_KEY` du dépôt). Mise en place : `docs/auth.md` ; décisions : `docs/adr/0005-comptes-supabase-auth-depuis-la-pwa.md`. Google et la migration des données locales vers le compte restent à faire (US-023).
++**Note (US-021)** : la PWA appelle Supabase Auth directement (REST, clé publique) ; l'API validera le jeton à partir de l'US-022. Connexion par mot de passe. Les e-mails de confirmation et de mot de passe oublié sont envoyés par Supabase et contiennent un lien vers la page `compte/lien` (la PWA installée ne peut pas être ouverte à coup sûr par un lien : la page confirme, puis on se connecte dans l'appli) ; un code à saisir (6 à 10 chiffres) est possible en plus si les gabarits Supabase le contiennent. Session (jetons et identité) dans le stockage local, renouvelée 5 minutes avant son expiration et au retour du réseau ; hors ligne, on reste connecté, et seul un jeton de renouvellement refusé déconnecte. Se déconnecter marche sans réseau et ne touche pas aux données locales. Le compte est facultatif et masqué tant que `Supabase:Url` et `Supabase:PublishableKey` ne sont pas renseignés (variables `SUPABASE_URL` et `SUPABASE_PUBLISHABLE_KEY` du dépôt). Mise en place : `docs/auth.md` ; décisions : `docs/adr/0005-comptes-supabase-auth-depuis-la-pwa.md`. Google et la migration des données locales vers le compte restent à faire (US-023).
+ 
+ ### US-022 — Synchronisation hors ligne / en ligne
+ En tant qu'utilisateur connecté, je veux que mes modifications faites hors ligne soient envoyées au retour du réseau et que les changements d'autres appareils m'arrivent afin de travailler sans me soucier de la connexion.
+diff --git a/src/AlFariq.Application/Auth/AuthLink.cs b/src/AlFariq.Application/Auth/AuthLink.cs
+new file mode 100644
+index 0000000..1e3f2f5
+--- /dev/null
++++ b/src/AlFariq.Application/Auth/AuthLink.cs
+@@ -0,0 +1,61 @@
++namespace AlFariq.Application.Auth;
++
++/// <summary>
++/// Ce que Supabase met à la fin de l'adresse quand on touche le lien d'un e-mail (confirmation d'inscription,
++/// mot de passe oublié...) : la session dans le fragment (<c>#access_token=...</c>), ou une erreur.
++/// </summary>
++public sealed record AuthLink(
++    string? Type,
++    string? AccessToken,
++    string? RefreshToken,
++    long? ExpiresIn,
++    string? ErrorCode,
++    string? ErrorDescription)
++{
++    public bool IsError => !string.IsNullOrEmpty(ErrorCode);
++
++    public bool HasSession => !string.IsNullOrEmpty(AccessToken) && !string.IsNullOrEmpty(RefreshToken);
++
++    /// <summary>Lien « mot de passe oublié » : la page doit demander un nouveau mot de passe.</summary>
++    public bool IsRecovery => string.Equals(Type, "recovery", StringComparison.OrdinalIgnoreCase);
++
++    /// <summary>
++    /// Lit le fragment d'une adresse. Rend <c>null</c> si elle n'en contient aucun des champs attendus (page ouverte
++    /// sans lien).
++    /// </summary>
++    public static AuthLink? Parse(string? uri)
++    {
++        var hash = uri?.IndexOf('#') ?? -1;
++        if (uri is null || hash < 0)
++        {
++            return null;
++        }
++
++        var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
++        foreach (var pair in uri[(hash + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries))
++        {
++            var separator = pair.IndexOf('=');
++            if (separator <= 0)
++            {
++                continue;
++            }
++
++            fields[Decode(pair[..separator])] = Decode(pair[(separator + 1)..]);
++        }
++
++        if (!fields.ContainsKey("access_token") && !fields.ContainsKey("error") && !fields.ContainsKey("error_code"))
++        {
++            return null;
++        }
++
++        return new AuthLink(
++            fields.GetValueOrDefault("type"),
++            fields.GetValueOrDefault("access_token"),
++            fields.GetValueOrDefault("refresh_token"),
++            long.TryParse(fields.GetValueOrDefault("expires_in"), out var seconds) ? seconds : null,
++            fields.GetValueOrDefault("error_code") ?? fields.GetValueOrDefault("error"),
++            fields.GetValueOrDefault("error_description"));
++    }
++
++    private static string Decode(string value) => Uri.UnescapeDataString(value.Replace('+', ' '));
++}
+diff --git a/src/AlFariq.Application/Auth/IAccountService.cs b/src/AlFariq.Application/Auth/IAccountService.cs
+index 34acd9b..1ba6f0a 100644
+--- a/src/AlFariq.Application/Auth/IAccountService.cs
++++ b/src/AlFariq.Application/Auth/IAccountService.cs
+@@ -38,6 +38,15 @@ public interface IAccountService
+     /// <summary>Vérifie le code, change le mot de passe et connecte l'utilisateur.</summary>
+     Task<AuthResult> ResetPasswordAsync(string email, string code, string newPassword);
+ 
++    /// <summary>
++    /// Termine une confirmation d'e-mail ou une réinitialisation faite en touchant le lien reçu : ouvre la session
++    /// contenue dans le lien.
++    /// </summary>
++    Task<AuthResult> SignInWithLinkAsync(AuthLink link);
++
++    /// <summary>Change le mot de passe du compte connecté (après un lien « mot de passe oublié »).</summary>
++    Task<AuthResult> ChangePasswordAsync(string newPassword);
++
+     /// <summary>Renouvelle la session si elle expire bientôt ; hors ligne, la session est conservée.</summary>
+     Task RefreshIfNeededAsync();
+ 
+diff --git a/src/AlFariq.Client.Core/Auth/AccountService.cs b/src/AlFariq.Client.Core/Auth/AccountService.cs
+index 433102b..40bf897 100644
+--- a/src/AlFariq.Client.Core/Auth/AccountService.cs
++++ b/src/AlFariq.Client.Core/Auth/AccountService.cs
+@@ -114,6 +114,34 @@ public sealed class AccountService : IAccountService, IDisposable
+         return AuthResult.SignedIn;
+     }
+ 
++    public async Task<AuthResult> SignInWithLinkAsync(AuthLink link)
++    {
++        ArgumentNullException.ThrowIfNull(link);
++
++        // Lien périmé ou déjà utilisé : Supabase renvoie l'erreur dans l'adresse, sans session.
++        if (link.IsError || !link.HasSession)
++        {
++            return AuthResult.Failed(
++                link.IsError && link.ErrorCode is not ("access_denied" or "otp_expired")
++                    ? AuthError.Unknown
++                    : AuthError.InvalidCode);
++        }
++
++        return await Finish(await _client.CompleteLinkAsync(link));
++    }
++
++    public async Task<AuthResult> ChangePasswordAsync(string newPassword)
++    {
++        var token = await GetAccessTokenAsync();
++        if (token is null)
++        {
++            return AuthResult.Failed(AuthError.SessionExpired);
++        }
++
++        var call = await _client.UpdatePasswordAsync(token, newPassword);
++        return call.Error is { } error ? AuthResult.Failed(error) : AuthResult.SignedIn;
++    }
++
+     public async Task RefreshIfNeededAsync()
+     {
+         if (Session is null || !IsConfigured)
+diff --git a/src/AlFariq.Client.Core/Auth/AuthOptions.cs b/src/AlFariq.Client.Core/Auth/AuthOptions.cs
+index a7fd5c9..8a3aff7 100644
+--- a/src/AlFariq.Client.Core/Auth/AuthOptions.cs
++++ b/src/AlFariq.Client.Core/Auth/AuthOptions.cs
+@@ -13,6 +13,12 @@ public sealed class AuthOptions
+     /// <summary>Clé publique du projet (« publishable key », ou ancienne clé « anon »).</summary>
+     public string? PublishableKey { get; set; }
+ 
++    /// <summary>
++    /// Page de l'appli où Supabase renvoie après un lien d'e-mail (ex. <c>https://site/alfariq/compte/lien</c>).
++    /// Elle doit figurer dans les « Redirect URLs » du projet. Absente : Supabase utilise sa « Site URL ».
++    /// </summary>
++    public string? RedirectUrl { get; set; }
++
+     public bool IsConfigured => BaseUri is not null && !string.IsNullOrWhiteSpace(PublishableKey);
+ 
+     /// <summary>L'adresse du projet si elle est une URL http(s) valide, sinon <c>null</c>.</summary>
+diff --git a/src/AlFariq.Client.Core/Auth/SupabaseAuthClient.cs b/src/AlFariq.Client.Core/Auth/SupabaseAuthClient.cs
+index 08fc848..1dc1b77 100644
+--- a/src/AlFariq.Client.Core/Auth/SupabaseAuthClient.cs
++++ b/src/AlFariq.Client.Core/Auth/SupabaseAuthClient.cs
+@@ -8,7 +8,7 @@ namespace AlFariq.Client.Core.Auth;
+ 
+ /// <summary>Réponse d'un appel à Supabase Auth : une session, rien (réussi sans session) ou une erreur.</summary>
+ public sealed record AuthCall(
+-    AuthSession? Session = null, AuthError? Error = null, HttpStatusCode Status = default)
++    AuthSession? Session = null, AuthError? Error = null, HttpStatusCode Status = default, string? Body = null)
+ {
+     public bool Succeeded => Error is null;
+ }
+@@ -32,7 +32,7 @@ public sealed class SupabaseAuthClient
+     }
+ 
+     public Task<AuthCall> SignUpAsync(string email, string password, CancellationToken ct = default) =>
+-        SendAsync(HttpMethod.Post, "signup", Body(("email", email), ("password", password)), null, ct);
++        SendAsync(HttpMethod.Post, WithRedirect("signup"), Body(("email", email), ("password", password)), null, ct);
+ 
+     public Task<AuthCall> SignInWithPasswordAsync(string email, string password, CancellationToken ct = default) =>
+         SendAsync(
+@@ -53,7 +53,7 @@ public sealed class SupabaseAuthClient
+     public Task<AuthCall> SendCodeAsync(string email, CancellationToken ct = default) =>
+         SendAsync(
+             HttpMethod.Post,
+-            "otp",
++            WithRedirect("otp"),
+             new Dictionary<string, object?> { ["email"] = email, ["create_user"] = false },
+             null,
+             ct);
+@@ -63,7 +63,55 @@ public sealed class SupabaseAuthClient
+         SendAsync(HttpMethod.Post, "verify", Body(("type", type), ("email", email), ("token", code)), null, ct);
+ 
+     public Task<AuthCall> RecoverAsync(string email, CancellationToken ct = default) =>
+-        SendAsync(HttpMethod.Post, "recover", Body(("email", email)), null, ct);
++        SendAsync(HttpMethod.Post, WithRedirect("recover"), Body(("email", email)), null, ct);
++
++    /// <summary>
++    /// Termine un lien d'e-mail : le fragment de l'adresse donne les jetons, il manque l'identité, lue ici.
++    /// Un jeton refusé donne <see cref="AuthError.InvalidCode"/> (lien expiré ou déjà utilisé).
++    /// </summary>
++    public async Task<AuthCall> CompleteLinkAsync(AuthLink link, CancellationToken ct = default)
++    {
++        ArgumentNullException.ThrowIfNull(link);
++
++        if (!link.HasSession)
++        {
++            return new AuthCall(Error: AuthError.InvalidCode);
++        }
++
++        var call = await SendAsync(HttpMethod.Get, "user", null, link.AccessToken, ct);
++        if (call.Error is { } error)
++        {
++            return call.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
++                ? new AuthCall(Error: AuthError.InvalidCode)
++                : new AuthCall(Error: error);
++        }
++
++        string? id = null;
++        string? email = null;
++        try
++        {
++            using var document = JsonDocument.Parse(call.Body ?? string.Empty);
++            id = GetString(document.RootElement, "id");
++            email = GetString(document.RootElement, "email");
++        }
++        catch (JsonException)
++        {
++            // Réponse illisible : traitée comme une erreur plus bas.
++        }
++
++        if (string.IsNullOrEmpty(id))
++        {
++            return new AuthCall(Error: AuthError.Unknown);
++        }
++
++        var session = new AuthSession(
++            link.AccessToken!,
++            link.RefreshToken!,
++            _time.GetUtcNow().AddSeconds(link.ExpiresIn ?? 3600),
++            id,
++            email ?? string.Empty);
++        return new AuthCall(session);
++    }
+ 
+     public Task<AuthCall> UpdatePasswordAsync(string accessToken, string password, CancellationToken ct = default) =>
+         SendAsync(HttpMethod.Put, "user", Body(("password", password)), accessToken, ct);
+@@ -72,6 +120,12 @@ public sealed class SupabaseAuthClient
+     public Task<AuthCall> SignOutAsync(string accessToken, CancellationToken ct = default) =>
+         SendAsync(HttpMethod.Post, "logout?scope=local", null, accessToken, ct);
+ 
++    // Adresse où Supabase renvoie après un lien d'e-mail, si l'appli en a une (voir AuthOptions.RedirectUrl).
++    private string WithRedirect(string path) =>
++        string.IsNullOrWhiteSpace(_options.RedirectUrl)
++            ? path
++            : $"{path}?redirect_to={Uri.EscapeDataString(_options.RedirectUrl.Trim())}";
++
+     // Dictionnaires plutôt que types anonymes : la réduction du code à la publication ne les altère pas.
+     private static Dictionary<string, object?> Body(params (string Key, string Value)[] fields) =>
+         fields.ToDictionary(field => field.Key, field => (object?)field.Value);
+@@ -101,7 +155,7 @@ public sealed class SupabaseAuthClient
+             using var response = await _http.SendAsync(request, ct);
+             var text = await response.Content.ReadAsStringAsync(ct);
+             return response.IsSuccessStatusCode
+-                ? new AuthCall(ParseSession(text), Status: response.StatusCode)
++                ? new AuthCall(ParseSession(text), Status: response.StatusCode, Body: text)
+                 : new AuthCall(Error: MapError(response.StatusCode, text), Status: response.StatusCode);
+         }
+         catch (HttpRequestException)
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index f264332..7f89ff4 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.27.1",
++      "date": "2026-12-12",
++      "changes": [
++        {
++          "type": "changed",
++          "text": {
++            "fr": "Les e-mails de confirmation de compte et de mot de passe oublié contiennent un lien : touche-le pour confirmer ton compte ou choisir un nouveau mot de passe.",
++            "en": "Account confirmation and forgotten-password emails contain a link: tap it to confirm your account or choose a new password.",
++            "ar": "تحتوي رسائل تأكيد الحساب ونسيان كلمة المرور على رابط: اضغط عليه لتأكيد حسابك أو اختيار كلمة مرور جديدة."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.27.0",
+       "date": "2026-12-09",
+diff --git a/src/AlFariq.UI/Pages/AccountLink.razor b/src/AlFariq.UI/Pages/AccountLink.razor
+new file mode 100644
+index 0000000..e973457
+--- /dev/null
++++ b/src/AlFariq.UI/Pages/AccountLink.razor
+@@ -0,0 +1,161 @@
++@page "/compte/lien"
++@using AlFariq.Application.Auth
++@inject IStringLocalizer<Strings> L
++@inject IAccountService Account
++@inject NavigationManager Navigation
++
++<PageTitle>@L["Account_Link_Title"] · @L["App_Name"]</PageTitle>
++
++<section class="page">
++    <h1>@L["Account_Link_Title"]</h1>
++
++    <div class="card">
++        @switch (_state)
++        {
++            case State.Working:
++                <p role="status">@L["Account_Link_Working"]</p>
++                break;
++
++            case State.Confirmed:
++                <p role="status"><strong>@L["Account_Link_Confirmed"]</strong></p>
++                <p>@L["Account_Link_OpenApp"]</p>
++                <div class="actions">
++                    <a class="button" href="compte">@L["Account_Link_Open"]</a>
++                </div>
++                break;
++
++            case State.Recovery:
++                <form @onsubmit="ChangePasswordAsync" @onsubmit:preventDefault novalidate>
++                    <p>@L["Account_Link_Recovery"]</p>
++                    <div class="field">
++                        <label for="link-new-password">@L["Account_NewPassword"]</label>
++                        <input id="link-new-password" type="password" dir="ltr" autocomplete="new-password"
++                               enterkeyhint="done" @bind="_newPassword" @bind:event="oninput" />
++                        <p class="hint">@L["Account_PasswordHint"]</p>
++                    </div>
++                    @if (_errorKey is not null)
++                    {
++                        <p class="field__error" role="alert">@L[_errorKey]</p>
++                    }
++                    <div class="actions">
++                        <button type="submit" class="button" disabled="@_busy">@L["Account_ResetPassword"]</button>
++                    </div>
++                </form>
++                break;
++
++            case State.PasswordChanged:
++                <p role="status"><strong>@L["Account_ResetDone"]</strong></p>
++                <p>@L["Account_Link_OpenApp"]</p>
++                <div class="actions">
++                    <a class="button" href="compte">@L["Account_Link_Open"]</a>
++                </div>
++                break;
++
++            case State.Unavailable:
++                <p>@L["Account_Unavailable"]</p>
++                break;
++
++            default:
++                <p class="field__error" role="alert">@L[_errorKey ?? "Account_Link_Invalid"]</p>
++                if (_canRetry)
++                {
++                    <div class="actions">
++                        <button type="button" class="button" disabled="@_busy" @onclick="CompleteAsync">
++                            @L["Account_Link_Retry"]
++                        </button>
++                    </div>
++                }
++                break;
++        }
++    </div>
++</section>
++
++@code {
++    private enum State { Working, Confirmed, Recovery, PasswordChanged, Invalid, Unavailable }
++
++    private State _state = State.Working;
++    private string _newPassword = string.Empty;
++    private string? _errorKey;
++    private bool _busy;
++    private bool _canRetry;
++
++    protected override async Task OnInitializedAsync()
++    {
++        if (!Account.IsConfigured)
++        {
++            _state = State.Unavailable;
++            return;
++        }
++
++        await CompleteAsync();
++    }
++
++    private async Task CompleteAsync()
++    {
++        // Les jetons sont dans le fragment de l'adresse : on ne les efface qu'une fois la session ouverte,
++        // pour pouvoir réessayer si le réseau manque.
++        var link = AuthLink.Parse(Navigation.Uri);
++        if (link is null)
++        {
++            _state = State.Invalid;
++            _errorKey = null;
++            _canRetry = false;
++            return;
++        }
++
++        _busy = true;
++        _state = State.Working;
++        try
++        {
++            await Account.InitializeAsync();
++            var result = await Account.SignInWithLinkAsync(link);
++            if (result.Error is { } error)
++            {
++                _state = State.Invalid;
++                _errorKey = error == AuthError.Offline ? AuthLabels.ErrorKey(error) : null;
++                _canRetry = error == AuthError.Offline;
++                return;
++            }
++
++            Navigation.NavigateTo($"{Navigation.BaseUri}compte/lien", replace: true);
++            _state = link.IsRecovery ? State.Recovery : State.Confirmed;
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    private async Task ChangePasswordAsync()
++    {
++        if (_busy)
++        {
++            return;
++        }
++
++        _errorKey = null;
++        if (!AuthInput.IsValidPassword(_newPassword))
++        {
++            _errorKey = "Account_Error_PasswordTooShort";
++            return;
++        }
++
++        _busy = true;
++        try
++        {
++            var result = await Account.ChangePasswordAsync(_newPassword);
++            if (result.Error is { } error)
++            {
++                _errorKey = AuthLabels.ErrorKey(error);
++                return;
++            }
++
++            _newPassword = string.Empty;
++            _state = State.PasswordChanged;
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++}
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index e11ec1e..20ff994 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -604,8 +604,8 @@
+   <data name="Account_HaveAccount" xml:space="preserve"><value>لدي حساب بالفعل</value></data>
+   <data name="Account_Back" xml:space="preserve"><value>رجوع</value></data>
+   <data name="Account_Working" xml:space="preserve"><value>لحظة…</value></data>
+-  <data name="Account_SignUpCodeSent" xml:space="preserve"><value>تم إرسال رمز التأكيد إلى {0}. إذا كان لديك حساب بالفعل، فسجّل الدخول بدلًا من ذلك.</value></data>
+-  <data name="Account_CodeSent" xml:space="preserve"><value>إذا كان هناك حساب للعنوان {0}، فقد أُرسل رمز للتو. تحقق أيضًا من البريد غير الهام.</value></data>
++  <data name="Account_SignUpCodeSent" xml:space="preserve"><value>تم إرسال رسالة تأكيد إلى {0}. اضغط على الرابط الموجود فيها، أو أدخل الرمز هنا إن وُجد. إذا كان لديك حساب بالفعل، فسجّل الدخول بدلًا من ذلك.</value></data>
++  <data name="Account_CodeSent" xml:space="preserve"><value>إذا كان هناك حساب للعنوان {0}، فقد أُرسلت رسالة للتو. اضغط على الرابط، أو أدخل الرمز إن وُجد. تحقق أيضًا من البريد غير الهام.</value></data>
+   <data name="Account_ResetDone" xml:space="preserve"><value>تم تغيير كلمة المرور: أنت متصل الآن.</value></data>
+   <data name="Account_Error_NotConfigured" xml:space="preserve"><value>الحسابات غير متاحة في هذا الإصدار.</value></data>
+   <data name="Account_Error_InvalidCredentials" xml:space="preserve"><value>البريد الإلكتروني أو كلمة المرور غير صحيحة.</value></data>
+@@ -621,4 +621,13 @@
+   <data name="Account_Error_PasswordTooShort" xml:space="preserve"><value>يجب أن تحتوي كلمة المرور على 8 أحرف على الأقل.</value></data>
+   <data name="Account_Error_PasswordRequired" xml:space="preserve"><value>أدخل كلمة المرور.</value></data>
+   <data name="Account_Error_CodeFormat" xml:space="preserve"><value>يتكون الرمز من أرقام فقط (من 6 إلى 10).</value></data>
++
++  <data name="Account_Link_Title" xml:space="preserve"><value>الرابط المستلم عبر البريد</value></data>
++  <data name="Account_Link_Working" xml:space="preserve"><value>جارٍ التحقق من الرابط…</value></data>
++  <data name="Account_Link_Confirmed" xml:space="preserve"><value>تم تأكيد الحساب: أنت متصل الآن.</value></data>
++  <data name="Account_Link_OpenApp" xml:space="preserve"><value>إذا كنت تستخدم التطبيق المثبّت، فافتحه وسجّل الدخول بكلمة المرور.</value></data>
++  <data name="Account_Link_Recovery" xml:space="preserve"><value>اختر كلمة المرور الجديدة.</value></data>
++  <data name="Account_Link_Invalid" xml:space="preserve"><value>هذا الرابط غير صالح أو منتهي أو سبق استخدامه. اطلب رسالة جديدة من شاشة الحساب.</value></data>
++  <data name="Account_Link_Retry" xml:space="preserve"><value>إعادة المحاولة</value></data>
++  <data name="Account_Link_Open" xml:space="preserve"><value>فتح حسابي</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index 06806ae..a329d15 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -604,8 +604,8 @@
+   <data name="Account_HaveAccount" xml:space="preserve"><value>I already have an account</value></data>
+   <data name="Account_Back" xml:space="preserve"><value>Back</value></data>
+   <data name="Account_Working" xml:space="preserve"><value>One moment…</value></data>
+-  <data name="Account_SignUpCodeSent" xml:space="preserve"><value>A confirmation code was sent to {0}. If you already have an account, sign in instead.</value></data>
+-  <data name="Account_CodeSent" xml:space="preserve"><value>If an account exists for {0}, a code was just sent. Check your spam folder too.</value></data>
++  <data name="Account_SignUpCodeSent" xml:space="preserve"><value>A confirmation email was sent to {0}. Tap the link in it, or enter the code here if it has one. If you already have an account, sign in instead.</value></data>
++  <data name="Account_CodeSent" xml:space="preserve"><value>If an account exists for {0}, an email was just sent. Tap the link, or enter the code if it has one. Check your spam folder too.</value></data>
+   <data name="Account_ResetDone" xml:space="preserve"><value>Password changed: you are signed in.</value></data>
+   <data name="Account_Error_NotConfigured" xml:space="preserve"><value>Accounts are not available in this version.</value></data>
+   <data name="Account_Error_InvalidCredentials" xml:space="preserve"><value>Incorrect email or password.</value></data>
+@@ -621,4 +621,13 @@
+   <data name="Account_Error_PasswordTooShort" xml:space="preserve"><value>The password must have at least 8 characters.</value></data>
+   <data name="Account_Error_PasswordRequired" xml:space="preserve"><value>Enter your password.</value></data>
+   <data name="Account_Error_CodeFormat" xml:space="preserve"><value>The code contains only digits (6 to 10).</value></data>
++
++  <data name="Account_Link_Title" xml:space="preserve"><value>Link received by email</value></data>
++  <data name="Account_Link_Working" xml:space="preserve"><value>Checking the link…</value></data>
++  <data name="Account_Link_Confirmed" xml:space="preserve"><value>Account confirmed: you are signed in.</value></data>
++  <data name="Account_Link_OpenApp" xml:space="preserve"><value>If you use the installed app, open it and sign in with your password.</value></data>
++  <data name="Account_Link_Recovery" xml:space="preserve"><value>Choose your new password.</value></data>
++  <data name="Account_Link_Invalid" xml:space="preserve"><value>This link is not valid, has expired or was already used. Request a new email from the Account screen.</value></data>
++  <data name="Account_Link_Retry" xml:space="preserve"><value>Try again</value></data>
++  <data name="Account_Link_Open" xml:space="preserve"><value>Open my account</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index a4097f4..b09ed93 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -624,8 +624,8 @@
+   <data name="Account_HaveAccount" xml:space="preserve"><value>J'ai déjà un compte</value></data>
+   <data name="Account_Back" xml:space="preserve"><value>Retour</value></data>
+   <data name="Account_Working" xml:space="preserve"><value>Un instant…</value></data>
+-  <data name="Account_SignUpCodeSent" xml:space="preserve"><value>Un code de confirmation a été envoyé à {0}. Si tu as déjà un compte, connecte-toi plutôt.</value></data>
+-  <data name="Account_CodeSent" xml:space="preserve"><value>Si un compte existe pour {0}, un code vient d'être envoyé. Vérifie aussi tes courriers indésirables.</value></data>
++  <data name="Account_SignUpCodeSent" xml:space="preserve"><value>Un e-mail de confirmation a été envoyé à {0}. Touche le lien qu'il contient, ou saisis ici le code s'il y en a un. Si tu as déjà un compte, connecte-toi plutôt.</value></data>
++  <data name="Account_CodeSent" xml:space="preserve"><value>Si un compte existe pour {0}, un e-mail vient d'être envoyé. Touche le lien, ou saisis le code s'il y en a un. Vérifie aussi tes courriers indésirables.</value></data>
+   <data name="Account_ResetDone" xml:space="preserve"><value>Mot de passe changé : tu es connecté.</value></data>
+   <data name="Account_Error_NotConfigured" xml:space="preserve"><value>Les comptes ne sont pas disponibles dans cette version.</value></data>
+   <data name="Account_Error_InvalidCredentials" xml:space="preserve"><value>E-mail ou mot de passe incorrect.</value></data>
+@@ -641,4 +641,13 @@
+   <data name="Account_Error_PasswordTooShort" xml:space="preserve"><value>Le mot de passe doit contenir au moins 8 caractères.</value></data>
+   <data name="Account_Error_PasswordRequired" xml:space="preserve"><value>Saisis ton mot de passe.</value></data>
+   <data name="Account_Error_CodeFormat" xml:space="preserve"><value>Le code contient uniquement des chiffres (6 à 10).</value></data>
++
++  <data name="Account_Link_Title" xml:space="preserve"><value>Lien reçu par e-mail</value></data>
++  <data name="Account_Link_Working" xml:space="preserve"><value>Vérification du lien…</value></data>
++  <data name="Account_Link_Confirmed" xml:space="preserve"><value>Compte confirmé : tu es connecté.</value></data>
++  <data name="Account_Link_OpenApp" xml:space="preserve"><value>Si tu utilises l'appli installée, ouvre-la et connecte-toi avec ton mot de passe.</value></data>
++  <data name="Account_Link_Recovery" xml:space="preserve"><value>Choisis ton nouveau mot de passe.</value></data>
++  <data name="Account_Link_Invalid" xml:space="preserve"><value>Ce lien n'est pas valide, a expiré ou a déjà été utilisé. Demande un nouvel e-mail depuis l'écran Compte.</value></data>
++  <data name="Account_Link_Retry" xml:space="preserve"><value>Réessayer</value></data>
++  <data name="Account_Link_Open" xml:space="preserve"><value>Ouvrir mon compte</value></data>
+ </root>
+diff --git a/src/AlFariq.Web/Program.cs b/src/AlFariq.Web/Program.cs
+index 0d5b60a..8611eac 100644
+--- a/src/AlFariq.Web/Program.cs
++++ b/src/AlFariq.Web/Program.cs
+@@ -23,6 +23,9 @@ builder.Services
+         // US-021 : adresse et clé publique du projet Supabase (wwwroot/appsettings.json, remplis au déploiement).
+         SupabaseUrl = builder.Configuration["Supabase:Url"],
+         PublishableKey = builder.Configuration["Supabase:PublishableKey"],
++
++        // Page où Supabase renvoie après le lien d'un e-mail (à autoriser dans « Redirect URLs »).
++        RedirectUrl = builder.HostEnvironment.BaseAddress + "compte/lien",
+     })
+     .AddLocalRepository<Profile>(LocalSchema.ProfilesStore)
+     .AddLocalRepository<Player>(LocalSchema.PlayersStore)
+diff --git a/tests/AlFariq.Client.Core.Tests/AccountServiceTests.cs b/tests/AlFariq.Client.Core.Tests/AccountServiceTests.cs
+index 15dfd92..bdc8158 100644
+--- a/tests/AlFariq.Client.Core.Tests/AccountServiceTests.cs
++++ b/tests/AlFariq.Client.Core.Tests/AccountServiceTests.cs
+@@ -363,4 +363,69 @@ public sealed class AccountServiceTests : IDisposable
+         result.Error.Should().Be(AuthError.NotConfigured);
+         _handler.Requests.Should().BeEmpty();
+     }
++
++    [Fact]
++    public async Task SignInWithLink_opens_the_session_found_in_the_link()
++    {
++        // Arrange
++        _handler.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.OK, """{"id":"user-7","email":"ali@example.com"}""");
++        var link = new AuthLink("signup", "access-link", "refresh-link", 3600, null, null);
++
++        // Act
++        var result = await _account.SignInWithLinkAsync(link);
++
++        // Assert
++        result.Should().Be(AuthResult.SignedIn);
++        _account.Session!.Email.Should().Be("ali@example.com");
++        _store.Saved.Should().Be(_account.Session);
++    }
++
++    [Theory]
++    [InlineData("otp_expired", AuthError.InvalidCode)]
++    [InlineData("access_denied", AuthError.InvalidCode)]
++    [InlineData("server_error", AuthError.Unknown)]
++    public async Task SignInWithLink_reports_the_error_carried_by_the_link_without_any_request(
++        string errorCode, AuthError expected)
++    {
++        // Arrange
++        var link = new AuthLink(null, null, null, null, errorCode, "description");
++
++        // Act
++        var result = await _account.SignInWithLinkAsync(link);
++
++        // Assert
++        result.Error.Should().Be(expected);
++        _handler.Requests.Should().BeEmpty();
++        _account.Session.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task ChangePassword_uses_the_session_opened_by_the_recovery_link()
++    {
++        // Arrange
++        _store.Saved = SessionExpiringIn(TimeSpan.FromMinutes(30), access: "access-ok");
++        await _account.InitializeAsync();
++
++        // Act
++        var result = await _account.ChangePasswordAsync("nouveaumdp1");
++
++        // Assert
++        result.Should().Be(AuthResult.SignedIn);
++        var request = _handler.Requests.Single();
++        request.Method.Should().Be(HttpMethod.Put);
++        request.Bearer.Should().Be("access-ok");
++    }
++
++    [Fact]
++    public async Task ChangePassword_without_a_session_asks_to_sign_in_again()
++    {
++        // Arrange
++        // Act
++        var result = await _account.ChangePasswordAsync("nouveaumdp1");
++
++        // Assert
++        result.Error.Should().Be(AuthError.SessionExpired);
++        _handler.Requests.Should().BeEmpty();
++    }
+ }
+diff --git a/tests/AlFariq.Client.Core.Tests/AuthLinkTests.cs b/tests/AlFariq.Client.Core.Tests/AuthLinkTests.cs
+new file mode 100644
+index 0000000..049c899
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/AuthLinkTests.cs
+@@ -0,0 +1,76 @@
++using AlFariq.Application.Auth;
++using AwesomeAssertions;
++
++namespace AlFariq.Client.Core.Tests;
++
++public class AuthLinkTests
++{
++    private const string Page = "https://masoltani.github.io/alfariq/compte/lien";
++
++    [Fact]
++    public void Parse_reads_the_session_put_in_the_fragment_after_a_confirmation()
++    {
++        // Arrange
++        var uri = $"{Page}#access_token=abc.def&expires_in=3600&refresh_token=ref-1&token_type=bearer&type=signup";
++
++        // Act
++        var link = AuthLink.Parse(uri);
++
++        // Assert
++        link.Should().NotBeNull();
++        link!.AccessToken.Should().Be("abc.def");
++        link.RefreshToken.Should().Be("ref-1");
++        link.ExpiresIn.Should().Be(3600);
++        link.Type.Should().Be("signup");
++        link.HasSession.Should().BeTrue();
++        link.IsError.Should().BeFalse();
++        link.IsRecovery.Should().BeFalse();
++    }
++
++    [Fact]
++    public void Parse_recognizes_a_password_recovery_link()
++    {
++        // Arrange
++        var uri = $"{Page}#access_token=abc&refresh_token=ref&expires_in=3600&type=recovery";
++
++        // Act
++        var link = AuthLink.Parse(uri);
++
++        // Assert
++        link!.IsRecovery.Should().BeTrue();
++    }
++
++    [Fact]
++    public void Parse_reads_an_expired_link_error_and_decodes_the_description()
++    {
++        // Arrange
++        var uri = $"{Page}#error=access_denied&error_code=otp_expired"
++                  + "&error_description=Email+link+is+invalid+or+has+expired%21";
++
++        // Act
++        var link = AuthLink.Parse(uri);
++
++        // Assert
++        link!.IsError.Should().BeTrue();
++        link.ErrorCode.Should().Be("otp_expired");
++        link.ErrorDescription.Should().Be("Email link is invalid or has expired!");
++        link.HasSession.Should().BeFalse();
++    }
++
++    [Theory]
++    [InlineData(null)]
++    [InlineData("")]
++    [InlineData("https://masoltani.github.io/alfariq/compte/lien")]
++    [InlineData("https://masoltani.github.io/alfariq/compte/lien#")]
++    [InlineData("https://masoltani.github.io/alfariq/compte/lien#section-2")]
++    [InlineData("https://masoltani.github.io/alfariq/compte/lien#type=signup")]
++    public void Parse_returns_null_when_the_address_carries_no_link_data(string? uri)
++    {
++        // Arrange
++        // Act
++        var link = AuthLink.Parse(uri);
++
++        // Assert
++        link.Should().BeNull();
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/SupabaseAuthClientTests.cs b/tests/AlFariq.Client.Core.Tests/SupabaseAuthClientTests.cs
+index 5135edc..b3cc687 100644
+--- a/tests/AlFariq.Client.Core.Tests/SupabaseAuthClientTests.cs
++++ b/tests/AlFariq.Client.Core.Tests/SupabaseAuthClientTests.cs
+@@ -227,4 +227,82 @@ public class SupabaseAuthClientTests
+         call.Error.Should().Be(AuthError.NotConfigured);
+         _handler.Requests.Should().BeEmpty();
+     }
++
++    [Theory]
++    [InlineData("signup")]
++    [InlineData("recover")]
++    [InlineData("otp")]
++    public async Task Emails_send_the_user_back_to_the_app_page_when_one_is_configured(string path)
++    {
++        // Arrange
++        var options = new AuthOptions
++        {
++            SupabaseUrl = Url,
++            PublishableKey = Key,
++            RedirectUrl = "https://masoltani.github.io/alfariq/compte/lien",
++        };
++        var client = CreateClient(options);
++
++        // Act
++        _ = path switch
++        {
++            "signup" => await client.SignUpAsync("a@b.fr", "motdepasse1"),
++            "recover" => await client.RecoverAsync("a@b.fr"),
++            _ => await client.SendCodeAsync("a@b.fr"),
++        };
++
++        // Assert
++        _handler.Requests.Single().Uri.ToString().Should().Be(
++            $"{Url}/auth/v1/{path}?redirect_to=https%3A%2F%2Fmasoltani.github.io%2Falfariq%2Fcompte%2Flien");
++    }
++
++    [Fact]
++    public async Task CompleteLink_reads_the_user_with_the_link_token_and_builds_the_session()
++    {
++        // Arrange
++        _handler.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.OK, """{"id":"user-7","email":"ali@example.com"}""");
++        var link = new AuthLink("signup", "access-link", "refresh-link", 1800, null, null);
++
++        // Act
++        var call = await CreateClient().CompleteLinkAsync(link);
++
++        // Assert
++        var request = _handler.Requests.Single();
++        request.Method.Should().Be(HttpMethod.Get);
++        request.Uri.ToString().Should().Be($"{Url}/auth/v1/user");
++        request.Bearer.Should().Be("access-link");
++        call.Session.Should().Be(new AuthSession(
++            "access-link", "refresh-link", _clock.GetUtcNow().AddSeconds(1800), "user-7", "ali@example.com"));
++    }
++
++    [Theory]
++    [InlineData(401)]
++    [InlineData(403)]
++    public async Task CompleteLink_with_a_refused_token_reports_an_invalid_link(int status)
++    {
++        // Arrange
++        _handler.Respond = _ => StubHttpHandler.Json((HttpStatusCode)status, "{}");
++        var link = new AuthLink("signup", "access-link", "refresh-link", 1800, null, null);
++
++        // Act
++        var call = await CreateClient().CompleteLinkAsync(link);
++
++        // Assert
++        call.Error.Should().Be(AuthError.InvalidCode);
++    }
++
++    [Fact]
++    public async Task CompleteLink_without_a_session_in_the_link_sends_nothing()
++    {
++        // Arrange
++        var link = new AuthLink("signup", null, null, null, null, null);
++
++        // Act
++        var call = await CreateClient().CompleteLinkAsync(link);
++
++        // Assert
++        call.Error.Should().Be(AuthError.InvalidCode);
++        _handler.Requests.Should().BeEmpty();
++    }
+ }

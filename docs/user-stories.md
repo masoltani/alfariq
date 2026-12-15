@@ -522,6 +522,8 @@ Critères d'acceptation :
 - L'appli reste utilisable hors ligne pour un utilisateur déjà connecté.
 - Un utilisateur non connecté continue d'utiliser R0 sans restriction.
 
+**Note (US-021)** : la PWA appelle Supabase Auth directement (REST, clé publique) ; l'API validera le jeton à partir de l'US-022. Connexion par mot de passe. Les e-mails de confirmation et de mot de passe oublié sont envoyés par Supabase et contiennent un lien vers la page `compte/lien` (la PWA installée ne peut pas être ouverte à coup sûr par un lien : la page confirme, puis on se connecte dans l'appli) ; un code à saisir (6 à 10 chiffres) est possible en plus si les gabarits Supabase le contiennent. Session (jetons et identité) dans le stockage local, renouvelée 5 minutes avant son expiration et au retour du réseau ; hors ligne, on reste connecté, et seul un jeton de renouvellement refusé déconnecte. Se déconnecter marche sans réseau et ne touche pas aux données locales. Le compte est facultatif et masqué tant que `Supabase:Url` et `Supabase:PublishableKey` ne sont pas renseignés (variables `SUPABASE_URL` et `SUPABASE_PUBLISHABLE_KEY` du dépôt). Mise en place : `docs/auth.md` ; décisions : `docs/adr/0005-comptes-supabase-auth-depuis-la-pwa.md`. Google et la migration des données locales vers le compte restent à faire (US-023).
+
 ### US-022 — Synchronisation hors ligne / en ligne
 En tant qu'utilisateur connecté, je veux que mes modifications faites hors ligne soient envoyées au retour du réseau et que les changements d'autres appareils m'arrivent afin de travailler sans me soucier de la connexion.
 Priorité : M — Taille : L — Dépend de : US-020, US-021, US-002

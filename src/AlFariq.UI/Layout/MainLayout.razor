@@ -1,8 +1,10 @@
 @inherits LayoutComponentBase
+@implements IDisposable
 @inject ConnectivityService Connectivity
 @inject ThemeService Theme
 @inject UpdateService Update
 @inject AlFariq.Application.IStoragePersistence StoragePersistence
+@inject AlFariq.Application.Auth.IAccountService Account
 
 <div class="app-shell">
     <OfflineBanner />
@@ -29,7 +31,21 @@
         await Connectivity.InitializeAsync();
         await Update.InitializeAsync();
 
+        // US-021 : relit la session gardée sur l'appareil ; au retour du réseau, renouvelle-la si besoin.
+        Connectivity.Changed += OnConnectivityChanged;
+        await Account.InitializeAsync();
+
         // US-002 : demande au navigateur de ne pas effacer les données locales (sans effet s'il ne le propose pas).
         await StoragePersistence.RequestAsync();
     }
+
+    private void OnConnectivityChanged()
+    {
+        if (Connectivity.IsOnline)
+        {
+            _ = Account.RefreshIfNeededAsync();
+        }
+    }
+
+    public void Dispose() => Connectivity.Changed -= OnConnectivityChanged;
 }

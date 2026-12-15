@@ -1,0 +1,2410 @@
+diff --git a/.github/workflows/deploy.yml b/.github/workflows/deploy.yml
+index 2ea679a..cabb9c3 100644
+--- a/.github/workflows/deploy.yml
++++ b/.github/workflows/deploy.yml
+@@ -27,6 +27,16 @@ jobs:
+         with:
+           dotnet-version: '10.0.x'
+ 
++      # US-021 : adresse et clé PUBLIQUE (« publishable ») du projet Supabase, visibles dans le navigateur.
++      # Variables du dépôt (Settings > Secrets and variables > Actions > Variables), pas des secrets.
++      - name: Configure Supabase (public values)
++        env:
++          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
++          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
++        run: |
++          jq -n --arg url "$SUPABASE_URL" --arg key "$SUPABASE_PUBLISHABLE_KEY" \
++            '{Supabase: {Url: $url, PublishableKey: $key}}' > src/AlFariq.Web/wwwroot/appsettings.json
++
+       - name: Publish
+         run: dotnet publish src/AlFariq.Web/AlFariq.Web.csproj -c Release -o release
+ 
+diff --git a/.gitignore b/.gitignore
+index 9a4bdf8..09e22c9 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -21,3 +21,4 @@ Thumbs.db
+ .env.*
+ appsettings.*.local.json
+ secrets.json
++src/AlFariq.Web/wwwroot/appsettings.Development.json
+diff --git a/Directory.Build.props b/Directory.Build.props
+index ac7ae7e..d90790b 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.26.1</Version>
++    <Version>0.27.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/README.md b/README.md
+index 93d8249..95e6eb4 100644
+--- a/README.md
++++ b/README.md
+@@ -2,6 +2,8 @@
+ 
+ Application de gestion de matchs de sport entre amis (PWA en Blazor WebAssembly).
+ 
++Mise en place du backend : `docs/backend.md` ; des comptes : `docs/auth.md`.
++
+ Documents de référence dans `docs/` : user stories, spécifications fonctionnelles et techniques, décisions d'architecture (`docs/adr/`).
+ 
+ ## Prérequis
+diff --git a/docs/adr/0005-comptes-supabase-auth-depuis-la-pwa.md b/docs/adr/0005-comptes-supabase-auth-depuis-la-pwa.md
+new file mode 100644
+index 0000000..f74f8f5
+--- /dev/null
++++ b/docs/adr/0005-comptes-supabase-auth-depuis-la-pwa.md
+@@ -0,0 +1,35 @@
++# ADR 0005 — Comptes : Supabase Auth depuis la PWA
++
++Statut : proposé — 09/12/2026 (US-021)
++
++## Contexte
++
++- Le client est hors ligne d'abord ; le compte est facultatif (R0 reste utilisable sans lui) et ne doit jamais bloquer l'accès aux données locales.
++- Supabase Auth est retenu (D6). Reste à décider qui l'appelle (la PWA ou l'API), comment on se connecte dans une PWA installée, et où vit la session.
++- Un lien magique s'ouvre dans le navigateur par défaut, pas dans la PWA installée : la session ouverte par le lien serait dans un autre stockage que celui de l'appli.
++
++## Décision
++
++- **La PWA appelle Supabase Auth directement** (API REST `/auth/v1/...`, avec la clé publique « publishable »). L'API n'intervient pas dans la connexion ; elle validera le jeton à partir de l'US-022, quand elle en a besoin.
++- **Pas de bibliothèque client Supabase** : cinq appels HTTP simples, une dépendance de moins à faire tenir dans Blazor WebAssembly (réduction du code, poids, mises à jour).
++- **Connexion par mot de passe, ou par code à usage unique reçu par e-mail** (6 à 10 chiffres) plutôt que par lien. Même mécanisme pour confirmer l'inscription et réinitialiser le mot de passe (`signup`, `email`, `recovery`). Aucune adresse de redirection à gérer, et cela marche dans la PWA installée.
++- **Session** : jeton d'accès (JWT court), jeton de renouvellement et identité, gardés dans le `localStorage`. Renouvellement 5 minutes avant l'expiration (minuteur) et au retour du réseau, un seul à la fois.
++- **Hors ligne, on reste connecté.** Un renouvellement qui échoue pour cause de réseau ou de serveur ne déconnecte jamais ; seul un jeton de renouvellement refusé (4xx) le fait. Un jeton expiré n'est jamais fourni à l'API (`GetAccessTokenAsync` rend `null`).
++- **Se déconnecter** efface la session de l'appareil même sans réseau, demande à Supabase de fermer cette session seulement (`scope=local`) et ne touche pas aux données locales.
++- **Pas de révélation des comptes** : demander un code pour une adresse inconnue répond comme pour une adresse connue.
++- **Configuration publique** : l'adresse du projet et la clé publishable vont dans `wwwroot/appsettings.json`, rempli au déploiement depuis des variables GitHub. Sans elles, la fonction est masquée.
++- **Structure** : interface et modèles dans `AlFariq.Application.Auth` (la couche UI ne dépend pas du client) ; implémentation dans `AlFariq.Client.Core.Auth`.
++
++## Alternatives écartées
++
++- Bibliothèque `supabase-csharp` : lourde, compatibilité WebAssembly et réduction du code à vérifier, API qui bouge.
++- Lien magique ou OAuth avec redirection : sortie de la PWA installée, gestion des adresses de retour et du fragment d'URL.
++- Faire passer la connexion par notre API : un service de plus dans le chemin critique, démarrage à froid de Render sur la première connexion.
++- Jeton dans IndexedDB : même exposition qu'avec `localStorage` face à un script injecté, pour plus de code.
++
++## Conséquences
++
++- Les e-mails de Supabase doivent contenir `{{ .Token }}` (gabarits à modifier) et il faut un SMTP personnalisé pour envoyer à n'importe qui (`docs/auth.md`).
++- Les jetons sont lisibles par tout script de l'origine : aucun script tiers n'est chargé, et une politique de sécurité du contenu (CSP) reste à ajouter avant de s'ouvrir au public.
++- La session n'a de sens côté API qu'avec l'US-022 : validation de signature (JWKS) et lecture de l'identifiant à ce moment-là.
++- Les comptes créés sur le projet Supabase de test n'existent pas sur celui de production.
+diff --git a/docs/auth.md b/docs/auth.md
+new file mode 100644
+index 0000000..0f38b2c
+--- /dev/null
++++ b/docs/auth.md
+@@ -0,0 +1,59 @@
++# Comptes : mise en place de Supabase Auth (US-021)
++
++L'appli appelle Supabase Auth directement. Le compte est facultatif : tant que la configuration ci-dessous manque, l'écran « Compte » est masqué et rien ne change pour les utilisateurs.
++
++## 1. Réglages Supabase (projet de test)
++
++Dans le tableau de bord du projet :
++
++1. **Authentication → Sign In / Providers → Email** : activé, **Confirm email** activé. Mot de passe de 8 caractères au moins.
++2. **Authentication → Emails → Templates** : modifier **Confirm signup**, **Magic Link** et **Reset Password** pour afficher le code (sans lien). Exemple :
++   ```html
++   <h2>Ton code AlFariq</h2>
++   <p>Saisis ce code dans l'appli : <strong>{{ .Token }}</strong></p>
++   <p>Il est valable peu de temps. Si tu n'as rien demandé, ignore ce message.</p>
++   ```
++   Objets conseillés : « Ton code AlFariq ». Le gabarit « Magic Link » sert à la connexion par code d'un compte existant.
++3. **Longueur et durée du code** : par défaut 6 chiffres, valables 1 h ; l'appli accepte 6 à 10 chiffres.
++4. **E-mails** : le service intégré de Supabase est très limité (quelques e-mails par heure, et seulement vers les membres de ton organisation, **à vérifier selon ton compte**). Pour de vrais testeurs, configure un **SMTP personnalisé** (Project Settings → Authentication → SMTP Settings) avec un service d'envoi (Resend, Brevo, etc.) et un domaine ou une adresse d'expédition validés.
++5. **Authentication → Rate Limits** : garder des limites basses ; elles protègent l'envoi d'e-mails.
++
++## 2. Récupérer l'adresse et la clé
++
++**Project Settings → API Keys** (ou « Data API ») :
++- **Project URL** : `https://<référence>.supabase.co`
++- **Publishable key** : `sb_publishable_...` (ou l'ancienne clé `anon`). Cette clé est **publique** par conception.
++- Ne jamais utiliser la clé **secret** / `service_role` dans l'appli.
++
++## 3. Site déployé (GitHub Pages)
++
++Repository **Settings → Secrets and variables → Actions → Variables** (onglet *Variables*, pas *Secrets*) :
++
++| Variable | Valeur |
++|---|---|
++| `SUPABASE_URL` | Project URL |
++| `SUPABASE_PUBLISHABLE_KEY` | Publishable key |
++
++Le workflow `deploy.yml` les écrit dans `wwwroot/appsettings.json` avant la publication. Relancer le déploiement (Actions → *Deploy Blazor WASM to GitHub Pages* → Re-run, ou une nouvelle fusion sur `master`).
++
++## 4. Développement local
++
++Créer `src/AlFariq.Web/wwwroot/appsettings.Development.json` (ignoré par Git) :
++
++```json
++{ "Supabase": { "Url": "https://<référence>.supabase.co", "PublishableKey": "sb_publishable_..." } }
++```
++
++## 5. Vérifier
++
++1. **Plus → Compte** apparaît.
++2. *Créer un compte* → un code arrive par e-mail → le saisir → connecté.
++3. Fermer et rouvrir l'appli, puis couper le réseau : toujours connecté.
++4. *Se déconnecter*, puis *Recevoir un code par e-mail*, puis *Mot de passe oublié*.
++5. Dans Supabase → Authentication → Users : l'utilisateur est listé.
++
++## Sécurité
++
++- Les jetons sont gardés dans le stockage local du navigateur : aucun script tiers n'est chargé ; ajouter une CSP avant d'ouvrir au public.
++- La déconnexion efface la session de l'appareil, même hors ligne.
++- Le site GitHub Pages utilise le projet de **test** tant que la production n'existe pas : les comptes de test ne seront pas repris.
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index ffba4d4..fce74f0 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -522,6 +522,8 @@ Critères d'acceptation :
+ - L'appli reste utilisable hors ligne pour un utilisateur déjà connecté.
+ - Un utilisateur non connecté continue d'utiliser R0 sans restriction.
+ 
++**Note (US-021)** : la PWA appelle Supabase Auth directement (REST, clé publique) ; l'API validera le jeton à partir de l'US-022. Connexion par mot de passe ou par code à usage unique reçu par e-mail (6 à 10 chiffres), plutôt que par lien magique, qui s'ouvrirait hors de la PWA installée ; le même code sert à confirmer l'inscription et à réinitialiser le mot de passe. Session (jetons et identité) dans le stockage local, renouvelée 5 minutes avant son expiration et au retour du réseau ; hors ligne, on reste connecté, et seul un jeton de renouvellement refusé déconnecte. Se déconnecter marche sans réseau et ne touche pas aux données locales. Le compte est facultatif et masqué tant que `Supabase:Url` et `Supabase:PublishableKey` ne sont pas renseignés (variables `SUPABASE_URL` et `SUPABASE_PUBLISHABLE_KEY` du dépôt). Mise en place : `docs/auth.md` ; décisions : `docs/adr/0005-comptes-supabase-auth-depuis-la-pwa.md`. Google et la migration des données locales vers le compte restent à faire (US-023).
++
+ ### US-022 — Synchronisation hors ligne / en ligne
+ En tant qu'utilisateur connecté, je veux que mes modifications faites hors ligne soient envoyées au retour du réseau et que les changements d'autres appareils m'arrivent afin de travailler sans me soucier de la connexion.
+ Priorité : M — Taille : L — Dépend de : US-020, US-021, US-002
+diff --git a/src/AlFariq.Application/Auth/AuthInput.cs b/src/AlFariq.Application/Auth/AuthInput.cs
+new file mode 100644
+index 0000000..120d5be
+--- /dev/null
++++ b/src/AlFariq.Application/Auth/AuthInput.cs
+@@ -0,0 +1,34 @@
++using System.Text.RegularExpressions;
++
++namespace AlFariq.Application.Auth;
++
++/// <summary>Contrôles de saisie du compte, faits avant tout appel réseau.</summary>
++public static partial class AuthInput
++{
++    public const int MinPasswordLength = 8;
++    public const int MinCodeLength = 6;
++    public const int MaxCodeLength = 10;
++
++    [GeneratedRegex(@"^[^@\s]+@[^@\s]+\.[^@\s]+$")]
++    private static partial Regex EmailPattern();
++
++    /// <summary>Adresse sans espaces autour et en minuscules (Supabase ne distingue pas la casse).</summary>
++    public static string NormalizeEmail(string? email) => (email ?? string.Empty).Trim().ToLowerInvariant();
++
++    public static bool IsValidEmail(string? email)
++    {
++        var normalized = NormalizeEmail(email);
++        return normalized.Length <= 254 && EmailPattern().IsMatch(normalized);
++    }
++
++    public static bool IsValidPassword(string? password) => (password?.Length ?? 0) >= MinPasswordLength;
++
++    /// <summary>
++    /// Code à chiffres (6 à 10) ; les espaces collés ou ajoutés par le clavier sont ignorés.
++    /// </summary>
++    public static bool TryNormalizeCode(string? input, out string code)
++    {
++        code = new string((input ?? string.Empty).Where(c => !char.IsWhiteSpace(c)).ToArray());
++        return code.Length is >= MinCodeLength and <= MaxCodeLength && code.All(char.IsAsciiDigit);
++    }
++}
+diff --git a/src/AlFariq.Application/Auth/AuthResult.cs b/src/AlFariq.Application/Auth/AuthResult.cs
+new file mode 100644
+index 0000000..dffb95f
+--- /dev/null
++++ b/src/AlFariq.Application/Auth/AuthResult.cs
+@@ -0,0 +1,45 @@
++namespace AlFariq.Application.Auth;
++
++/// <summary>Pourquoi une opération de compte a échoué.</summary>
++public enum AuthError
++{
++    /// <summary>Les comptes ne sont pas configurés dans cette installation.</summary>
++    NotConfigured,
++
++    InvalidCredentials,
++    EmailNotConfirmed,
++
++    /// <summary>Code faux, déjà utilisé ou expiré.</summary>
++    InvalidCode,
++
++    WeakPassword,
++    InvalidEmail,
++    AccountExists,
++
++    /// <summary>Aucun compte pour cette adresse (jamais montré tel quel : voir <c>AccountService</c>).</summary>
++    UnknownAccount,
++
++    RateLimited,
++
++    /// <summary>Pas de réseau, ou le serveur ne répond pas.</summary>
++    Offline,
++
++    /// <summary>Le jeton de renouvellement n'est plus accepté : il faut se reconnecter.</summary>
++    SessionExpired,
++
++    Unknown,
++}
++
++/// <summary>Résultat d'une opération de compte : réussie, code envoyé par e-mail, ou échec.</summary>
++public sealed record AuthResult(AuthError? Error = null, bool CodeSent = false)
++{
++    public bool Succeeded => Error is null;
++
++    /// <summary>Réussi : l'utilisateur est connecté.</summary>
++    public static AuthResult SignedIn { get; } = new();
++
++    /// <summary>Réussi : un code a été envoyé par e-mail, il reste à le saisir.</summary>
++    public static AuthResult Sent { get; } = new(CodeSent: true);
++
++    public static AuthResult Failed(AuthError error) => new(error);
++}
+diff --git a/src/AlFariq.Application/Auth/AuthSession.cs b/src/AlFariq.Application/Auth/AuthSession.cs
+new file mode 100644
+index 0000000..ed0ea77
+--- /dev/null
++++ b/src/AlFariq.Application/Auth/AuthSession.cs
+@@ -0,0 +1,14 @@
++namespace AlFariq.Application.Auth;
++
++/// <summary>La session d'un utilisateur connecté (US-021) : jetons Supabase et identité.</summary>
++/// <param name="AccessToken">Jeton court (JWT) envoyé à l'API.</param>
++/// <param name="RefreshToken">Jeton qui sert à obtenir le prochain jeton d'accès, sans action de l'utilisateur.</param>
++/// <param name="ExpiresAt">Fin de validité du jeton d'accès.</param>
++/// <param name="UserId">Identifiant de l'utilisateur dans Supabase Auth.</param>
++/// <param name="Email">Adresse e-mail du compte.</param>
++public sealed record AuthSession(
++    string AccessToken,
++    string RefreshToken,
++    DateTimeOffset ExpiresAt,
++    string UserId,
++    string Email);
+diff --git a/src/AlFariq.Application/Auth/IAccountService.cs b/src/AlFariq.Application/Auth/IAccountService.cs
+new file mode 100644
+index 0000000..34acd9b
+--- /dev/null
++++ b/src/AlFariq.Application/Auth/IAccountService.cs
+@@ -0,0 +1,49 @@
++namespace AlFariq.Application.Auth;
++
++/// <summary>
++/// Le compte de l'utilisateur (US-021). Il est facultatif : sans compte, toute l'appli reste utilisable. La session
++/// est gardée sur l'appareil et renouvelée en arrière-plan ; hors ligne, l'utilisateur reste connecté.
++/// </summary>
++public interface IAccountService
++{
++    /// <summary>Vrai si cette installation connaît Supabase Auth (adresse et clé publique renseignées).</summary>
++    bool IsConfigured { get; }
++
++    /// <summary>La session en cours, ou <c>null</c> si personne n'est connecté.</summary>
++    AuthSession? Session { get; }
++
++    bool IsSignedIn => Session is not null;
++
++    /// <summary>Levé à chaque connexion, déconnexion ou renouvellement.</summary>
++    event Action? Changed;
++
++    /// <summary>Relit la session gardée sur l'appareil et la renouvelle si besoin ; une fois au démarrage.</summary>
++    Task InitializeAsync();
++
++    /// <summary>Crée le compte : un code de confirmation est envoyé par e-mail.</summary>
++    Task<AuthResult> SignUpAsync(string email, string password);
++
++    Task<AuthResult> ConfirmSignUpAsync(string email, string code);
++
++    Task<AuthResult> SignInAsync(string email, string password);
++
++    /// <summary>Envoie un code de connexion par e-mail (réussit même si l'adresse est inconnue).</summary>
++    Task<AuthResult> RequestSignInCodeAsync(string email);
++
++    Task<AuthResult> SignInWithCodeAsync(string email, string code);
++
++    /// <summary>Envoie un code de réinitialisation par e-mail (réussit même si l'adresse est inconnue).</summary>
++    Task<AuthResult> RequestPasswordResetAsync(string email);
++
++    /// <summary>Vérifie le code, change le mot de passe et connecte l'utilisateur.</summary>
++    Task<AuthResult> ResetPasswordAsync(string email, string code, string newPassword);
++
++    /// <summary>Renouvelle la session si elle expire bientôt ; hors ligne, la session est conservée.</summary>
++    Task RefreshIfNeededAsync();
++
++    /// <summary>Termine la session de cet appareil, même sans réseau ; les données locales restent.</summary>
++    Task SignOutAsync();
++
++    /// <summary>Un jeton d'accès valable (renouvelé au besoin), ou <c>null</c> si déconnecté ou expiré.</summary>
++    Task<string?> GetAccessTokenAsync();
++}
+diff --git a/src/AlFariq.Client.Core/Auth/AccountService.cs b/src/AlFariq.Client.Core/Auth/AccountService.cs
+new file mode 100644
+index 0000000..433102b
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Auth/AccountService.cs
+@@ -0,0 +1,247 @@
++using AlFariq.Application.Auth;
++
++namespace AlFariq.Client.Core.Auth;
++
++/// <summary>
++/// Le compte de l'utilisateur (US-021). Règles :
++/// <list type="bullet">
++/// <item>la session est gardée sur l'appareil et renouvelée avant son expiration, sans action de l'utilisateur ;</item>
++/// <item>hors ligne, un renouvellement qui échoue pour cause de réseau ne déconnecte jamais ;</item>
++/// <item>seul un jeton de renouvellement refusé par Supabase déconnecte (compte supprimé, session révoquée) ;</item>
++/// <item>se déconnecter marche sans réseau et ne touche pas aux données locales.</item>
++/// </list>
++/// </summary>
++public sealed class AccountService : IAccountService, IDisposable
++{
++    /// <summary>On renouvelle quand il reste moins que cela avant l'expiration du jeton d'accès.</summary>
++    public static readonly TimeSpan RefreshMargin = TimeSpan.FromMinutes(5);
++
++    /// <summary>Attente avant un nouvel essai quand le renouvellement a échoué (réseau, serveur).</summary>
++    public static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
++
++    private static readonly TimeSpan MinimumDelay = TimeSpan.FromSeconds(5);
++
++    private readonly SupabaseAuthClient _client;
++    private readonly ISessionStore _store;
++    private readonly AuthOptions _options;
++    private readonly TimeProvider _time;
++    private readonly SemaphoreSlim _refreshGate = new(1, 1);
++    private ITimer? _timer;
++    private bool _initialized;
++    private bool _refreshFailed;
++
++    public AccountService(
++        SupabaseAuthClient client, ISessionStore store, AuthOptions options, TimeProvider time)
++    {
++        _client = client;
++        _store = store;
++        _options = options;
++        _time = time;
++    }
++
++    public bool IsConfigured => _options.IsConfigured;
++
++    public AuthSession? Session { get; private set; }
++
++    public bool IsSignedIn => Session is not null;
++
++    public event Action? Changed;
++
++    public async Task InitializeAsync()
++    {
++        if (_initialized || !IsConfigured)
++        {
++            return;
++        }
++
++        _initialized = true;
++        Session = await _store.LoadAsync();
++        ScheduleRefresh();
++        Changed?.Invoke();
++        await RefreshIfNeededAsync();
++    }
++
++    public async Task<AuthResult> SignUpAsync(string email, string password)
++    {
++        var call = await _client.SignUpAsync(AuthInput.NormalizeEmail(email), password);
++        return call.Error is { } error ? AuthResult.Failed(error) : await Complete(call, AuthResult.Sent);
++    }
++
++    public async Task<AuthResult> ConfirmSignUpAsync(string email, string code) =>
++        await Finish(await _client.VerifyAsync("signup", AuthInput.NormalizeEmail(email), code));
++
++    public async Task<AuthResult> SignInAsync(string email, string password) =>
++        await Finish(await _client.SignInWithPasswordAsync(AuthInput.NormalizeEmail(email), password));
++
++    public async Task<AuthResult> RequestSignInCodeAsync(string email)
++    {
++        var call = await _client.SendCodeAsync(AuthInput.NormalizeEmail(email));
++
++        // Une adresse inconnue donne la même réponse qu'une adresse connue : on ne révèle pas quels comptes existent.
++        return call.Error is null or AuthError.UnknownAccount ? AuthResult.Sent : AuthResult.Failed(call.Error.Value);
++    }
++
++    public async Task<AuthResult> SignInWithCodeAsync(string email, string code) =>
++        await Finish(await _client.VerifyAsync("email", AuthInput.NormalizeEmail(email), code));
++
++    public async Task<AuthResult> RequestPasswordResetAsync(string email)
++    {
++        var call = await _client.RecoverAsync(AuthInput.NormalizeEmail(email));
++        return call.Error is null or AuthError.UnknownAccount ? AuthResult.Sent : AuthResult.Failed(call.Error.Value);
++    }
++
++    public async Task<AuthResult> ResetPasswordAsync(string email, string code, string newPassword)
++    {
++        var verified = await _client.VerifyAsync("recovery", AuthInput.NormalizeEmail(email), code);
++        if (verified.Error is { } error)
++        {
++            return AuthResult.Failed(error);
++        }
++
++        if (verified.Session is not { } session)
++        {
++            return AuthResult.Failed(AuthError.Unknown);
++        }
++
++        var updated = await _client.UpdatePasswordAsync(session.AccessToken, newPassword);
++        if (updated.Error is { } updateError)
++        {
++            // Le code est consommé : on ne garde pas une session ouverte avec l'ancien mot de passe.
++            return AuthResult.Failed(updateError);
++        }
++
++        await SetSessionAsync(session);
++        return AuthResult.SignedIn;
++    }
++
++    public async Task RefreshIfNeededAsync()
++    {
++        if (Session is null || !IsConfigured)
++        {
++            return;
++        }
++
++        await _refreshGate.WaitAsync();
++        try
++        {
++            // Plusieurs appels simultanés (minuteur, retour du réseau, API) : seul le premier renouvelle.
++            if (Session is not { } current || IsFresh(current))
++            {
++                return;
++            }
++
++            var call = await _client.RefreshAsync(current.RefreshToken);
++            if (call.Session is { } renewed)
++            {
++                _refreshFailed = false;
++                await SetSessionAsync(renewed);
++            }
++            else if (call.Error == AuthError.SessionExpired)
++            {
++                await EndSessionAsync();
++            }
++            else
++            {
++                // Hors ligne ou serveur indisponible : la session est conservée, on réessaiera.
++                _refreshFailed = true;
++                ScheduleRefresh();
++            }
++        }
++        finally
++        {
++            _refreshGate.Release();
++        }
++    }
++
++    public async Task SignOutAsync()
++    {
++        var token = Session?.AccessToken;
++        await EndSessionAsync();
++        if (token is not null)
++        {
++            // Au mieux : sans réseau, la session reste valable côté serveur jusqu'à son expiration.
++            await _client.SignOutAsync(token);
++        }
++    }
++
++    public async Task<string?> GetAccessTokenAsync()
++    {
++        await RefreshIfNeededAsync();
++        return Session is { } session && session.ExpiresAt > _time.GetUtcNow() ? session.AccessToken : null;
++    }
++
++    public void Dispose()
++    {
++        _timer?.Dispose();
++        _refreshGate.Dispose();
++    }
++
++    private bool IsFresh(AuthSession session) => session.ExpiresAt - _time.GetUtcNow() > RefreshMargin;
++
++    private async Task<AuthResult> Finish(AuthCall call) =>
++        call.Error is { } error ? AuthResult.Failed(error) : await Complete(call, AuthResult.Failed(AuthError.Unknown));
++
++    private async Task<AuthResult> Complete(AuthCall call, AuthResult whenNoSession)
++    {
++        if (call.Session is not { } session)
++        {
++            return whenNoSession;
++        }
++
++        await SetSessionAsync(session);
++        return AuthResult.SignedIn;
++    }
++
++    private async Task SetSessionAsync(AuthSession session)
++    {
++        Session = session;
++        await _store.SaveAsync(session);
++        ScheduleRefresh();
++        Changed?.Invoke();
++    }
++
++    private async Task EndSessionAsync()
++    {
++        Session = null;
++        _refreshFailed = false;
++        _timer?.Dispose();
++        _timer = null;
++        await _store.ClearAsync();
++        Changed?.Invoke();
++    }
++
++    private void ScheduleRefresh()
++    {
++        _timer?.Dispose();
++        _timer = null;
++        if (Session is not { } session)
++        {
++            return;
++        }
++
++        var delay = _refreshFailed
++            ? RetryDelay
++            : session.ExpiresAt - _time.GetUtcNow() - RefreshMargin + TimeSpan.FromSeconds(1);
++        if (delay < MinimumDelay)
++        {
++            delay = MinimumDelay;
++        }
++
++        _timer = _time.CreateTimer(_ => _ = RefreshFromTimerAsync(), null, delay, Timeout.InfiniteTimeSpan);
++    }
++
++    private async Task RefreshFromTimerAsync()
++    {
++        try
++        {
++            await RefreshIfNeededAsync();
++
++            // Si le minuteur s'est déclenché un peu tôt, le jeton est encore « frais » : on reprogramme.
++            ScheduleRefresh();
++        }
++        catch (Exception exception)
++        {
++            Console.Error.WriteLine(exception);
++        }
++    }
++}
+diff --git a/src/AlFariq.Client.Core/Auth/AuthOptions.cs b/src/AlFariq.Client.Core/Auth/AuthOptions.cs
+new file mode 100644
+index 0000000..a7fd5c9
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Auth/AuthOptions.cs
+@@ -0,0 +1,31 @@
++namespace AlFariq.Client.Core.Auth;
++
++/// <summary>
++/// Où se trouve Supabase Auth. L'adresse du projet et la clé « publishable » sont publiques par conception
++/// (elles sont visibles dans le navigateur) : elles ne sont pas des secrets. La clé « secret » / « service_role »
++/// n'a rien à faire ici.
++/// </summary>
++public sealed class AuthOptions
++{
++    /// <summary>Adresse du projet, par exemple <c>https://abcdefgh.supabase.co</c>.</summary>
++    public string? SupabaseUrl { get; set; }
++
++    /// <summary>Clé publique du projet (« publishable key », ou ancienne clé « anon »).</summary>
++    public string? PublishableKey { get; set; }
++
++    public bool IsConfigured => BaseUri is not null && !string.IsNullOrWhiteSpace(PublishableKey);
++
++    /// <summary>L'adresse du projet si elle est une URL http(s) valide, sinon <c>null</c>.</summary>
++    public Uri? BaseUri =>
++        Uri.TryCreate(SupabaseUrl?.Trim(), UriKind.Absolute, out var uri)
++        && uri.Scheme is "https" or "http"
++            ? uri
++            : null;
++
++    /// <summary>Adresse d'un point d'entrée de Supabase Auth, par exemple <c>token?grant_type=password</c>.</summary>
++    public Uri Endpoint(string path)
++    {
++        var baseUri = BaseUri ?? throw new InvalidOperationException("Supabase n'est pas configuré.");
++        return new Uri($"{baseUri.GetLeftPart(UriPartial.Authority)}/auth/v1/{path}");
++    }
++}
+diff --git a/src/AlFariq.Client.Core/Auth/BrowserSessionStore.cs b/src/AlFariq.Client.Core/Auth/BrowserSessionStore.cs
+new file mode 100644
+index 0000000..7d2a380
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Auth/BrowserSessionStore.cs
+@@ -0,0 +1,61 @@
++using System.Text.Json;
++using AlFariq.Application.Auth;
++using Microsoft.JSInterop;
++
++namespace AlFariq.Client.Core.Auth;
++
++/// <summary>
++/// Session gardée dans le <c>localStorage</c> du navigateur. Les jetons y sont lisibles par tout script de la même
++/// origine : l'appli n'en charge aucun script extérieur, et la déconnexion les efface.
++/// </summary>
++public sealed class BrowserSessionStore : ISessionStore
++{
++    public const string StorageKey = "alfariq.session";
++
++    private readonly IJSRuntime _js;
++
++    public BrowserSessionStore(IJSRuntime js) => _js = js;
++
++    public async Task<AuthSession?> LoadAsync()
++    {
++        try
++        {
++            var json = await _js.InvokeAsync<string?>("localStorage.getItem", StorageKey);
++            if (string.IsNullOrWhiteSpace(json))
++            {
++                return null;
++            }
++
++            var session = JsonSerializer.Deserialize<AuthSession>(json);
++            return session is { AccessToken.Length: > 0, RefreshToken.Length: > 0 } ? session : null;
++        }
++        catch (Exception exception) when (exception is JSException or JsonException or InvalidOperationException)
++        {
++            return null;
++        }
++    }
++
++    public async Task SaveAsync(AuthSession session)
++    {
++        try
++        {
++            await _js.InvokeVoidAsync("localStorage.setItem", StorageKey, JsonSerializer.Serialize(session));
++        }
++        catch (Exception exception) when (exception is JSException or InvalidOperationException)
++        {
++            // Stockage bloqué (navigation privée...) : la session reste valable tant que l'onglet est ouvert.
++        }
++    }
++
++    public async Task ClearAsync()
++    {
++        try
++        {
++            await _js.InvokeVoidAsync("localStorage.removeItem", StorageKey);
++        }
++        catch (Exception exception) when (exception is JSException or InvalidOperationException)
++        {
++            // Rien à effacer si le stockage est inaccessible.
++        }
++    }
++}
+diff --git a/src/AlFariq.Client.Core/Auth/ISessionStore.cs b/src/AlFariq.Client.Core/Auth/ISessionStore.cs
+new file mode 100644
+index 0000000..c88aae6
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Auth/ISessionStore.cs
+@@ -0,0 +1,15 @@
++using AlFariq.Application.Auth;
++
++namespace AlFariq.Client.Core.Auth;
++
++/// <summary>Garde la session sur l'appareil pour qu'elle survive à la fermeture de l'appli.</summary>
++public interface ISessionStore
++{
++    /// <summary>La session gardée, ou <c>null</c> s'il n'y en a pas ou si elle est illisible.</summary>
++    Task<AuthSession?> LoadAsync();
++
++    /// <summary>Garde la session. N'échoue jamais : stockage bloqué, la session ne vit qu'en mémoire.</summary>
++    Task SaveAsync(AuthSession session);
++
++    Task ClearAsync();
++}
+diff --git a/src/AlFariq.Client.Core/Auth/SupabaseAuthClient.cs b/src/AlFariq.Client.Core/Auth/SupabaseAuthClient.cs
+new file mode 100644
+index 0000000..08fc848
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Auth/SupabaseAuthClient.cs
+@@ -0,0 +1,215 @@
++using System.Net;
++using System.Net.Http.Headers;
++using System.Text;
++using System.Text.Json;
++using AlFariq.Application.Auth;
++
++namespace AlFariq.Client.Core.Auth;
++
++/// <summary>Réponse d'un appel à Supabase Auth : une session, rien (réussi sans session) ou une erreur.</summary>
++public sealed record AuthCall(
++    AuthSession? Session = null, AuthError? Error = null, HttpStatusCode Status = default)
++{
++    public bool Succeeded => Error is null;
++}
++
++/// <summary>
++/// Appels HTTP à Supabase Auth (GoTrue). Aucune logique de session ici : voir <see cref="AccountService"/>.
++/// Les codes à usage unique envoyés par e-mail évitent les liens, qui s'ouvriraient dans le navigateur
++/// et non dans la PWA installée.
++/// </summary>
++public sealed class SupabaseAuthClient
++{
++    private readonly HttpClient _http;
++    private readonly AuthOptions _options;
++    private readonly TimeProvider _time;
++
++    public SupabaseAuthClient(HttpClient http, AuthOptions options, TimeProvider time)
++    {
++        _http = http;
++        _options = options;
++        _time = time;
++    }
++
++    public Task<AuthCall> SignUpAsync(string email, string password, CancellationToken ct = default) =>
++        SendAsync(HttpMethod.Post, "signup", Body(("email", email), ("password", password)), null, ct);
++
++    public Task<AuthCall> SignInWithPasswordAsync(string email, string password, CancellationToken ct = default) =>
++        SendAsync(
++            HttpMethod.Post, "token?grant_type=password", Body(("email", email), ("password", password)), null, ct);
++
++    /// <summary>Un jeton refusé (4xx) donne <see cref="AuthError.SessionExpired"/>, pas une panne de réseau.</summary>
++    public async Task<AuthCall> RefreshAsync(string refreshToken, CancellationToken ct = default)
++    {
++        var call = await SendAsync(
++            HttpMethod.Post, "token?grant_type=refresh_token", Body(("refresh_token", refreshToken)), null, ct);
++        return call.Error is AuthError.InvalidCredentials or AuthError.InvalidCode or AuthError.Unknown
++               && call.Status is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
++            ? new AuthCall(Error: AuthError.SessionExpired)
++            : call;
++    }
++
++    /// <summary>Envoie un code de connexion ; ne crée pas de compte.</summary>
++    public Task<AuthCall> SendCodeAsync(string email, CancellationToken ct = default) =>
++        SendAsync(
++            HttpMethod.Post,
++            "otp",
++            new Dictionary<string, object?> { ["email"] = email, ["create_user"] = false },
++            null,
++            ct);
++
++    /// <param name="type"><c>signup</c>, <c>email</c> (connexion) ou <c>recovery</c>.</param>
++    public Task<AuthCall> VerifyAsync(string type, string email, string code, CancellationToken ct = default) =>
++        SendAsync(HttpMethod.Post, "verify", Body(("type", type), ("email", email), ("token", code)), null, ct);
++
++    public Task<AuthCall> RecoverAsync(string email, CancellationToken ct = default) =>
++        SendAsync(HttpMethod.Post, "recover", Body(("email", email)), null, ct);
++
++    public Task<AuthCall> UpdatePasswordAsync(string accessToken, string password, CancellationToken ct = default) =>
++        SendAsync(HttpMethod.Put, "user", Body(("password", password)), accessToken, ct);
++
++    /// <summary>Termine seulement cette session (<c>scope=local</c>), pas celles des autres appareils.</summary>
++    public Task<AuthCall> SignOutAsync(string accessToken, CancellationToken ct = default) =>
++        SendAsync(HttpMethod.Post, "logout?scope=local", null, accessToken, ct);
++
++    // Dictionnaires plutôt que types anonymes : la réduction du code à la publication ne les altère pas.
++    private static Dictionary<string, object?> Body(params (string Key, string Value)[] fields) =>
++        fields.ToDictionary(field => field.Key, field => (object?)field.Value);
++
++    private async Task<AuthCall> SendAsync(
++        HttpMethod method, string path, object? body, string? bearer, CancellationToken ct)
++    {
++        if (!_options.IsConfigured)
++        {
++            return new AuthCall(Error: AuthError.NotConfigured);
++        }
++
++        try
++        {
++            using var request = new HttpRequestMessage(method, _options.Endpoint(path));
++            request.Headers.Add("apikey", _options.PublishableKey!.Trim());
++            if (bearer is not null)
++            {
++                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
++            }
++
++            if (body is not null)
++            {
++                request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
++            }
++
++            using var response = await _http.SendAsync(request, ct);
++            var text = await response.Content.ReadAsStringAsync(ct);
++            return response.IsSuccessStatusCode
++                ? new AuthCall(ParseSession(text), Status: response.StatusCode)
++                : new AuthCall(Error: MapError(response.StatusCode, text), Status: response.StatusCode);
++        }
++        catch (HttpRequestException)
++        {
++            return new AuthCall(Error: AuthError.Offline);
++        }
++        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
++        {
++            // Délai dépassé.
++            return new AuthCall(Error: AuthError.Offline);
++        }
++    }
++
++    private AuthSession? ParseSession(string text)
++    {
++        if (string.IsNullOrWhiteSpace(text))
++        {
++            return null;
++        }
++
++        try
++        {
++            using var document = JsonDocument.Parse(text);
++            var root = document.RootElement;
++            var accessToken = GetString(root, "access_token");
++            var refreshToken = GetString(root, "refresh_token");
++            if (string.IsNullOrEmpty(accessToken) || string.IsNullOrEmpty(refreshToken))
++            {
++                return null;
++            }
++
++            var user = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("user", out var u) ? u : default;
++            var lifetime = root.TryGetProperty("expires_in", out var inSeconds) && inSeconds.TryGetInt64(out var s)
++                ? s
++                : 3600;
++            var expiresAt = root.TryGetProperty("expires_at", out var at) && at.TryGetInt64(out var seconds)
++                ? DateTimeOffset.FromUnixTimeSeconds(seconds)
++                : _time.GetUtcNow().AddSeconds(lifetime);
++
++            return new AuthSession(
++                accessToken, refreshToken, expiresAt, GetString(user, "id") ?? string.Empty,
++                GetString(user, "email") ?? string.Empty);
++        }
++        catch (JsonException)
++        {
++            return null;
++        }
++    }
++
++    internal static AuthError MapError(HttpStatusCode status, string body)
++    {
++        string? code = null;
++        string? message = null;
++        try
++        {
++            using var document = JsonDocument.Parse(body);
++            var root = document.RootElement;
++            code = GetString(root, "error_code");
++            message = GetString(root, "msg") ?? GetString(root, "message") ?? GetString(root, "error_description");
++        }
++        catch (JsonException)
++        {
++            // Corps vide ou pas en JSON : on s'appuie sur le code HTTP.
++        }
++
++        var byCode = code switch
++        {
++            "invalid_credentials" => AuthError.InvalidCredentials,
++            "email_not_confirmed" => AuthError.EmailNotConfirmed,
++            "otp_expired" or "otp_invalid" => AuthError.InvalidCode,
++            "weak_password" => AuthError.WeakPassword,
++            "validation_failed" or "email_address_invalid" => AuthError.InvalidEmail,
++            "user_already_exists" or "email_exists" => AuthError.AccountExists,
++            "signup_disabled" or "otp_disabled" or "user_not_found" => AuthError.UnknownAccount,
++            "over_email_send_rate_limit" or "over_request_rate_limit" or "over_sms_send_rate_limit"
++                => AuthError.RateLimited,
++            "refresh_token_not_found" or "refresh_token_already_used" or "session_not_found" or "session_expired"
++                => AuthError.SessionExpired,
++            _ => (AuthError?)null,
++        };
++        if (byCode is not null)
++        {
++            return byCode.Value;
++        }
++
++        if (status == HttpStatusCode.TooManyRequests)
++        {
++            return AuthError.RateLimited;
++        }
++
++        return message switch
++        {
++            not null when message.Contains("Invalid login credentials", StringComparison.OrdinalIgnoreCase)
++                => AuthError.InvalidCredentials,
++            not null when message.Contains("not confirmed", StringComparison.OrdinalIgnoreCase)
++                => AuthError.EmailNotConfirmed,
++            not null when message.Contains("expired or is invalid", StringComparison.OrdinalIgnoreCase)
++                => AuthError.InvalidCode,
++            not null when message.Contains("already registered", StringComparison.OrdinalIgnoreCase)
++                => AuthError.AccountExists,
++            _ => AuthError.Unknown,
++        };
++    }
++
++    private static string? GetString(JsonElement element, string name) =>
++        element.ValueKind == JsonValueKind.Object
++        && element.TryGetProperty(name, out var value)
++        && value.ValueKind == JsonValueKind.String
++            ? value.GetString()
++            : null;
++}
+diff --git a/src/AlFariq.Client.Core/AuthDependencyInjection.cs b/src/AlFariq.Client.Core/AuthDependencyInjection.cs
+new file mode 100644
+index 0000000..d7d6257
+--- /dev/null
++++ b/src/AlFariq.Client.Core/AuthDependencyInjection.cs
+@@ -0,0 +1,29 @@
++using AlFariq.Application.Auth;
++using AlFariq.Client.Core.Auth;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.DependencyInjection.Extensions;
++
++namespace AlFariq.Client.Core;
++
++public static class AuthDependencyInjection
++{
++    /// <summary>
++    /// Enregistre le compte (US-021). Sans adresse ni clé Supabase, le compte est « non configuré » et l'interface
++    /// le masque : l'appli reste entièrement utilisable sans compte.
++    /// </summary>
++    public static IServiceCollection AddAlFariqAccount(this IServiceCollection services, AuthOptions options)
++    {
++        ArgumentNullException.ThrowIfNull(options);
++
++        services.TryAddSingleton(TimeProvider.System);
++        services.TryAddSingleton(options);
++        services.TryAddSingleton<ISessionStore, BrowserSessionStore>();
++        services.TryAddSingleton(sp => new SupabaseAuthClient(
++            new HttpClient { Timeout = TimeSpan.FromSeconds(20) },
++            sp.GetRequiredService<AuthOptions>(),
++            sp.GetRequiredService<TimeProvider>()));
++        services.TryAddSingleton<AccountService>();
++        services.TryAddSingleton<IAccountService>(sp => sp.GetRequiredService<AccountService>());
++        return services;
++    }
++}
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index def1104..f264332 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,27 @@
+ {
+   "entries": [
++    {
++      "version": "0.27.0",
++      "date": "2026-12-09",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Tu peux créer un compte et te connecter (adresse e-mail et mot de passe, ou code reçu par e-mail), et récupérer un mot de passe oublié. Le compte est facultatif : sans lui, l'appli fonctionne comme avant.",
++            "en": "You can create an account and sign in (email and password, or a code sent by email), and recover a forgotten password. An account is optional: without it, the app works as before.",
++            "ar": "يمكنك إنشاء حساب وتسجيل الدخول (بالبريد الإلكتروني وكلمة المرور، أو برمز يصلك عبر البريد)، واستعادة كلمة مرور منسية. الحساب اختياري: بدونه يعمل التطبيق كما كان."
++          }
++        },
++        {
++          "type": "added",
++          "text": {
++            "fr": "Une fois connecté, tu le restes, même sans réseau : la connexion se renouvelle toute seule.",
++            "en": "Once signed in, you stay signed in, even offline: the session renews itself.",
++            "ar": "بعد تسجيل الدخول تبقى متصلًا حتى دون شبكة: تتجدد الجلسة تلقائيًا."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.26.1",
+       "date": "2026-12-03",
+diff --git a/src/AlFariq.UI/Layout/MainLayout.razor b/src/AlFariq.UI/Layout/MainLayout.razor
+index c74b2ab..7e72553 100644
+--- a/src/AlFariq.UI/Layout/MainLayout.razor
++++ b/src/AlFariq.UI/Layout/MainLayout.razor
+@@ -1,8 +1,10 @@
+ @inherits LayoutComponentBase
++@implements IDisposable
+ @inject ConnectivityService Connectivity
+ @inject ThemeService Theme
+ @inject UpdateService Update
+ @inject AlFariq.Application.IStoragePersistence StoragePersistence
++@inject AlFariq.Application.Auth.IAccountService Account
+ 
+ <div class="app-shell">
+     <OfflineBanner />
+@@ -29,7 +31,21 @@
+         await Connectivity.InitializeAsync();
+         await Update.InitializeAsync();
+ 
++        // US-021 : relit la session gardée sur l'appareil ; au retour du réseau, renouvelle-la si besoin.
++        Connectivity.Changed += OnConnectivityChanged;
++        await Account.InitializeAsync();
++
+         // US-002 : demande au navigateur de ne pas effacer les données locales (sans effet s'il ne le propose pas).
+         await StoragePersistence.RequestAsync();
+     }
++
++    private void OnConnectivityChanged()
++    {
++        if (Connectivity.IsOnline)
++        {
++            _ = Account.RefreshIfNeededAsync();
++        }
++    }
++
++    public void Dispose() => Connectivity.Changed -= OnConnectivityChanged;
+ }
+diff --git a/src/AlFariq.UI/Pages/Account.razor b/src/AlFariq.UI/Pages/Account.razor
+new file mode 100644
+index 0000000..92b745d
+--- /dev/null
++++ b/src/AlFariq.UI/Pages/Account.razor
+@@ -0,0 +1,274 @@
++@page "/compte"
++@implements IDisposable
++@using AlFariq.Application.Auth
++@inject IStringLocalizer<Strings> L
++@inject IAccountService Account
++
++<PageTitle>@L["Account_Title"] · @L["App_Name"]</PageTitle>
++
++<section class="page">
++    <h1>@L["Account_Title"]</h1>
++
++    @if (!Account.IsConfigured)
++    {
++        <div class="card">
++            <p>@L["Account_Unavailable"]</p>
++        </div>
++    }
++    else if (Account.Session is { } session)
++    {
++        <div class="card">
++            <p><strong>@L["Account_SignedInAs", session.Email]</strong></p>
++            @if (_infoKey is not null)
++            {
++                <p role="status">@L[_infoKey]</p>
++            }
++            <p>@L["Account_SignedInHint"]</p>
++            <div class="actions">
++                <button type="button" class="button button--ghost" disabled="@_busy" @onclick="SignOutAsync">
++                    @L["Account_SignOut"]
++                </button>
++            </div>
++            <p class="hint">@L["Account_SignOutHint"]</p>
++        </div>
++    }
++    else
++    {
++        <form class="card" @onsubmit="SubmitAsync" @onsubmit:preventDefault novalidate>
++            <h2>@L[TitleKey]</h2>
++            <p>@L["Account_Optional"]</p>
++
++            @if (InCodeStep)
++            {
++                <p role="status">@L[SentKey, _email.Trim()]</p>
++            }
++
++            <div class="field">
++                <label for="account-email">@L["Account_Email"]</label>
++                <input id="account-email" type="email" dir="ltr" autocomplete="email" inputmode="email"
++                       enterkeyhint="next" readonly="@InCodeStep"
++                       aria-invalid="@(_errorKey is "Account_Error_InvalidEmail" ? "true" : "false")"
++                       @bind="_email" @bind:event="oninput" />
++            </div>
++
++            @if (_mode is Mode.SignIn or Mode.SignUp)
++            {
++                <div class="field">
++                    <label for="account-password">@L["Account_Password"]</label>
++                    <input id="account-password" type="password" dir="ltr" enterkeyhint="done"
++                           autocomplete="@(_mode == Mode.SignUp ? "new-password" : "current-password")"
++                           @bind="_password" @bind:event="oninput" />
++                    @if (_mode == Mode.SignUp)
++                    {
++                        <p class="hint">@L["Account_PasswordHint"]</p>
++                    }
++                </div>
++            }
++
++            @if (InCodeStep)
++            {
++                <div class="field">
++                    <label for="account-code">@L["Account_Code"]</label>
++                    <input id="account-code" type="text" dir="ltr" inputmode="numeric" autocomplete="one-time-code"
++                           maxlength="@(AuthInput.MaxCodeLength + 4)"
++                           enterkeyhint="@(_mode == Mode.ForgotReset ? "next" : "done")"
++                           @bind="_code" @bind:event="oninput" />
++                </div>
++            }
++
++            @if (_mode == Mode.ForgotReset)
++            {
++                <div class="field">
++                    <label for="account-new-password">@L["Account_NewPassword"]</label>
++                    <input id="account-new-password" type="password" dir="ltr" autocomplete="new-password"
++                           enterkeyhint="done" @bind="_newPassword" @bind:event="oninput" />
++                    <p class="hint">@L["Account_PasswordHint"]</p>
++                </div>
++            }
++
++            @if (_errorKey is not null)
++            {
++                <p class="field__error" role="alert">@L[_errorKey]</p>
++            }
++
++            <div class="actions">
++                <button type="submit" class="button" disabled="@_busy">
++                    @(_busy ? L["Account_Working"] : L[SubmitKey])
++                </button>
++            </div>
++
++            <div class="actions">
++                @foreach (var (target, key) in Links)
++                {
++                    <button type="button" @key="target" class="button button--small button--ghost" disabled="@_busy"
++                            @onclick="() => Go(target)">@L[key]</button>
++                }
++            </div>
++        </form>
++    }
++</section>
++
++@code {
++    private enum Mode { SignIn, SignUp, SignUpCode, LoginCode, LoginCodeVerify, Forgot, ForgotReset }
++
++    private Mode _mode = Mode.SignIn;
++    private string _email = string.Empty;
++    private string _password = string.Empty;
++    private string _newPassword = string.Empty;
++    private string _code = string.Empty;
++    private string? _errorKey;
++    private string? _infoKey;
++    private bool _busy;
++
++    private bool InCodeStep => _mode is Mode.SignUpCode or Mode.LoginCodeVerify or Mode.ForgotReset;
++
++    private string TitleKey => _mode switch
++    {
++        Mode.SignUp => "Account_SignUp",
++        Mode.SignUpCode => "Account_ConfirmCode",
++        Mode.LoginCode or Mode.LoginCodeVerify => "Account_UseCode",
++        Mode.Forgot => "Account_Forgot",
++        Mode.ForgotReset => "Account_ResetPassword",
++        _ => "Account_SignIn",
++    };
++
++    private string SubmitKey => _mode switch
++    {
++        Mode.SignUp => "Account_SignUp",
++        Mode.SignUpCode or Mode.LoginCodeVerify => "Account_ConfirmCode",
++        Mode.LoginCode or Mode.Forgot => "Account_SendCode",
++        Mode.ForgotReset => "Account_ResetPassword",
++        _ => "Account_SignIn",
++    };
++
++    private string SentKey => _mode == Mode.SignUpCode ? "Account_SignUpCodeSent" : "Account_CodeSent";
++
++    protected override void OnInitialized() => Account.Changed += OnChanged;
++
++    private void OnChanged() => InvokeAsync(StateHasChanged);
++
++    public void Dispose() => Account.Changed -= OnChanged;
++
++    private (Mode Target, string Key)[] Links => _mode switch
++    {
++        Mode.SignIn =>
++        [
++            (Mode.LoginCode, "Account_UseCode"),
++            (Mode.Forgot, "Account_Forgot"),
++            (Mode.SignUp, "Account_SignUp"),
++        ],
++        Mode.SignUp => [(Mode.SignIn, "Account_HaveAccount")],
++        Mode.SignUpCode => [(Mode.SignUp, "Account_Back")],
++        Mode.LoginCode => [(Mode.SignIn, "Account_UsePassword")],
++        Mode.LoginCodeVerify => [(Mode.LoginCode, "Account_Back")],
++        Mode.Forgot => [(Mode.SignIn, "Account_Back")],
++        _ => [(Mode.Forgot, "Account_Back")],
++    };
++
++    private void Go(Mode target)
++    {
++        _mode = target;
++        _errorKey = null;
++        _code = string.Empty;
++        _password = string.Empty;
++        _newPassword = string.Empty;
++    }
++
++    private async Task SubmitAsync()
++    {
++        if (_busy)
++        {
++            return;
++        }
++
++        _errorKey = null;
++        _infoKey = null;
++        var email = AuthInput.NormalizeEmail(_email);
++        if (!AuthInput.IsValidEmail(email))
++        {
++            _errorKey = "Account_Error_InvalidEmail";
++            return;
++        }
++
++        string? code = null;
++        if (InCodeStep && !AuthInput.TryNormalizeCode(_code, out code))
++        {
++            _errorKey = "Account_Error_CodeFormat";
++            return;
++        }
++
++        if (_mode == Mode.SignIn && _password.Length == 0)
++        {
++            _errorKey = "Account_Error_PasswordRequired";
++            return;
++        }
++
++        if (_mode == Mode.SignUp && !AuthInput.IsValidPassword(_password)
++            || _mode == Mode.ForgotReset && !AuthInput.IsValidPassword(_newPassword))
++        {
++            _errorKey = "Account_Error_PasswordTooShort";
++            return;
++        }
++
++        _busy = true;
++        try
++        {
++            var result = _mode switch
++            {
++                Mode.SignIn => await Account.SignInAsync(email, _password),
++                Mode.SignUp => await Account.SignUpAsync(email, _password),
++                Mode.SignUpCode => await Account.ConfirmSignUpAsync(email, code!),
++                Mode.LoginCode => await Account.RequestSignInCodeAsync(email),
++                Mode.LoginCodeVerify => await Account.SignInWithCodeAsync(email, code!),
++                Mode.Forgot => await Account.RequestPasswordResetAsync(email),
++                _ => await Account.ResetPasswordAsync(email, code!, _newPassword),
++            };
++
++            Apply(result);
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    private void Apply(AuthResult result)
++    {
++        if (result.Error is { } error)
++        {
++            _errorKey = AuthLabels.ErrorKey(error);
++            return;
++        }
++
++        if (result.CodeSent)
++        {
++            _mode = _mode switch
++            {
++                Mode.SignUp => Mode.SignUpCode,
++                Mode.LoginCode => Mode.LoginCodeVerify,
++                _ => Mode.ForgotReset,
++            };
++            _code = string.Empty;
++            return;
++        }
++
++        // Connecté : la page affiche maintenant la session (l'événement Changed redessine aussi).
++        _infoKey = _mode == Mode.ForgotReset ? "Account_ResetDone" : null;
++        _password = _newPassword = _code = string.Empty;
++        _mode = Mode.SignIn;
++    }
++
++    private async Task SignOutAsync()
++    {
++        _busy = true;
++        try
++        {
++            await Account.SignOutAsync();
++            _infoKey = null;
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++}
+diff --git a/src/AlFariq.UI/Pages/More.razor b/src/AlFariq.UI/Pages/More.razor
+index 0921503..1c9f108 100644
+--- a/src/AlFariq.UI/Pages/More.razor
++++ b/src/AlFariq.UI/Pages/More.razor
+@@ -1,5 +1,7 @@
+ @page "/plus"
++@implements IDisposable
+ @inject IStringLocalizer<Strings> L
++@inject AlFariq.Application.Auth.IAccountService Account
+ 
+ <PageTitle>@L["More_Title"] · @L["App_Name"]</PageTitle>
+ 
+@@ -12,6 +14,15 @@
+         <a class="button button--small button--ghost" href="profil">@L["Profile_Open"]</a>
+     </div>
+ 
++    @if (Account.IsConfigured)
++    {
++        <div class="card">
++            <h2>@L["Account_Title"]</h2>
++            <p>@(Account.Session is { } session ? L["Account_SignedInAs", session.Email] : L["Account_MoreHint"])</p>
++            <a class="button button--small button--ghost" href="compte">@L["Account_Open"]</a>
++        </div>
++    }
++
+     <div class="card">
+         <h2>@L["Backup_Title"]</h2>
+         <p>@L["Backup_MoreHint"]</p>
+@@ -41,3 +52,11 @@
+         <a class="button button--small button--ghost" href="nouveautes">@L["WhatsNew_See"]</a>
+     </div>
+ </section>
++
++@code {
++    protected override void OnInitialized() => Account.Changed += OnChanged;
++
++    private void OnChanged() => InvokeAsync(StateHasChanged);
++
++    public void Dispose() => Account.Changed -= OnChanged;
++}
+diff --git a/src/AlFariq.UI/Resources/AuthLabels.cs b/src/AlFariq.UI/Resources/AuthLabels.cs
+new file mode 100644
+index 0000000..5cc3e2f
+--- /dev/null
++++ b/src/AlFariq.UI/Resources/AuthLabels.cs
+@@ -0,0 +1,22 @@
++using AlFariq.Application.Auth;
++
++namespace AlFariq.UI.Resources;
++
++/// <summary>Clés de traduction des erreurs de compte.</summary>
++public static class AuthLabels
++{
++    public static string ErrorKey(AuthError error) => error switch
++    {
++        AuthError.NotConfigured => "Account_Error_NotConfigured",
++        AuthError.InvalidCredentials => "Account_Error_InvalidCredentials",
++        AuthError.EmailNotConfirmed => "Account_Error_EmailNotConfirmed",
++        AuthError.InvalidCode => "Account_Error_InvalidCode",
++        AuthError.WeakPassword => "Account_Error_WeakPassword",
++        AuthError.InvalidEmail => "Account_Error_InvalidEmail",
++        AuthError.AccountExists => "Account_Error_AccountExists",
++        AuthError.RateLimited => "Account_Error_RateLimited",
++        AuthError.Offline => "Account_Error_Offline",
++        AuthError.SessionExpired => "Account_Error_SessionExpired",
++        _ => "Account_Error_Unknown",
++    };
++}
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index 188a361..e11ec1e 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -578,4 +578,47 @@
+   <data name="Backup_ReminderRisk" xml:space="preserve"><value>إذا مسح المتصفح تخزينه فستضيع هذه البيانات.</value></data>
+   <data name="Backup_ReminderSave" xml:space="preserve"><value>نسخ احتياطي</value></data>
+   <data name="Backup_ReminderLater" xml:space="preserve"><value>لاحقًا</value></data>
++
++  <data name="Account_Title" xml:space="preserve"><value>الحساب</value></data>
++  <data name="Account_Open" xml:space="preserve"><value>فتح</value></data>
++  <data name="Account_MoreHint" xml:space="preserve"><value>أنشئ حسابًا أو سجّل الدخول. تبقى بياناتك على هذا الجهاز، وستأتي مزامنتها لاحقًا.</value></data>
++  <data name="Account_Optional" xml:space="preserve"><value>الحساب اختياري: يمكنك استخدام AlFariq دون تسجيل الدخول.</value></data>
++  <data name="Account_Unavailable" xml:space="preserve"><value>الحسابات غير متاحة في هذا الإصدار.</value></data>
++  <data name="Account_SignedInAs" xml:space="preserve"><value>تم تسجيل الدخول: {0}</value></data>
++  <data name="Account_SignedInHint" xml:space="preserve"><value>تبقى متصلًا بحسابك حتى دون شبكة. يبقى لاعبوك ومبارياتك على هذا الجهاز، وستأتي مزامنتها لاحقًا.</value></data>
++  <data name="Account_SignOut" xml:space="preserve"><value>تسجيل الخروج</value></data>
++  <data name="Account_SignOutHint" xml:space="preserve"><value>تسجيل الخروج لا يحذف أي بيانات من هذا الجهاز.</value></data>
++  <data name="Account_Email" xml:space="preserve"><value>البريد الإلكتروني</value></data>
++  <data name="Account_Password" xml:space="preserve"><value>كلمة المرور</value></data>
++  <data name="Account_NewPassword" xml:space="preserve"><value>كلمة المرور الجديدة</value></data>
++  <data name="Account_PasswordHint" xml:space="preserve"><value>8 أحرف على الأقل.</value></data>
++  <data name="Account_Code" xml:space="preserve"><value>الرمز المستلم عبر البريد</value></data>
++  <data name="Account_SignIn" xml:space="preserve"><value>تسجيل الدخول</value></data>
++  <data name="Account_SignUp" xml:space="preserve"><value>إنشاء حساب</value></data>
++  <data name="Account_SendCode" xml:space="preserve"><value>إرسال الرمز</value></data>
++  <data name="Account_ConfirmCode" xml:space="preserve"><value>تأكيد الرمز</value></data>
++  <data name="Account_ResetPassword" xml:space="preserve"><value>تغيير كلمة المرور</value></data>
++  <data name="Account_UseCode" xml:space="preserve"><value>الحصول على رمز عبر البريد</value></data>
++  <data name="Account_UsePassword" xml:space="preserve"><value>استخدام كلمة المرور</value></data>
++  <data name="Account_Forgot" xml:space="preserve"><value>نسيت كلمة المرور</value></data>
++  <data name="Account_HaveAccount" xml:space="preserve"><value>لدي حساب بالفعل</value></data>
++  <data name="Account_Back" xml:space="preserve"><value>رجوع</value></data>
++  <data name="Account_Working" xml:space="preserve"><value>لحظة…</value></data>
++  <data name="Account_SignUpCodeSent" xml:space="preserve"><value>تم إرسال رمز التأكيد إلى {0}. إذا كان لديك حساب بالفعل، فسجّل الدخول بدلًا من ذلك.</value></data>
++  <data name="Account_CodeSent" xml:space="preserve"><value>إذا كان هناك حساب للعنوان {0}، فقد أُرسل رمز للتو. تحقق أيضًا من البريد غير الهام.</value></data>
++  <data name="Account_ResetDone" xml:space="preserve"><value>تم تغيير كلمة المرور: أنت متصل الآن.</value></data>
++  <data name="Account_Error_NotConfigured" xml:space="preserve"><value>الحسابات غير متاحة في هذا الإصدار.</value></data>
++  <data name="Account_Error_InvalidCredentials" xml:space="preserve"><value>البريد الإلكتروني أو كلمة المرور غير صحيحة.</value></data>
++  <data name="Account_Error_EmailNotConfirmed" xml:space="preserve"><value>أكّد عنوانك أولًا بالرمز المرسل إلى بريدك.</value></data>
++  <data name="Account_Error_InvalidCode" xml:space="preserve"><value>الرمز غير صالح أو منتهي. اطلب رمزًا جديدًا.</value></data>
++  <data name="Account_Error_WeakPassword" xml:space="preserve"><value>كلمة المرور مرفوضة: اختر كلمة أطول أو أكثر تنوعًا.</value></data>
++  <data name="Account_Error_InvalidEmail" xml:space="preserve"><value>عنوان البريد الإلكتروني غير صالح.</value></data>
++  <data name="Account_Error_AccountExists" xml:space="preserve"><value>يوجد حساب بهذا العنوان بالفعل: سجّل الدخول.</value></data>
++  <data name="Account_Error_RateLimited" xml:space="preserve"><value>طلبات كثيرة جدًا. أعد المحاولة بعد بضع دقائق.</value></data>
++  <data name="Account_Error_Offline" xml:space="preserve"><value>لا يوجد اتصال: أعد المحاولة عند الاتصال بالإنترنت.</value></data>
++  <data name="Account_Error_SessionExpired" xml:space="preserve"><value>انتهت جلستك. سجّل الدخول من جديد.</value></data>
++  <data name="Account_Error_Unknown" xml:space="preserve"><value>حدث خطأ. أعد المحاولة.</value></data>
++  <data name="Account_Error_PasswordTooShort" xml:space="preserve"><value>يجب أن تحتوي كلمة المرور على 8 أحرف على الأقل.</value></data>
++  <data name="Account_Error_PasswordRequired" xml:space="preserve"><value>أدخل كلمة المرور.</value></data>
++  <data name="Account_Error_CodeFormat" xml:space="preserve"><value>يتكون الرمز من أرقام فقط (من 6 إلى 10).</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index 1590664..06806ae 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -578,4 +578,47 @@
+   <data name="Backup_ReminderRisk" xml:space="preserve"><value>If the browser clears its storage, this data will be lost.</value></data>
+   <data name="Backup_ReminderSave" xml:space="preserve"><value>Back up</value></data>
+   <data name="Backup_ReminderLater" xml:space="preserve"><value>Later</value></data>
++
++  <data name="Account_Title" xml:space="preserve"><value>Account</value></data>
++  <data name="Account_Open" xml:space="preserve"><value>Open</value></data>
++  <data name="Account_MoreHint" xml:space="preserve"><value>Create an account or sign in. Your data stays on this device; syncing it will come later.</value></data>
++  <data name="Account_Optional" xml:space="preserve"><value>An account is optional: you can use AlFariq without signing in.</value></data>
++  <data name="Account_Unavailable" xml:space="preserve"><value>Accounts are not available in this version.</value></data>
++  <data name="Account_SignedInAs" xml:space="preserve"><value>Signed in: {0}</value></data>
++  <data name="Account_SignedInHint" xml:space="preserve"><value>You stay signed in, even offline. Your players and matches stay on this device; syncing them will come later.</value></data>
++  <data name="Account_SignOut" xml:space="preserve"><value>Sign out</value></data>
++  <data name="Account_SignOutHint" xml:space="preserve"><value>Signing out does not delete any data on this device.</value></data>
++  <data name="Account_Email" xml:space="preserve"><value>Email address</value></data>
++  <data name="Account_Password" xml:space="preserve"><value>Password</value></data>
++  <data name="Account_NewPassword" xml:space="preserve"><value>New password</value></data>
++  <data name="Account_PasswordHint" xml:space="preserve"><value>At least 8 characters.</value></data>
++  <data name="Account_Code" xml:space="preserve"><value>Code received by email</value></data>
++  <data name="Account_SignIn" xml:space="preserve"><value>Sign in</value></data>
++  <data name="Account_SignUp" xml:space="preserve"><value>Create an account</value></data>
++  <data name="Account_SendCode" xml:space="preserve"><value>Send the code</value></data>
++  <data name="Account_ConfirmCode" xml:space="preserve"><value>Confirm the code</value></data>
++  <data name="Account_ResetPassword" xml:space="preserve"><value>Change the password</value></data>
++  <data name="Account_UseCode" xml:space="preserve"><value>Get a code by email</value></data>
++  <data name="Account_UsePassword" xml:space="preserve"><value>Use my password</value></data>
++  <data name="Account_Forgot" xml:space="preserve"><value>Forgot password</value></data>
++  <data name="Account_HaveAccount" xml:space="preserve"><value>I already have an account</value></data>
++  <data name="Account_Back" xml:space="preserve"><value>Back</value></data>
++  <data name="Account_Working" xml:space="preserve"><value>One moment…</value></data>
++  <data name="Account_SignUpCodeSent" xml:space="preserve"><value>A confirmation code was sent to {0}. If you already have an account, sign in instead.</value></data>
++  <data name="Account_CodeSent" xml:space="preserve"><value>If an account exists for {0}, a code was just sent. Check your spam folder too.</value></data>
++  <data name="Account_ResetDone" xml:space="preserve"><value>Password changed: you are signed in.</value></data>
++  <data name="Account_Error_NotConfigured" xml:space="preserve"><value>Accounts are not available in this version.</value></data>
++  <data name="Account_Error_InvalidCredentials" xml:space="preserve"><value>Incorrect email or password.</value></data>
++  <data name="Account_Error_EmailNotConfirmed" xml:space="preserve"><value>Confirm your address first with the code sent by email.</value></data>
++  <data name="Account_Error_InvalidCode" xml:space="preserve"><value>Invalid or expired code. Request a new one.</value></data>
++  <data name="Account_Error_WeakPassword" xml:space="preserve"><value>Password refused: choose a longer or more varied one.</value></data>
++  <data name="Account_Error_InvalidEmail" xml:space="preserve"><value>Invalid email address.</value></data>
++  <data name="Account_Error_AccountExists" xml:space="preserve"><value>An account already exists for this address: sign in.</value></data>
++  <data name="Account_Error_RateLimited" xml:space="preserve"><value>Too many requests. Try again in a few minutes.</value></data>
++  <data name="Account_Error_Offline" xml:space="preserve"><value>No connection: try again when you are online.</value></data>
++  <data name="Account_Error_SessionExpired" xml:space="preserve"><value>Your session has expired. Sign in again.</value></data>
++  <data name="Account_Error_Unknown" xml:space="preserve"><value>Something went wrong. Try again.</value></data>
++  <data name="Account_Error_PasswordTooShort" xml:space="preserve"><value>The password must have at least 8 characters.</value></data>
++  <data name="Account_Error_PasswordRequired" xml:space="preserve"><value>Enter your password.</value></data>
++  <data name="Account_Error_CodeFormat" xml:space="preserve"><value>The code contains only digits (6 to 10).</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index 4f3d444..a4097f4 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -598,4 +598,47 @@
+   <data name="Backup_ReminderRisk" xml:space="preserve"><value>Si le navigateur efface son stockage, ces données seront perdues.</value></data>
+   <data name="Backup_ReminderSave" xml:space="preserve"><value>Sauvegarder</value></data>
+   <data name="Backup_ReminderLater" xml:space="preserve"><value>Plus tard</value></data>
++
++  <data name="Account_Title" xml:space="preserve"><value>Compte</value></data>
++  <data name="Account_Open" xml:space="preserve"><value>Ouvrir</value></data>
++  <data name="Account_MoreHint" xml:space="preserve"><value>Crée un compte ou connecte-toi. Tes données restent sur cet appareil ; leur synchronisation arrivera plus tard.</value></data>
++  <data name="Account_Optional" xml:space="preserve"><value>Le compte est facultatif : tu peux utiliser AlFariq sans te connecter.</value></data>
++  <data name="Account_Unavailable" xml:space="preserve"><value>Les comptes ne sont pas disponibles dans cette version.</value></data>
++  <data name="Account_SignedInAs" xml:space="preserve"><value>Connecté : {0}</value></data>
++  <data name="Account_SignedInHint" xml:space="preserve"><value>Tu restes connecté, même sans réseau. Tes joueurs et tes matchs restent sur cet appareil ; leur synchronisation arrivera plus tard.</value></data>
++  <data name="Account_SignOut" xml:space="preserve"><value>Se déconnecter</value></data>
++  <data name="Account_SignOutHint" xml:space="preserve"><value>Se déconnecter ne supprime aucune donnée de cet appareil.</value></data>
++  <data name="Account_Email" xml:space="preserve"><value>Adresse e-mail</value></data>
++  <data name="Account_Password" xml:space="preserve"><value>Mot de passe</value></data>
++  <data name="Account_NewPassword" xml:space="preserve"><value>Nouveau mot de passe</value></data>
++  <data name="Account_PasswordHint" xml:space="preserve"><value>8 caractères au moins.</value></data>
++  <data name="Account_Code" xml:space="preserve"><value>Code reçu par e-mail</value></data>
++  <data name="Account_SignIn" xml:space="preserve"><value>Se connecter</value></data>
++  <data name="Account_SignUp" xml:space="preserve"><value>Créer un compte</value></data>
++  <data name="Account_SendCode" xml:space="preserve"><value>Envoyer le code</value></data>
++  <data name="Account_ConfirmCode" xml:space="preserve"><value>Valider le code</value></data>
++  <data name="Account_ResetPassword" xml:space="preserve"><value>Changer le mot de passe</value></data>
++  <data name="Account_UseCode" xml:space="preserve"><value>Recevoir un code par e-mail</value></data>
++  <data name="Account_UsePassword" xml:space="preserve"><value>Utiliser mon mot de passe</value></data>
++  <data name="Account_Forgot" xml:space="preserve"><value>Mot de passe oublié</value></data>
++  <data name="Account_HaveAccount" xml:space="preserve"><value>J'ai déjà un compte</value></data>
++  <data name="Account_Back" xml:space="preserve"><value>Retour</value></data>
++  <data name="Account_Working" xml:space="preserve"><value>Un instant…</value></data>
++  <data name="Account_SignUpCodeSent" xml:space="preserve"><value>Un code de confirmation a été envoyé à {0}. Si tu as déjà un compte, connecte-toi plutôt.</value></data>
++  <data name="Account_CodeSent" xml:space="preserve"><value>Si un compte existe pour {0}, un code vient d'être envoyé. Vérifie aussi tes courriers indésirables.</value></data>
++  <data name="Account_ResetDone" xml:space="preserve"><value>Mot de passe changé : tu es connecté.</value></data>
++  <data name="Account_Error_NotConfigured" xml:space="preserve"><value>Les comptes ne sont pas disponibles dans cette version.</value></data>
++  <data name="Account_Error_InvalidCredentials" xml:space="preserve"><value>E-mail ou mot de passe incorrect.</value></data>
++  <data name="Account_Error_EmailNotConfirmed" xml:space="preserve"><value>Confirme d'abord ton adresse avec le code reçu par e-mail.</value></data>
++  <data name="Account_Error_InvalidCode" xml:space="preserve"><value>Code invalide ou expiré. Demande-en un nouveau.</value></data>
++  <data name="Account_Error_WeakPassword" xml:space="preserve"><value>Mot de passe refusé : choisis-en un plus long ou plus varié.</value></data>
++  <data name="Account_Error_InvalidEmail" xml:space="preserve"><value>Adresse e-mail invalide.</value></data>
++  <data name="Account_Error_AccountExists" xml:space="preserve"><value>Un compte existe déjà avec cette adresse : connecte-toi.</value></data>
++  <data name="Account_Error_RateLimited" xml:space="preserve"><value>Trop de demandes. Réessaie dans quelques minutes.</value></data>
++  <data name="Account_Error_Offline" xml:space="preserve"><value>Pas de connexion : réessaie quand tu es en ligne.</value></data>
++  <data name="Account_Error_SessionExpired" xml:space="preserve"><value>Ta session a expiré. Connecte-toi de nouveau.</value></data>
++  <data name="Account_Error_Unknown" xml:space="preserve"><value>Une erreur est survenue. Réessaie.</value></data>
++  <data name="Account_Error_PasswordTooShort" xml:space="preserve"><value>Le mot de passe doit contenir au moins 8 caractères.</value></data>
++  <data name="Account_Error_PasswordRequired" xml:space="preserve"><value>Saisis ton mot de passe.</value></data>
++  <data name="Account_Error_CodeFormat" xml:space="preserve"><value>Le code contient uniquement des chiffres (6 à 10).</value></data>
+ </root>
+diff --git a/src/AlFariq.Web/Program.cs b/src/AlFariq.Web/Program.cs
+index 4e57bd0..0d5b60a 100644
+--- a/src/AlFariq.Web/Program.cs
++++ b/src/AlFariq.Web/Program.cs
+@@ -1,6 +1,7 @@
+ using System.Globalization;
+ using AlFariq.Application;
+ using AlFariq.Client.Core;
++using AlFariq.Client.Core.Auth;
+ using AlFariq.Client.Core.Storage;
+ using AlFariq.Domain;
+ using AlFariq.UI;
+@@ -17,6 +18,12 @@ builder.RootComponents.Add<HeadOutlet>("head::after");
+ builder.Services
+     .AddAlFariqApplication()
+     .AddAlFariqClientCore()
++    .AddAlFariqAccount(new AuthOptions
++    {
++        // US-021 : adresse et clé publique du projet Supabase (wwwroot/appsettings.json, remplis au déploiement).
++        SupabaseUrl = builder.Configuration["Supabase:Url"],
++        PublishableKey = builder.Configuration["Supabase:PublishableKey"],
++    })
+     .AddLocalRepository<Profile>(LocalSchema.ProfilesStore)
+     .AddLocalRepository<Player>(LocalSchema.PlayersStore)
+     .AddLocalRepository<Match>(LocalSchema.MatchesStore)
+diff --git a/src/AlFariq.Web/wwwroot/appsettings.json b/src/AlFariq.Web/wwwroot/appsettings.json
+new file mode 100644
+index 0000000..b3e4ca8
+--- /dev/null
++++ b/src/AlFariq.Web/wwwroot/appsettings.json
+@@ -0,0 +1,6 @@
++{
++  "Supabase": {
++    "Url": "",
++    "PublishableKey": ""
++  }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/AccountServiceTests.cs b/tests/AlFariq.Client.Core.Tests/AccountServiceTests.cs
+new file mode 100644
+index 0000000..15dfd92
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/AccountServiceTests.cs
+@@ -0,0 +1,366 @@
++using System.Net;
++using System.Text.Json;
++using AlFariq.Application.Auth;
++using AlFariq.Client.Core.Auth;
++using AwesomeAssertions;
++
++namespace AlFariq.Client.Core.Tests;
++
++public sealed class AccountServiceTests : IDisposable
++{
++    private const string Url = "https://abc.supabase.co";
++
++    private readonly StubHttpHandler _handler = new();
++    private readonly InMemorySessionStore _store = new();
++    private readonly FakeClock _clock = new();
++    private readonly AuthOptions _options = new() { SupabaseUrl = Url, PublishableKey = "sb_publishable_test" };
++    private readonly AccountService _account;
++
++    public AccountServiceTests()
++    {
++        var client = new SupabaseAuthClient(new HttpClient(_handler), _options, _clock);
++        _account = new AccountService(client, _store, _options, _clock);
++    }
++
++    public void Dispose() => _account.Dispose();
++
++    private AuthSession SessionExpiringIn(
++        TimeSpan lifetime, string access = "access-old", string refresh = "refresh-old") =>
++        new(access, refresh, _clock.GetUtcNow().Add(lifetime), "user-1", "a@b.fr");
++
++    private void RespondWithSession(string access = "access-new", string refresh = "refresh-new") =>
++        _handler.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.OK,
++            StubHttpHandler.SessionJson(access, refresh, _clock.GetUtcNow().AddHours(1)));
++
++    [Fact]
++    public async Task SignIn_keeps_the_session_on_the_device_and_tells_the_screens()
++    {
++        // Arrange
++        RespondWithSession();
++        var changes = 0;
++        _account.Changed += () => changes++;
++
++        // Act
++        var result = await _account.SignInAsync("  Ali@Example.com ", "motdepasse1");
++
++        // Assert
++        result.Succeeded.Should().BeTrue();
++        _account.Session!.AccessToken.Should().Be("access-new");
++        _account.IsSignedIn.Should().BeTrue();
++        _store.Saved.Should().Be(_account.Session);
++        changes.Should().Be(1);
++        using var body = JsonDocument.Parse(_handler.Requests.Single().Body!);
++        body.RootElement.GetProperty("email").GetString().Should().Be("ali@example.com");
++    }
++
++    [Fact]
++    public async Task SignIn_with_a_wrong_password_stores_nothing()
++    {
++        // Arrange
++        _handler.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.BadRequest, """{"error_code":"invalid_credentials"}""");
++
++        // Act
++        var result = await _account.SignInAsync("a@b.fr", "mauvais");
++
++        // Assert
++        result.Error.Should().Be(AuthError.InvalidCredentials);
++        _account.Session.Should().BeNull();
++        _store.Saved.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task SignUp_waits_for_the_emailed_code_before_signing_in()
++    {
++        // Arrange
++        _handler.Respond = _ => StubHttpHandler.Json(HttpStatusCode.OK, """{"id":"u1","email":"a@b.fr"}""");
++
++        // Act
++        var result = await _account.SignUpAsync("a@b.fr", "motdepasse1");
++
++        // Assert
++        result.Should().Be(AuthResult.Sent);
++        _account.Session.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task ConfirmSignUp_with_the_code_signs_the_user_in()
++    {
++        // Arrange
++        RespondWithSession();
++
++        // Act
++        var result = await _account.ConfirmSignUpAsync("a@b.fr", "123456");
++
++        // Assert
++        result.Should().Be(AuthResult.SignedIn);
++        using var body = JsonDocument.Parse(_handler.Requests.Single().Body!);
++        body.RootElement.GetProperty("type").GetString().Should().Be("signup");
++        _account.Session.Should().NotBeNull();
++    }
++
++    [Fact]
++    public async Task SignInWithCode_verifies_an_email_code()
++    {
++        // Arrange
++        RespondWithSession();
++
++        // Act
++        var result = await _account.SignInWithCodeAsync("a@b.fr", "654321");
++
++        // Assert
++        result.Should().Be(AuthResult.SignedIn);
++        using var body = JsonDocument.Parse(_handler.Requests.Single().Body!);
++        body.RootElement.GetProperty("type").GetString().Should().Be("email");
++    }
++
++    [Fact]
++    public async Task A_wrong_code_does_not_sign_in()
++    {
++        // Arrange
++        _handler.Respond = _ => StubHttpHandler.Json(HttpStatusCode.Forbidden, """{"error_code":"otp_expired"}""");
++
++        // Act
++        var result = await _account.SignInWithCodeAsync("a@b.fr", "000000");
++
++        // Assert
++        result.Error.Should().Be(AuthError.InvalidCode);
++        _account.Session.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task RequestSignInCode_does_not_reveal_which_addresses_have_an_account()
++    {
++        // Arrange
++        _handler.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.UnprocessableEntity, """{"error_code":"otp_disabled"}""");
++
++        // Act
++        var result = await _account.RequestSignInCodeAsync("inconnu@b.fr");
++
++        // Assert
++        result.Should().Be(AuthResult.Sent);
++    }
++
++    [Fact]
++    public async Task RequestSignInCode_reports_the_email_rate_limit()
++    {
++        // Arrange
++        _handler.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.TooManyRequests, """{"error_code":"over_email_send_rate_limit"}""");
++
++        // Act
++        var result = await _account.RequestSignInCodeAsync("a@b.fr");
++
++        // Assert
++        result.Error.Should().Be(AuthError.RateLimited);
++    }
++
++    [Fact]
++    public async Task ResetPassword_checks_the_code_then_changes_the_password_with_the_recovery_session()
++    {
++        // Arrange
++        _handler.Respond = request => request.Method == HttpMethod.Put
++            ? StubHttpHandler.Json(HttpStatusCode.OK, "{}")
++            : StubHttpHandler.Json(
++                HttpStatusCode.OK,
++                StubHttpHandler.SessionJson("access-recovery", "refresh-recovery", _clock.GetUtcNow().AddHours(1)));
++
++        // Act
++        var result = await _account.ResetPasswordAsync("a@b.fr", "123456", "nouveaumdp1");
++
++        // Assert
++        result.Should().Be(AuthResult.SignedIn);
++        _handler.Requests.Should().HaveCount(2);
++        _handler.Requests[0].Uri.AbsolutePath.Should().Be("/auth/v1/verify");
++        _handler.Requests[1].Method.Should().Be(HttpMethod.Put);
++        _handler.Requests[1].Bearer.Should().Be("access-recovery");
++        using var body = JsonDocument.Parse(_handler.Requests[1].Body!);
++        body.RootElement.GetProperty("password").GetString().Should().Be("nouveaumdp1");
++        _account.Session!.AccessToken.Should().Be("access-recovery");
++    }
++
++    [Fact]
++    public async Task ResetPassword_with_a_refused_password_does_not_leave_a_session_open()
++    {
++        // Arrange
++        _handler.Respond = request => request.Method == HttpMethod.Put
++            ? StubHttpHandler.Json(HttpStatusCode.UnprocessableEntity, """{"error_code":"weak_password"}""")
++            : StubHttpHandler.Json(
++                HttpStatusCode.OK,
++                StubHttpHandler.SessionJson("access-recovery", "refresh-recovery", _clock.GetUtcNow().AddHours(1)));
++
++        // Act
++        var result = await _account.ResetPasswordAsync("a@b.fr", "123456", "motdepasse1");
++
++        // Assert
++        result.Error.Should().Be(AuthError.WeakPassword);
++        _account.Session.Should().BeNull();
++        _store.Saved.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task Initialize_restores_a_fresh_session_without_any_network_call()
++    {
++        // Arrange
++        _store.Saved = SessionExpiringIn(TimeSpan.FromMinutes(40));
++
++        // Act
++        await _account.InitializeAsync();
++
++        // Assert
++        _account.Session.Should().Be(_store.Saved);
++        _handler.Requests.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task Initialize_renews_a_session_that_is_about_to_expire()
++    {
++        // Arrange
++        _store.Saved = SessionExpiringIn(TimeSpan.FromMinutes(2));
++        RespondWithSession("access-renewed", "refresh-renewed");
++
++        // Act
++        await _account.InitializeAsync();
++
++        // Assert
++        _account.Session!.AccessToken.Should().Be("access-renewed");
++        _store.Saved!.RefreshToken.Should().Be("refresh-renewed");
++        using var body = JsonDocument.Parse(_handler.Requests.Single().Body!);
++        body.RootElement.GetProperty("refresh_token").GetString().Should().Be("refresh-old");
++    }
++
++    [Fact]
++    public async Task Offline_the_user_stays_signed_in_even_when_the_access_token_has_expired()
++    {
++        // Arrange
++        _store.Saved = SessionExpiringIn(TimeSpan.FromMinutes(-30));
++        _handler.Fail();
++
++        // Act
++        await _account.InitializeAsync();
++        var token = await _account.GetAccessTokenAsync();
++
++        // Assert
++        _account.IsSignedIn.Should().BeTrue();
++        _store.Saved.Should().NotBeNull();
++        token.Should().BeNull("un jeton expiré ne doit pas être envoyé à l'API");
++    }
++
++    [Fact]
++    public async Task A_server_error_during_renewal_keeps_the_session()
++    {
++        // Arrange
++        _store.Saved = SessionExpiringIn(TimeSpan.FromMinutes(1));
++        _handler.Respond = _ => StubHttpHandler.Json(HttpStatusCode.ServiceUnavailable, "");
++
++        // Act
++        await _account.InitializeAsync();
++
++        // Assert
++        _account.IsSignedIn.Should().BeTrue();
++    }
++
++    [Fact]
++    public async Task A_refused_refresh_token_signs_the_user_out_and_clears_the_device()
++    {
++        // Arrange
++        _store.Saved = SessionExpiringIn(TimeSpan.FromMinutes(1));
++        _handler.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.BadRequest, """{"error_code":"refresh_token_not_found"}""");
++
++        // Act
++        await _account.InitializeAsync();
++
++        // Assert
++        _account.Session.Should().BeNull();
++        _store.Saved.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task Simultaneous_renewals_send_a_single_request()
++    {
++        // Arrange
++        _store.Saved = SessionExpiringIn(TimeSpan.FromMinutes(1));
++        await _account.InitializeAsync();
++        _handler.Requests.Clear();
++        RespondWithSession();
++
++        // Act
++        await Task.WhenAll(
++            _account.RefreshIfNeededAsync(),
++            _account.RefreshIfNeededAsync(),
++            _account.GetAccessTokenAsync());
++
++        // Assert
++        _handler.Requests.Should().HaveCount(1);
++    }
++
++    [Fact]
++    public async Task GetAccessToken_gives_the_current_token_when_it_is_still_valid()
++    {
++        // Arrange
++        _store.Saved = SessionExpiringIn(TimeSpan.FromMinutes(30), access: "access-ok");
++        await _account.InitializeAsync();
++
++        // Act
++        var token = await _account.GetAccessTokenAsync();
++
++        // Assert
++        token.Should().Be("access-ok");
++    }
++
++    [Fact]
++    public async Task SignOut_works_without_network_and_leaves_local_data_alone()
++    {
++        // Arrange
++        _store.Saved = SessionExpiringIn(TimeSpan.FromMinutes(30));
++        await _account.InitializeAsync();
++        _handler.Fail();
++
++        // Act
++        await _account.SignOutAsync();
++
++        // Assert
++        _account.Session.Should().BeNull();
++        _store.Saved.Should().BeNull();
++        _store.ClearCount.Should().Be(1);
++    }
++
++    [Fact]
++    public async Task SignOut_also_ends_the_session_on_the_server_for_this_device_only()
++    {
++        // Arrange
++        _store.Saved = SessionExpiringIn(TimeSpan.FromMinutes(30), access: "access-ok");
++        await _account.InitializeAsync();
++
++        // Act
++        await _account.SignOutAsync();
++
++        // Assert
++        var request = _handler.Requests.Single();
++        request.Uri.ToString().Should().Be($"{Url}/auth/v1/logout?scope=local");
++        request.Bearer.Should().Be("access-ok");
++    }
++
++    [Fact]
++    public async Task Without_configuration_the_account_does_nothing_and_the_app_stays_usable()
++    {
++        // Arrange
++        var options = new AuthOptions();
++        var client = new SupabaseAuthClient(new HttpClient(_handler), options, _clock);
++        using var account = new AccountService(client, _store, options, _clock);
++        _store.Saved = SessionExpiringIn(TimeSpan.FromMinutes(30));
++
++        // Act
++        await account.InitializeAsync();
++        var result = await account.SignInAsync("a@b.fr", "motdepasse1");
++
++        // Assert
++        account.IsConfigured.Should().BeFalse();
++        account.Session.Should().BeNull();
++        result.Error.Should().Be(AuthError.NotConfigured);
++        _handler.Requests.Should().BeEmpty();
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/AuthInputTests.cs b/tests/AlFariq.Client.Core.Tests/AuthInputTests.cs
+new file mode 100644
+index 0000000..35592a9
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/AuthInputTests.cs
+@@ -0,0 +1,75 @@
++using AlFariq.Application.Auth;
++using AwesomeAssertions;
++
++namespace AlFariq.Client.Core.Tests;
++
++public class AuthInputTests
++{
++    [Theory]
++    [InlineData("  Ali@Example.COM ", "ali@example.com")]
++    [InlineData(null, "")]
++    public void NormalizeEmail_trims_and_lowercases(string? input, string expected)
++    {
++        // Arrange
++        // Act
++        var result = AuthInput.NormalizeEmail(input);
++
++        // Assert
++        result.Should().Be(expected);
++    }
++
++    [Theory]
++    [InlineData("ali@example.com", true)]
++    [InlineData(" ali@example.com ", true)]
++    [InlineData("ali.b+sport@mail.example.fr", true)]
++    [InlineData("ali@example", false)]
++    [InlineData("ali example@mail.com", false)]
++    [InlineData("@example.com", false)]
++    [InlineData("", false)]
++    [InlineData(null, false)]
++    public void IsValidEmail_accepts_only_plausible_addresses(string? email, bool expected)
++    {
++        // Arrange
++        // Act
++        var result = AuthInput.IsValidEmail(email);
++
++        // Assert
++        result.Should().Be(expected);
++    }
++
++    [Theory]
++    [InlineData("12345678", true)]
++    [InlineData("1234567", false)]
++    [InlineData("", false)]
++    [InlineData(null, false)]
++    public void IsValidPassword_requires_eight_characters(string? password, bool expected)
++    {
++        // Arrange
++        // Act
++        var result = AuthInput.IsValidPassword(password);
++
++        // Assert
++        result.Should().Be(expected);
++    }
++
++    [Theory]
++    [InlineData("123456", true, "123456")]
++    [InlineData(" 123 456 ", true, "123456")]
++    [InlineData("1234567890", true, "1234567890")]
++    [InlineData("12345", false, "12345")]
++    [InlineData("12345678901", false, "12345678901")]
++    [InlineData("12a456", false, "12a456")]
++    [InlineData("", false, "")]
++    [InlineData(null, false, "")]
++    public void TryNormalizeCode_accepts_six_to_ten_digits_and_ignores_spaces(
++        string? input, bool expectedValid, string expectedCode)
++    {
++        // Arrange
++        // Act
++        var valid = AuthInput.TryNormalizeCode(input, out var code);
++
++        // Assert
++        valid.Should().Be(expectedValid);
++        code.Should().Be(expectedCode);
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/AuthOptionsTests.cs b/tests/AlFariq.Client.Core.Tests/AuthOptionsTests.cs
+new file mode 100644
+index 0000000..1342ea6
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/AuthOptionsTests.cs
+@@ -0,0 +1,58 @@
++using AlFariq.Client.Core.Auth;
++using AwesomeAssertions;
++
++namespace AlFariq.Client.Core.Tests;
++
++public class AuthOptionsTests
++{
++    [Theory]
++    [InlineData("https://abc.supabase.co", "sb_publishable_x", true)]
++    [InlineData("  https://abc.supabase.co/  ", "sb_publishable_x", true)]
++    [InlineData("http://localhost:54321", "key", true)]
++    [InlineData("", "key", false)]
++    [InlineData(null, "key", false)]
++    [InlineData("abc.supabase.co", "key", false)]
++    [InlineData("ftp://abc.supabase.co", "key", false)]
++    [InlineData("https://abc.supabase.co", "", false)]
++    [InlineData("https://abc.supabase.co", null, false)]
++    public void IsConfigured_needs_a_valid_http_address_and_a_key(string? url, string? key, bool expected)
++    {
++        // Arrange
++        var options = new AuthOptions { SupabaseUrl = url, PublishableKey = key };
++
++        // Act
++        var configured = options.IsConfigured;
++
++        // Assert
++        configured.Should().Be(expected);
++    }
++
++    [Theory]
++    [InlineData("https://abc.supabase.co", "https://abc.supabase.co/auth/v1/signup")]
++    [InlineData("https://abc.supabase.co/", "https://abc.supabase.co/auth/v1/signup")]
++    [InlineData("https://abc.supabase.co/rest/v1", "https://abc.supabase.co/auth/v1/signup")]
++    public void Endpoint_is_built_from_the_project_address(string url, string expected)
++    {
++        // Arrange
++        var options = new AuthOptions { SupabaseUrl = url, PublishableKey = "key" };
++
++        // Act
++        var endpoint = options.Endpoint("signup");
++
++        // Assert
++        endpoint.ToString().Should().Be(expected);
++    }
++
++    [Fact]
++    public void Endpoint_fails_when_the_project_is_not_configured()
++    {
++        // Arrange
++        var options = new AuthOptions();
++
++        // Act
++        var act = () => options.Endpoint("signup");
++
++        // Assert
++        act.Should().Throw<InvalidOperationException>();
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/AuthTestSupport.cs b/tests/AlFariq.Client.Core.Tests/AuthTestSupport.cs
+new file mode 100644
+index 0000000..6a9b3e4
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/AuthTestSupport.cs
+@@ -0,0 +1,66 @@
++using System.Net;
++using System.Text;
++using AlFariq.Application.Auth;
++using AlFariq.Client.Core.Auth;
++
++namespace AlFariq.Client.Core.Tests;
++
++internal sealed record RecordedRequest(HttpMethod Method, Uri Uri, string? ApiKey, string? Bearer, string? Body);
++
++/// <summary>Faux serveur Supabase Auth : garde les requêtes reçues et répond ce que le test demande.</summary>
++internal sealed class StubHttpHandler : HttpMessageHandler
++{
++    public List<RecordedRequest> Requests { get; } = [];
++
++    public Func<RecordedRequest, HttpResponseMessage> Respond { get; set; } = _ => Json(HttpStatusCode.OK, "{}");
++
++    public static HttpResponseMessage Json(HttpStatusCode status, string json) =>
++        new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
++
++    /// <summary>Le corps d'une session, comme Supabase le renvoie à la connexion et au renouvellement.</summary>
++    public static string SessionJson(
++        string access, string refresh, DateTimeOffset expiresAt, string email = "a@b.fr") =>
++        $$"""
++        {"access_token":"{{access}}","token_type":"bearer","expires_in":3600,
++         "expires_at":{{expiresAt.ToUnixTimeSeconds()}},
++         "refresh_token":"{{refresh}}","user":{"id":"user-1","email":"{{email}}"}}
++        """;
++
++    public void Fail() => Respond = _ => throw new HttpRequestException("Failed to fetch");
++
++    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
++    {
++        var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(ct);
++        request.Headers.TryGetValues("apikey", out var keys);
++        var recorded = new RecordedRequest(
++            request.Method,
++            request.RequestUri!,
++            keys?.FirstOrDefault(),
++            request.Headers.Authorization?.Parameter,
++            body);
++        Requests.Add(recorded);
++        return Respond(recorded);
++    }
++}
++
++internal sealed class InMemorySessionStore : ISessionStore
++{
++    public AuthSession? Saved { get; set; }
++
++    public int ClearCount { get; private set; }
++
++    public Task<AuthSession?> LoadAsync() => Task.FromResult(Saved);
++
++    public Task SaveAsync(AuthSession session)
++    {
++        Saved = session;
++        return Task.CompletedTask;
++    }
++
++    public Task ClearAsync()
++    {
++        Saved = null;
++        ClearCount++;
++        return Task.CompletedTask;
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/SupabaseAuthClientTests.cs b/tests/AlFariq.Client.Core.Tests/SupabaseAuthClientTests.cs
+new file mode 100644
+index 0000000..5135edc
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/SupabaseAuthClientTests.cs
+@@ -0,0 +1,230 @@
++using System.Net;
++using System.Text.Json;
++using AlFariq.Application.Auth;
++using AlFariq.Client.Core.Auth;
++using AwesomeAssertions;
++
++namespace AlFariq.Client.Core.Tests;
++
++public class SupabaseAuthClientTests
++{
++    private const string Url = "https://abc.supabase.co";
++    private const string Key = "sb_publishable_test";
++
++    private readonly StubHttpHandler _handler = new();
++    private readonly FakeClock _clock = new();
++
++    private SupabaseAuthClient CreateClient(AuthOptions? options = null) =>
++        new(new HttpClient(_handler), options ?? new AuthOptions { SupabaseUrl = Url, PublishableKey = Key }, _clock);
++
++    [Fact]
++    public async Task SignInWithPassword_posts_the_credentials_with_the_public_key()
++    {
++        // Arrange
++        var expiresAt = _clock.GetUtcNow().AddHours(1);
++        _handler.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.OK, StubHttpHandler.SessionJson("access-1", "refresh-1", expiresAt, "ali@example.com"));
++        var client = CreateClient();
++
++        // Act
++        var call = await client.SignInWithPasswordAsync("ali@example.com", "motdepasse1");
++
++        // Assert
++        var request = _handler.Requests.Should().ContainSingle().Subject;
++        request.Method.Should().Be(HttpMethod.Post);
++        request.Uri.ToString().Should().Be($"{Url}/auth/v1/token?grant_type=password");
++        request.ApiKey.Should().Be(Key);
++        request.Bearer.Should().BeNull();
++        using var body = JsonDocument.Parse(request.Body!);
++        body.RootElement.GetProperty("email").GetString().Should().Be("ali@example.com");
++        body.RootElement.GetProperty("password").GetString().Should().Be("motdepasse1");
++        call.Session.Should().Be(new AuthSession(
++            "access-1", "refresh-1", DateTimeOffset.FromUnixTimeSeconds(expiresAt.ToUnixTimeSeconds()),
++            "user-1", "ali@example.com"));
++    }
++
++    [Fact]
++    public async Task A_session_without_expires_at_expires_after_expires_in_seconds()
++    {
++        // Arrange
++        _handler.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.OK,
++            """{"access_token":"a","refresh_token":"r","expires_in":600,"user":{"id":"u","email":"x@y.fr"}}""");
++
++        // Act
++        var call = await CreateClient().SignInWithPasswordAsync("x@y.fr", "motdepasse1");
++
++        // Assert
++        call.Session!.ExpiresAt.Should().Be(_clock.GetUtcNow().AddSeconds(600));
++    }
++
++    [Fact]
++    public async Task SignUp_without_a_session_in_the_answer_means_a_code_was_sent()
++    {
++        // Arrange
++        _handler.Respond = _ => StubHttpHandler.Json(HttpStatusCode.OK, """{"id":"u1","email":"a@b.fr"}""");
++
++        // Act
++        var call = await CreateClient().SignUpAsync("a@b.fr", "motdepasse1");
++
++        // Assert
++        call.Succeeded.Should().BeTrue();
++        call.Session.Should().BeNull();
++        _handler.Requests.Single().Uri.ToString().Should().Be($"{Url}/auth/v1/signup");
++    }
++
++    [Fact]
++    public async Task SendCode_does_not_create_accounts()
++    {
++        // Arrange
++        var client = CreateClient();
++
++        // Act
++        await client.SendCodeAsync("a@b.fr");
++
++        // Assert
++        var request = _handler.Requests.Single();
++        request.Uri.ToString().Should().Be($"{Url}/auth/v1/otp");
++        using var body = JsonDocument.Parse(request.Body!);
++        body.RootElement.GetProperty("create_user").GetBoolean().Should().BeFalse();
++    }
++
++    [Theory]
++    [InlineData("signup")]
++    [InlineData("email")]
++    [InlineData("recovery")]
++    public async Task Verify_sends_the_type_the_address_and_the_code(string type)
++    {
++        // Arrange
++        var client = CreateClient();
++
++        // Act
++        await client.VerifyAsync(type, "a@b.fr", "123456");
++
++        // Assert
++        var request = _handler.Requests.Single();
++        request.Uri.ToString().Should().Be($"{Url}/auth/v1/verify");
++        using var body = JsonDocument.Parse(request.Body!);
++        body.RootElement.GetProperty("type").GetString().Should().Be(type);
++        body.RootElement.GetProperty("email").GetString().Should().Be("a@b.fr");
++        body.RootElement.GetProperty("token").GetString().Should().Be("123456");
++    }
++
++    [Fact]
++    public async Task UpdatePassword_uses_the_access_token_as_bearer()
++    {
++        // Arrange
++        var client = CreateClient();
++
++        // Act
++        await client.UpdatePasswordAsync("access-9", "nouveaumdp1");
++
++        // Assert
++        var request = _handler.Requests.Single();
++        request.Method.Should().Be(HttpMethod.Put);
++        request.Uri.ToString().Should().Be($"{Url}/auth/v1/user");
++        request.Bearer.Should().Be("access-9");
++    }
++
++    [Fact]
++    public async Task SignOut_only_ends_the_session_of_this_device()
++    {
++        // Arrange
++        var client = CreateClient();
++
++        // Act
++        await client.SignOutAsync("access-9");
++
++        // Assert
++        var request = _handler.Requests.Single();
++        request.Uri.ToString().Should().Be($"{Url}/auth/v1/logout?scope=local");
++        request.Bearer.Should().Be("access-9");
++    }
++
++    [Theory]
++    [InlineData(400, """{"error_code":"invalid_credentials"}""", AuthError.InvalidCredentials)]
++    [InlineData(400, """{"error":"invalid_grant","error_description":"Invalid login credentials"}""",
++        AuthError.InvalidCredentials)]
++    [InlineData(400, """{"error_code":"email_not_confirmed"}""", AuthError.EmailNotConfirmed)]
++    [InlineData(403, """{"error_code":"otp_expired"}""", AuthError.InvalidCode)]
++    [InlineData(400, """{"msg":"Token has expired or is invalid"}""", AuthError.InvalidCode)]
++    [InlineData(422, """{"error_code":"weak_password"}""", AuthError.WeakPassword)]
++    [InlineData(422, """{"error_code":"user_already_exists"}""", AuthError.AccountExists)]
++    [InlineData(422, """{"error_code":"otp_disabled"}""", AuthError.UnknownAccount)]
++    [InlineData(429, """{"error_code":"over_email_send_rate_limit"}""", AuthError.RateLimited)]
++    [InlineData(429, "", AuthError.RateLimited)]
++    [InlineData(500, "", AuthError.Unknown)]
++    [InlineData(400, "pas du json", AuthError.Unknown)]
++    public async Task Errors_are_mapped_from_the_status_and_the_body(int status, string body, AuthError expected)
++    {
++        // Arrange
++        _handler.Respond = _ => StubHttpHandler.Json((HttpStatusCode)status, body);
++
++        // Act
++        var call = await CreateClient().SignInWithPasswordAsync("a@b.fr", "motdepasse1");
++
++        // Assert
++        call.Error.Should().Be(expected);
++        call.Session.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task A_network_failure_is_reported_as_offline()
++    {
++        // Arrange
++        _handler.Fail();
++
++        // Act
++        var call = await CreateClient().SignInWithPasswordAsync("a@b.fr", "motdepasse1");
++
++        // Assert
++        call.Error.Should().Be(AuthError.Offline);
++    }
++
++    [Theory]
++    [InlineData(400, AuthError.SessionExpired)]
++    [InlineData(401, AuthError.SessionExpired)]
++    [InlineData(500, AuthError.Unknown)]
++    [InlineData(429, AuthError.RateLimited)]
++    public async Task Refresh_only_says_the_session_expired_when_the_token_is_refused(int status, AuthError expected)
++    {
++        // Arrange
++        _handler.Respond = _ => StubHttpHandler.Json((HttpStatusCode)status, "{}");
++
++        // Act
++        var call = await CreateClient().RefreshAsync("refresh-1");
++
++        // Assert
++        call.Error.Should().Be(expected);
++        using var body = JsonDocument.Parse(_handler.Requests.Single().Body!);
++        body.RootElement.GetProperty("refresh_token").GetString().Should().Be("refresh-1");
++        _handler.Requests.Single().Uri.ToString().Should().Be($"{Url}/auth/v1/token?grant_type=refresh_token");
++    }
++
++    [Fact]
++    public async Task Refresh_keeps_a_network_failure_as_offline()
++    {
++        // Arrange
++        _handler.Fail();
++
++        // Act
++        var call = await CreateClient().RefreshAsync("refresh-1");
++
++        // Assert
++        call.Error.Should().Be(AuthError.Offline);
++    }
++
++    [Fact]
++    public async Task Nothing_is_sent_when_the_project_is_not_configured()
++    {
++        // Arrange
++        var client = CreateClient(new AuthOptions());
++
++        // Act
++        var call = await client.SignInWithPasswordAsync("a@b.fr", "motdepasse1");
++
++        // Assert
++        call.Error.Should().Be(AuthError.NotConfigured);
++        _handler.Requests.Should().BeEmpty();
++    }
++}

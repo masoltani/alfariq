@@ -598,4 +598,56 @@
   <data name="Backup_ReminderRisk" xml:space="preserve"><value>Si le navigateur efface son stockage, ces données seront perdues.</value></data>
   <data name="Backup_ReminderSave" xml:space="preserve"><value>Sauvegarder</value></data>
   <data name="Backup_ReminderLater" xml:space="preserve"><value>Plus tard</value></data>
+
+  <data name="Account_Title" xml:space="preserve"><value>Compte</value></data>
+  <data name="Account_Open" xml:space="preserve"><value>Ouvrir</value></data>
+  <data name="Account_MoreHint" xml:space="preserve"><value>Crée un compte ou connecte-toi. Tes données restent sur cet appareil ; leur synchronisation arrivera plus tard.</value></data>
+  <data name="Account_Optional" xml:space="preserve"><value>Le compte est facultatif : tu peux utiliser AlFariq sans te connecter.</value></data>
+  <data name="Account_Unavailable" xml:space="preserve"><value>Les comptes ne sont pas disponibles dans cette version.</value></data>
+  <data name="Account_SignedInAs" xml:space="preserve"><value>Connecté : {0}</value></data>
+  <data name="Account_SignedInHint" xml:space="preserve"><value>Tu restes connecté, même sans réseau. Tes joueurs et tes matchs restent sur cet appareil ; leur synchronisation arrivera plus tard.</value></data>
+  <data name="Account_SignOut" xml:space="preserve"><value>Se déconnecter</value></data>
+  <data name="Account_SignOutHint" xml:space="preserve"><value>Se déconnecter ne supprime aucune donnée de cet appareil.</value></data>
+  <data name="Account_Email" xml:space="preserve"><value>Adresse e-mail</value></data>
+  <data name="Account_Password" xml:space="preserve"><value>Mot de passe</value></data>
+  <data name="Account_NewPassword" xml:space="preserve"><value>Nouveau mot de passe</value></data>
+  <data name="Account_PasswordHint" xml:space="preserve"><value>8 caractères au moins.</value></data>
+  <data name="Account_Code" xml:space="preserve"><value>Code reçu par e-mail</value></data>
+  <data name="Account_SignIn" xml:space="preserve"><value>Se connecter</value></data>
+  <data name="Account_SignUp" xml:space="preserve"><value>Créer un compte</value></data>
+  <data name="Account_SendCode" xml:space="preserve"><value>Envoyer le code</value></data>
+  <data name="Account_ConfirmCode" xml:space="preserve"><value>Valider le code</value></data>
+  <data name="Account_ResetPassword" xml:space="preserve"><value>Changer le mot de passe</value></data>
+  <data name="Account_UseCode" xml:space="preserve"><value>Recevoir un code par e-mail</value></data>
+  <data name="Account_UsePassword" xml:space="preserve"><value>Utiliser mon mot de passe</value></data>
+  <data name="Account_Forgot" xml:space="preserve"><value>Mot de passe oublié</value></data>
+  <data name="Account_HaveAccount" xml:space="preserve"><value>J'ai déjà un compte</value></data>
+  <data name="Account_Back" xml:space="preserve"><value>Retour</value></data>
+  <data name="Account_Working" xml:space="preserve"><value>Un instant…</value></data>
+  <data name="Account_SignUpCodeSent" xml:space="preserve"><value>Un e-mail de confirmation a été envoyé à {0}. Touche le lien qu'il contient, ou saisis ici le code s'il y en a un. Si tu as déjà un compte, connecte-toi plutôt.</value></data>
+  <data name="Account_CodeSent" xml:space="preserve"><value>Si un compte existe pour {0}, un e-mail vient d'être envoyé. Touche le lien, ou saisis le code s'il y en a un. Vérifie aussi tes courriers indésirables.</value></data>
+  <data name="Account_ResetDone" xml:space="preserve"><value>Mot de passe changé : tu es connecté.</value></data>
+  <data name="Account_Error_NotConfigured" xml:space="preserve"><value>Les comptes ne sont pas disponibles dans cette version.</value></data>
+  <data name="Account_Error_InvalidCredentials" xml:space="preserve"><value>E-mail ou mot de passe incorrect.</value></data>
+  <data name="Account_Error_EmailNotConfirmed" xml:space="preserve"><value>Confirme d'abord ton adresse avec le code reçu par e-mail.</value></data>
+  <data name="Account_Error_InvalidCode" xml:space="preserve"><value>Code invalide ou expiré. Demande-en un nouveau.</value></data>
+  <data name="Account_Error_WeakPassword" xml:space="preserve"><value>Mot de passe refusé : choisis-en un plus long ou plus varié.</value></data>
+  <data name="Account_Error_InvalidEmail" xml:space="preserve"><value>Adresse e-mail invalide.</value></data>
+  <data name="Account_Error_AccountExists" xml:space="preserve"><value>Un compte existe déjà avec cette adresse : connecte-toi.</value></data>
+  <data name="Account_Error_RateLimited" xml:space="preserve"><value>Trop de demandes. Réessaie dans quelques minutes.</value></data>
+  <data name="Account_Error_Offline" xml:space="preserve"><value>Pas de connexion : réessaie quand tu es en ligne.</value></data>
+  <data name="Account_Error_SessionExpired" xml:space="preserve"><value>Ta session a expiré. Connecte-toi de nouveau.</value></data>
+  <data name="Account_Error_Unknown" xml:space="preserve"><value>Une erreur est survenue. Réessaie.</value></data>
+  <data name="Account_Error_PasswordTooShort" xml:space="preserve"><value>Le mot de passe doit contenir au moins 8 caractères.</value></data>
+  <data name="Account_Error_PasswordRequired" xml:space="preserve"><value>Saisis ton mot de passe.</value></data>
+  <data name="Account_Error_CodeFormat" xml:space="preserve"><value>Le code contient uniquement des chiffres (6 à 10).</value></data>
+
+  <data name="Account_Link_Title" xml:space="preserve"><value>Lien reçu par e-mail</value></data>
+  <data name="Account_Link_Working" xml:space="preserve"><value>Vérification du lien…</value></data>
+  <data name="Account_Link_Confirmed" xml:space="preserve"><value>Compte confirmé : tu es connecté.</value></data>
+  <data name="Account_Link_OpenApp" xml:space="preserve"><value>Si tu utilises l'appli installée, ouvre-la et connecte-toi avec ton mot de passe.</value></data>
+  <data name="Account_Link_Recovery" xml:space="preserve"><value>Choisis ton nouveau mot de passe.</value></data>
+  <data name="Account_Link_Invalid" xml:space="preserve"><value>Ce lien n'est pas valide, a expiré ou a déjà été utilisé. Demande un nouvel e-mail depuis l'écran Compte.</value></data>
+  <data name="Account_Link_Retry" xml:space="preserve"><value>Réessayer</value></data>
+  <data name="Account_Link_Open" xml:space="preserve"><value>Ouvrir mon compte</value></data>
 </root>

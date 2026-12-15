@@ -27,6 +27,16 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      # US-021 : adresse et clé PUBLIQUE (« publishable ») du projet Supabase, visibles dans le navigateur.
+      # Variables du dépôt (Settings > Secrets and variables > Actions > Variables), pas des secrets.
+      - name: Configure Supabase (public values)
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          jq -n --arg url "$SUPABASE_URL" --arg key "$SUPABASE_PUBLISHABLE_KEY" \
+            '{Supabase: {Url: $url, PublishableKey: $key}}' > src/AlFariq.Web/wwwroot/appsettings.json
+
       - name: Publish
         run: dotnet publish src/AlFariq.Web/AlFariq.Web.csproj -c Release -o release
 

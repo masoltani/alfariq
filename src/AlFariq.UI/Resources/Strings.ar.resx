@@ -578,4 +578,56 @@
   <data name="Backup_ReminderRisk" xml:space="preserve"><value>إذا مسح المتصفح تخزينه فستضيع هذه البيانات.</value></data>
   <data name="Backup_ReminderSave" xml:space="preserve"><value>نسخ احتياطي</value></data>
   <data name="Backup_ReminderLater" xml:space="preserve"><value>لاحقًا</value></data>
+
+  <data name="Account_Title" xml:space="preserve"><value>الحساب</value></data>
+  <data name="Account_Open" xml:space="preserve"><value>فتح</value></data>
+  <data name="Account_MoreHint" xml:space="preserve"><value>أنشئ حسابًا أو سجّل الدخول. تبقى بياناتك على هذا الجهاز، وستأتي مزامنتها لاحقًا.</value></data>
+  <data name="Account_Optional" xml:space="preserve"><value>الحساب اختياري: يمكنك استخدام AlFariq دون تسجيل الدخول.</value></data>
+  <data name="Account_Unavailable" xml:space="preserve"><value>الحسابات غير متاحة في هذا الإصدار.</value></data>
+  <data name="Account_SignedInAs" xml:space="preserve"><value>تم تسجيل الدخول: {0}</value></data>
+  <data name="Account_SignedInHint" xml:space="preserve"><value>تبقى متصلًا بحسابك حتى دون شبكة. يبقى لاعبوك ومبارياتك على هذا الجهاز، وستأتي مزامنتها لاحقًا.</value></data>
+  <data name="Account_SignOut" xml:space="preserve"><value>تسجيل الخروج</value></data>
+  <data name="Account_SignOutHint" xml:space="preserve"><value>تسجيل الخروج لا يحذف أي بيانات من هذا الجهاز.</value></data>
+  <data name="Account_Email" xml:space="preserve"><value>البريد الإلكتروني</value></data>
+  <data name="Account_Password" xml:space="preserve"><value>كلمة المرور</value></data>
+  <data name="Account_NewPassword" xml:space="preserve"><value>كلمة المرور الجديدة</value></data>
+  <data name="Account_PasswordHint" xml:space="preserve"><value>8 أحرف على الأقل.</value></data>
+  <data name="Account_Code" xml:space="preserve"><value>الرمز المستلم عبر البريد</value></data>
+  <data name="Account_SignIn" xml:space="preserve"><value>تسجيل الدخول</value></data>
+  <data name="Account_SignUp" xml:space="preserve"><value>إنشاء حساب</value></data>
+  <data name="Account_SendCode" xml:space="preserve"><value>إرسال الرمز</value></data>
+  <data name="Account_ConfirmCode" xml:space="preserve"><value>تأكيد الرمز</value></data>
+  <data name="Account_ResetPassword" xml:space="preserve"><value>تغيير كلمة المرور</value></data>
+  <data name="Account_UseCode" xml:space="preserve"><value>الحصول على رمز عبر البريد</value></data>
+  <data name="Account_UsePassword" xml:space="preserve"><value>استخدام كلمة المرور</value></data>
+  <data name="Account_Forgot" xml:space="preserve"><value>نسيت كلمة المرور</value></data>
+  <data name="Account_HaveAccount" xml:space="preserve"><value>لدي حساب بالفعل</value></data>
+  <data name="Account_Back" xml:space="preserve"><value>رجوع</value></data>
+  <data name="Account_Working" xml:space="preserve"><value>لحظة…</value></data>
+  <data name="Account_SignUpCodeSent" xml:space="preserve"><value>تم إرسال رسالة تأكيد إلى {0}. اضغط على الرابط الموجود فيها، أو أدخل الرمز هنا إن وُجد. إذا كان لديك حساب بالفعل، فسجّل الدخول بدلًا من ذلك.</value></data>
+  <data name="Account_CodeSent" xml:space="preserve"><value>إذا كان هناك حساب للعنوان {0}، فقد أُرسلت رسالة للتو. اضغط على الرابط، أو أدخل الرمز إن وُجد. تحقق أيضًا من البريد غير الهام.</value></data>
+  <data name="Account_ResetDone" xml:space="preserve"><value>تم تغيير كلمة المرور: أنت متصل الآن.</value></data>
+  <data name="Account_Error_NotConfigured" xml:space="preserve"><value>الحسابات غير متاحة في هذا الإصدار.</value></data>
+  <data name="Account_Error_InvalidCredentials" xml:space="preserve"><value>البريد الإلكتروني أو كلمة المرور غير صحيحة.</value></data>
+  <data name="Account_Error_EmailNotConfirmed" xml:space="preserve"><value>أكّد عنوانك أولًا بالرمز المرسل إلى بريدك.</value></data>
+  <data name="Account_Error_InvalidCode" xml:space="preserve"><value>الرمز غير صالح أو منتهي. اطلب رمزًا جديدًا.</value></data>
+  <data name="Account_Error_WeakPassword" xml:space="preserve"><value>كلمة المرور مرفوضة: اختر كلمة أطول أو أكثر تنوعًا.</value></data>
+  <data name="Account_Error_InvalidEmail" xml:space="preserve"><value>عنوان البريد الإلكتروني غير صالح.</value></data>
+  <data name="Account_Error_AccountExists" xml:space="preserve"><value>يوجد حساب بهذا العنوان بالفعل: سجّل الدخول.</value></data>
+  <data name="Account_Error_RateLimited" xml:space="preserve"><value>طلبات كثيرة جدًا. أعد المحاولة بعد بضع دقائق.</value></data>
+  <data name="Account_Error_Offline" xml:space="preserve"><value>لا يوجد اتصال: أعد المحاولة عند الاتصال بالإنترنت.</value></data>
+  <data name="Account_Error_SessionExpired" xml:space="preserve"><value>انتهت جلستك. سجّل الدخول من جديد.</value></data>
+  <data name="Account_Error_Unknown" xml:space="preserve"><value>حدث خطأ. أعد المحاولة.</value></data>
+  <data name="Account_Error_PasswordTooShort" xml:space="preserve"><value>يجب أن تحتوي كلمة المرور على 8 أحرف على الأقل.</value></data>
+  <data name="Account_Error_PasswordRequired" xml:space="preserve"><value>أدخل كلمة المرور.</value></data>
+  <data name="Account_Error_CodeFormat" xml:space="preserve"><value>يتكون الرمز من أرقام فقط (من 6 إلى 10).</value></data>
+
+  <data name="Account_Link_Title" xml:space="preserve"><value>الرابط المستلم عبر البريد</value></data>
+  <data name="Account_Link_Working" xml:space="preserve"><value>جارٍ التحقق من الرابط…</value></data>
+  <data name="Account_Link_Confirmed" xml:space="preserve"><value>تم تأكيد الحساب: أنت متصل الآن.</value></data>
+  <data name="Account_Link_OpenApp" xml:space="preserve"><value>إذا كنت تستخدم التطبيق المثبّت، فافتحه وسجّل الدخول بكلمة المرور.</value></data>
+  <data name="Account_Link_Recovery" xml:space="preserve"><value>اختر كلمة المرور الجديدة.</value></data>
+  <data name="Account_Link_Invalid" xml:space="preserve"><value>هذا الرابط غير صالح أو منتهي أو سبق استخدامه. اطلب رسالة جديدة من شاشة الحساب.</value></data>
+  <data name="Account_Link_Retry" xml:space="preserve"><value>إعادة المحاولة</value></data>
+  <data name="Account_Link_Open" xml:space="preserve"><value>فتح حسابي</value></data>
 </root>

@@ -1,6 +1,42 @@
 {
   "entries": [
     {
+      "version": "0.27.1",
+      "date": "2026-12-12",
+      "changes": [
+        {
+          "type": "changed",
+          "text": {
+            "fr": "Les e-mails de confirmation de compte et de mot de passe oublié contiennent un lien : touche-le pour confirmer ton compte ou choisir un nouveau mot de passe.",
+            "en": "Account confirmation and forgotten-password emails contain a link: tap it to confirm your account or choose a new password.",
+            "ar": "تحتوي رسائل تأكيد الحساب ونسيان كلمة المرور على رابط: اضغط عليه لتأكيد حسابك أو اختيار كلمة مرور جديدة."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.27.0",
+      "date": "2026-12-09",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Tu peux créer un compte et te connecter (adresse e-mail et mot de passe, ou code reçu par e-mail), et récupérer un mot de passe oublié. Le compte est facultatif : sans lui, l'appli fonctionne comme avant.",
+            "en": "You can create an account and sign in (email and password, or a code sent by email), and recover a forgotten password. An account is optional: without it, the app works as before.",
+            "ar": "يمكنك إنشاء حساب وتسجيل الدخول (بالبريد الإلكتروني وكلمة المرور، أو برمز يصلك عبر البريد)، واستعادة كلمة مرور منسية. الحساب اختياري: بدونه يعمل التطبيق كما كان."
+          }
+        },
+        {
+          "type": "added",
+          "text": {
+            "fr": "Une fois connecté, tu le restes, même sans réseau : la connexion se renouvelle toute seule.",
+            "en": "Once signed in, you stay signed in, even offline: the session renews itself.",
+            "ar": "بعد تسجيل الدخول تبقى متصلًا حتى دون شبكة: تتجدد الجلسة تلقائيًا."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.26.1",
       "date": "2026-12-03",
       "changes": [

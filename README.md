@@ -2,6 +2,8 @@
 
 Application de gestion de matchs de sport entre amis (PWA en Blazor WebAssembly).
 
+Mise en place du backend : `docs/backend.md` ; des comptes : `docs/auth.md`.
+
 Documents de référence dans `docs/` : user stories, spécifications fonctionnelles et techniques, décisions d'architecture (`docs/adr/`).
 
 ## Prérequis

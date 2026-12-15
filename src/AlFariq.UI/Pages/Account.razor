@@ -1,0 +1,274 @@
+@page "/compte"
+@implements IDisposable
+@using AlFariq.Application.Auth
+@inject IStringLocalizer<Strings> L
+@inject IAccountService AccountService
+
+<PageTitle>@L["Account_Title"] · @L["App_Name"]</PageTitle>
+
+<section class="page">
+    <h1>@L["Account_Title"]</h1>
+
+    @if (!AccountService.IsConfigured)
+    {
+        <div class="card">
+            <p>@L["Account_Unavailable"]</p>
+        </div>
+    }
+    else if (AccountService.Session is { } session)
+    {
+        <div class="card">
+            <p><strong>@L["Account_SignedInAs", session.Email]</strong></p>
+            @if (_infoKey is not null)
+            {
+                <p role="status">@L[_infoKey]</p>
+            }
+            <p>@L["Account_SignedInHint"]</p>
+            <div class="actions">
+                <button type="button" class="button button--ghost" disabled="@_busy" @onclick="SignOutAsync">
+                    @L["Account_SignOut"]
+                </button>
+            </div>
+            <p class="hint">@L["Account_SignOutHint"]</p>
+        </div>
+    }
+    else
+    {
+        <form class="card" @onsubmit="SubmitAsync" @onsubmit:preventDefault novalidate>
+            <h2>@L[TitleKey]</h2>
+            <p>@L["Account_Optional"]</p>
+
+            @if (InCodeStep)
+            {
+                <p role="status">@L[SentKey, _email.Trim()]</p>
+            }
+
+            <div class="field">
+                <label for="account-email">@L["Account_Email"]</label>
+                <input id="account-email" type="email" dir="ltr" autocomplete="email" inputmode="email"
+                       enterkeyhint="next" readonly="@InCodeStep"
+                       aria-invalid="@(_errorKey is "Account_Error_InvalidEmail" ? "true" : "false")"
+                       @bind="_email" @bind:event="oninput" />
+            </div>
+
+            @if (_mode is Mode.SignIn or Mode.SignUp)
+            {
+                <div class="field">
+                    <label for="account-password">@L["Account_Password"]</label>
+                    <input id="account-password" type="password" dir="ltr" enterkeyhint="done"
+                           autocomplete="@(_mode == Mode.SignUp ? "new-password" : "current-password")"
+                           @bind="_password" @bind:event="oninput" />
+                    @if (_mode == Mode.SignUp)
+                    {
+                        <p class="hint">@L["Account_PasswordHint"]</p>
+                    }
+                </div>
+            }
+
+            @if (InCodeStep)
+            {
+                <div class="field">
+                    <label for="account-code">@L["Account_Code"]</label>
+                    <input id="account-code" type="text" dir="ltr" inputmode="numeric" autocomplete="one-time-code"
+                           maxlength="@(AuthInput.MaxCodeLength + 4)"
+                           enterkeyhint="@(_mode == Mode.ForgotReset ? "next" : "done")"
+                           @bind="_code" @bind:event="oninput" />
+                </div>
+            }
+
+            @if (_mode == Mode.ForgotReset)
+            {
+                <div class="field">
+                    <label for="account-new-password">@L["Account_NewPassword"]</label>
+                    <input id="account-new-password" type="password" dir="ltr" autocomplete="new-password"
+                           enterkeyhint="done" @bind="_newPassword" @bind:event="oninput" />
+                    <p class="hint">@L["Account_PasswordHint"]</p>
+                </div>
+            }
+
+            @if (_errorKey is not null)
+            {
+                <p class="field__error" role="alert">@L[_errorKey]</p>
+            }
+
+            <div class="actions">
+                <button type="submit" class="button" disabled="@_busy">
+                    @(_busy ? L["Account_Working"] : L[SubmitKey])
+                </button>
+            </div>
+
+            <div class="actions">
+                @foreach (var (target, key) in Links)
+                {
+                    <button type="button" @key="target" class="button button--small button--ghost" disabled="@_busy"
+                            @onclick="() => Go(target)">@L[key]</button>
+                }
+            </div>
+        </form>
+    }
+</section>
+
+@code {
+    private enum Mode { SignIn, SignUp, SignUpCode, LoginCode, LoginCodeVerify, Forgot, ForgotReset }
+
+    private Mode _mode = Mode.SignIn;
+    private string _email = string.Empty;
+    private string _password = string.Empty;
+    private string _newPassword = string.Empty;
+    private string _code = string.Empty;
+    private string? _errorKey;
+    private string? _infoKey;
+    private bool _busy;
+
+    private bool InCodeStep => _mode is Mode.SignUpCode or Mode.LoginCodeVerify or Mode.ForgotReset;
+
+    private string TitleKey => _mode switch
+    {
+        Mode.SignUp => "Account_SignUp",
+        Mode.SignUpCode => "Account_ConfirmCode",
+        Mode.LoginCode or Mode.LoginCodeVerify => "Account_UseCode",
+        Mode.Forgot => "Account_Forgot",
+        Mode.ForgotReset => "Account_ResetPassword",
+        _ => "Account_SignIn",
+    };
+
+    private string SubmitKey => _mode switch
+    {
+        Mode.SignUp => "Account_SignUp",
+        Mode.SignUpCode or Mode.LoginCodeVerify => "Account_ConfirmCode",
+        Mode.LoginCode or Mode.Forgot => "Account_SendCode",
+        Mode.ForgotReset => "Account_ResetPassword",
+        _ => "Account_SignIn",
+    };
+
+    private string SentKey => _mode == Mode.SignUpCode ? "Account_SignUpCodeSent" : "Account_CodeSent";
+
+    protected override void OnInitialized() => AccountService.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => AccountService.Changed -= OnChanged;
+
+    private (Mode Target, string Key)[] Links => _mode switch
+    {
+        Mode.SignIn =>
+        [
+            (Mode.LoginCode, "Account_UseCode"),
+            (Mode.Forgot, "Account_Forgot"),
+            (Mode.SignUp, "Account_SignUp"),
+        ],
+        Mode.SignUp => [(Mode.SignIn, "Account_HaveAccount")],
+        Mode.SignUpCode => [(Mode.SignUp, "Account_Back")],
+        Mode.LoginCode => [(Mode.SignIn, "Account_UsePassword")],
+        Mode.LoginCodeVerify => [(Mode.LoginCode, "Account_Back")],
+        Mode.Forgot => [(Mode.SignIn, "Account_Back")],
+        _ => [(Mode.Forgot, "Account_Back")],
+    };
+
+    private void Go(Mode target)
+    {
+        _mode = target;
+        _errorKey = null;
+        _code = string.Empty;
+        _password = string.Empty;
+        _newPassword = string.Empty;
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _errorKey = null;
+        _infoKey = null;
+        var email = AuthInput.NormalizeEmail(_email);
+        if (!AuthInput.IsValidEmail(email))
+        {
+            _errorKey = "Account_Error_InvalidEmail";
+            return;
+        }
+
+        string? code = null;
+        if (InCodeStep && !AuthInput.TryNormalizeCode(_code, out code))
+        {
+            _errorKey = "Account_Error_CodeFormat";
+            return;
+        }
+
+        if (_mode == Mode.SignIn && _password.Length == 0)
+        {
+            _errorKey = "Account_Error_PasswordRequired";
+            return;
+        }
+
+        if (_mode == Mode.SignUp && !AuthInput.IsValidPassword(_password)
+            || _mode == Mode.ForgotReset && !AuthInput.IsValidPassword(_newPassword))
+        {
+            _errorKey = "Account_Error_PasswordTooShort";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var result = _mode switch
+            {
+                Mode.SignIn => await AccountService.SignInAsync(email, _password),
+                Mode.SignUp => await AccountService.SignUpAsync(email, _password),
+                Mode.SignUpCode => await AccountService.ConfirmSignUpAsync(email, code!),
+                Mode.LoginCode => await AccountService.RequestSignInCodeAsync(email),
+                Mode.LoginCodeVerify => await AccountService.SignInWithCodeAsync(email, code!),
+                Mode.Forgot => await AccountService.RequestPasswordResetAsync(email),
+                _ => await AccountService.ResetPasswordAsync(email, code!, _newPassword),
+            };
+
+            Apply(result);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Apply(AuthResult result)
+    {
+        if (result.Error is { } error)
+        {
+            _errorKey = AuthLabels.ErrorKey(error);
+            return;
+        }
+
+        if (result.CodeSent)
+        {
+            _mode = _mode switch
+            {
+                Mode.SignUp => Mode.SignUpCode,
+                Mode.LoginCode => Mode.LoginCodeVerify,
+                _ => Mode.ForgotReset,
+            };
+            _code = string.Empty;
+            return;
+        }
+
+        // Connecté : la page affiche maintenant la session (l'événement Changed redessine aussi).
+        _infoKey = _mode == Mode.ForgotReset ? "Account_ResetDone" : null;
+        _password = _newPassword = _code = string.Empty;
+        _mode = Mode.SignIn;
+    }
+
+    private async Task SignOutAsync()
+    {
+        _busy = true;
+        try
+        {
+            await AccountService.SignOutAsync();
+            _infoKey = null;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
