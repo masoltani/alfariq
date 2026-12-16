@@ -1,0 +1,49 @@
+@implements IDisposable
+@using System.Globalization
+@using AlFariq.Application.Sync
+@inject ISyncService Sync
+@inject IStringLocalizer<Strings> L
+
+@* US-022 : le détail de la synchronisation, dans la page du compte. *@
+@if (Sync.Status.State != SyncState.Disabled)
+{
+    var status = Sync.Status;
+    <div class="card">
+        <h2>@L["Sync_Title"]</h2>
+        <p role="status">@L[SyncLabels.TextKey(status), status.Pending]</p>
+        <p class="hint">@LastSync(status)</p>
+        @if (status.Conflicts > 0)
+        {
+            <p class="hint">@L["Sync_Conflicts", status.Conflicts]</p>
+        }
+        <div class="actions">
+            <button type="button" class="button button--ghost" disabled="@(status.State == SyncState.Syncing)"
+                    @onclick="RetryAsync">
+                @L["Sync_Retry"]
+            </button>
+        </div>
+        <p class="hint">@L["Sync_Hint"]</p>
+    </div>
+}
+
+@code {
+    protected override void OnInitialized() => Sync.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private Task RetryAsync() => Sync.SyncNowAsync();
+
+    private string LastSync(SyncStatus status)
+    {
+        if (status.LastSyncAt is not { } at)
+        {
+            return L["Sync_NeverSynced"];
+        }
+
+        var local = at.ToLocalTime();
+        var day = DateFormatter.Format(local.DateTime, DatePattern.DayMonthYear);
+        return L["Sync_LastSync", day + " " + local.ToString("HH:mm", CultureInfo.CurrentUICulture)];
+    }
+
+    public void Dispose() => Sync.Changed -= OnChanged;
+}

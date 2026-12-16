@@ -1,0 +1,4457 @@
+diff --git a/.github/workflows/deploy.yml b/.github/workflows/deploy.yml
+index cabb9c3..4e10cbb 100644
+--- a/.github/workflows/deploy.yml
++++ b/.github/workflows/deploy.yml
+@@ -28,14 +28,16 @@ jobs:
+           dotnet-version: '10.0.x'
+ 
+       # US-021 : adresse et clé PUBLIQUE (« publishable ») du projet Supabase, visibles dans le navigateur.
++      # US-022 : adresse de l'API de synchronisation (PUBLIC_API_URL).
+       # Variables du dépôt (Settings > Secrets and variables > Actions > Variables), pas des secrets.
+-      - name: Configure Supabase (public values)
++      - name: Configure public values (Supabase, API)
+         env:
+           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+           SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
++          PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL }}
+         run: |
+-          jq -n --arg url "$SUPABASE_URL" --arg key "$SUPABASE_PUBLISHABLE_KEY" \
+-            '{Supabase: {Url: $url, PublishableKey: $key}}' > src/AlFariq.Web/wwwroot/appsettings.json
++          jq -n --arg url "$SUPABASE_URL" --arg key "$SUPABASE_PUBLISHABLE_KEY" --arg api "$PUBLIC_API_URL" \
++            '{Supabase: {Url: $url, PublishableKey: $key}, Api: {Url: $api}}' > src/AlFariq.Web/wwwroot/appsettings.json
+ 
+       - name: Publish
+         run: dotnet publish src/AlFariq.Web/AlFariq.Web.csproj -c Release -o release
+diff --git a/Directory.Build.props b/Directory.Build.props
+index e9ce833..0e11531 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.27.1</Version>
++    <Version>0.28.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/Directory.Packages.props b/Directory.Packages.props
+index c9e0f8e..be9a93c 100644
+--- a/Directory.Packages.props
++++ b/Directory.Packages.props
+@@ -18,6 +18,7 @@
+   </ItemGroup>
+ 
+   <ItemGroup Label="Backend">
++    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.0" />
+     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.0" />
+     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.0" />
+     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.0" />
+diff --git a/README.md b/README.md
+index 95e6eb4..8601d65 100644
+--- a/README.md
++++ b/README.md
+@@ -2,7 +2,7 @@
+ 
+ Application de gestion de matchs de sport entre amis (PWA en Blazor WebAssembly).
+ 
+-Mise en place du backend : `docs/backend.md` ; des comptes : `docs/auth.md`.
++Mise en place du backend : `docs/backend.md` ; des comptes : `docs/auth.md` ; de la synchronisation : `docs/sync.md`.
+ 
+ Documents de référence dans `docs/` : user stories, spécifications fonctionnelles et techniques, décisions d'architecture (`docs/adr/`).
+ 
+diff --git a/docs/adr/0006-synchronisation-par-documents-et-derniere-modification.md b/docs/adr/0006-synchronisation-par-documents-et-derniere-modification.md
+new file mode 100644
+index 0000000..d0af20e
+--- /dev/null
++++ b/docs/adr/0006-synchronisation-par-documents-et-derniere-modification.md
+@@ -0,0 +1,37 @@
++# ADR 0006 — Synchronisation : documents JSON, dernière modification gagnante
++
++Statut : proposé — 16/12/2026 (US-022)
++
++## Contexte
++
++- Le client est hors ligne d'abord (ADR 0002) : les données vivent dans IndexedDB, un document JSON par entité, avec identifiant créé côté client, dates en UTC et suppression logique.
++- Un seul développeur, un serveur gratuit qui s'endort, des appareils qui coupent le réseau n'importe quand.
++- Les écrans qui lisent les données par compte (statistiques, matchs publics, équipes) viendront plus tard et pourront avoir besoin de tables relationnelles.
++
++## Décision
++
++- **Documents JSON génériques côté serveur** : une table `sync_records` (compte, magasin, identifiant, contenu `jsonb`, dates, version), qui reflète les magasins locaux. L'API ne connaît pas la forme des entités ; seul l'identifiant du contenu est vérifié. Ajouter un champ à une entité ne demande aucune migration. Les tables relationnelles viendront avec les fonctions qui en ont besoin (partage, matchs publics), alimentées depuis ces documents ou à leur place.
++- **SQL direct (Npgsql) plutôt qu'EF Core** pour ces tables : verrou par compte (`SELECT … FOR UPDATE`), `jsonb` et ordre de version sont plus simples et plus sûrs à écrire en SQL, et la migration n'a pas besoin d'un modèle EF à tenir à jour. La logique est derrière `ISyncStore`, ce qui permet de la tester avec une version en mémoire.
++- **Un seul appel `POST /sync`** : envoi des changements puis réception des nouveautés. Moins d'allers-retours avec un serveur qui met du temps à se réveiller.
++- **Pas de file d'attente persistante** : l'état « à envoyer » se déduit de l'écart entre chaque entité et la version que le serveur a confirmée. Pas de seconde écriture à garder cohérente avec la première, donc rien à perdre si l'appli ferme entre les deux ; les modifications répétées d'une même entité partent ensemble.
++- **Idempotence par identifiant et date** : l'envoi est un « crée ou remplace » ; rejouer la même version est reconnu et ne change rien.
++- **Dernière modification gagnante**, comparée à la microseconde, avec la version du serveur pour départager une égalité (même résultat sur tous les appareils). Une date de modification trop en avance sur l'horloge du serveur est ramenée à son heure. Un conflit n'est constaté que si l'appareil ignorait la version du serveur (il envoie la date qu'il connaît) ; la version perdue est conservée dans `sync_conflicts`.
++- **Numéros de version par compte, attribués sous verrou** : le curseur d'un appareil (« j'ai tout reçu jusqu'à n ») est fiable, sans rien manquer à cause d'écritures simultanées.
++- **L'API valide les jetons de Supabase** (signature par les clés publiques JWKS, ou clé partagée HS256 pour un ancien projet ; émetteur, audience `authenticated`, durée). Elle n'intervient toujours pas dans la connexion (ADR 0005). L'utilisateur est le `sub` du jeton ; chaque requête ne voit que les lignes de ce compte.
++- **Sécurité des tables** : RLS activée sans politique et droits retirés aux rôles publics de Supabase ; seule l'API y accède, et son filtre par compte est la règle d'accès.
++- **Données d'un autre compte** : un appareil rattaché à un compte refuse de se synchroniser avec un autre, plutôt que de mélanger les données de deux personnes.
++
++## Alternatives écartées
++
++- **Un schéma relationnel complet par entité** : beaucoup de migrations et de code pour six types encore en mouvement, sans besoin de requête côté serveur à ce stade.
++- **File d'opérations (journal d'envoi)** : exige une écriture atomique avec l'entité, que le stockage du navigateur ne donne pas ici ; elle double les cas d'erreur.
++- **Fusion champ par champ (CRDT)** : trop lourd pour des fiches de joueurs et de matchs modifiées surtout par une personne ; la dernière modification gagnante suffit et se comprend.
++- **Horloge logique ou version par entité fournie par le serveur** : plus robuste que les dates, mais impose un aller-retour avant chaque modification hors ligne ; à reconsidérer si les conflits deviennent fréquents.
++- **PostgREST de Supabase depuis le client** : écarté dès l'ADR de l'API (contrôles dans l'API, pas dans des règles de base).
++
++## Conséquences
++
++- La détection des modifications repose sur `UpdatedAt` : tout code qui écrit une entité doit passer par le dépôt (qui le met à jour). La restauration de sauvegarde le respecte.
++- Les écrans déjà ouverts ne se rafraîchissent pas seuls quand un autre appareil modifie des données : bouton « Actualiser ».
++- Les tables `sync_*` sont créées par une migration écrite en SQL (hors modèle EF) ; toute évolution suit le même chemin.
++- Le premier rattachement des données locales au compte se fait sans question jusqu'à l'US-023.
+diff --git a/docs/backend.md b/docs/backend.md
+index cc28e63..2cc41b6 100644
+--- a/docs/backend.md
++++ b/docs/backend.md
+@@ -14,7 +14,8 @@
+ 3. **GitHub** : Settings → Environments → créer `test` et `production` (approbation requise sur `production`). Dans chacun :
+    - secret `MIGRATION_DATABASE_URL` ;
+    - secret `RENDER_DEPLOY_HOOK_URL` ;
+-   - variable `API_URL` (par exemple `https://alfariq-api-test.onrender.com`).
++   - variable `API_URL` (par exemple `https://alfariq-api-test.onrender.com`) ;
++   - côté site (GitHub Pages), variable de dépôt `PUBLIC_API_URL` avec la même adresse (US-022).
+ 4. Activer *Secret scanning* et *Push protection* (Settings → Code security).
+ 5. Supabase : activer la sécurité au niveau des lignes sur toute table créée plus tard ; le schéma `alfariq` n'est pas exposé à l'API REST de Supabase (Settings → API → Exposed schemas : ne pas l'ajouter).
+ 
+@@ -37,6 +38,7 @@ Ne jamais modifier une migration déjà appliquée dans un environnement.
+ 
+ ## Exploitation
+ 
++- **Synchronisation (US-022)** : `POST /sync`, protégé par le jeton Supabase. Variables de l'API : `Supabase__Url` (obligatoire pour la synchronisation) et, pour un ancien projet à clé partagée, `Supabase__JwtSecret`. Voir `docs/sync.md`.
+ - **Santé** : `GET /health` (processus vivant, version, commit) ; `GET /health/ready` (base joignable et à jour, 503 sinon).
+ - **Journaux** : Render → service → Logs (une ligne JSON par événement). Une réponse d'erreur contient `traceId` : le rechercher dans les journaux.
+ - **Retour arrière** : redéployer le commit précédent depuis Render ; une migration s'annule par une nouvelle migration corrective.
+diff --git a/docs/sync.md b/docs/sync.md
+new file mode 100644
+index 0000000..bc89f33
+--- /dev/null
++++ b/docs/sync.md
+@@ -0,0 +1,46 @@
++# Synchronisation hors ligne / en ligne (US-022)
++
++La synchronisation envoie les modifications faites sur l'appareil (hors ligne comprises) vers le compte, et reçoit celles des autres appareils. Elle ne fait rien sans compte connecté ni adresse d'API : l'appli reste alors entièrement locale.
++
++## Mise en place (une fois par environnement)
++
++1. **API (Render)** : variable `Supabase__Url` = adresse du projet Supabase du même environnement (`https://xxxx.supabase.co`, sans `/auth/v1`). Sans elle, l'API refuse tous les jetons.
++   - Projet Supabase récent (clés de signature asymétriques, le cas par défaut) : rien d'autre, les clés publiques sont lues à `{Supabase__Url}/auth/v1/.well-known/jwks.json`.
++   - Ancien projet qui signe encore avec le « JWT secret » partagé (HS256) : variable `Supabase__JwtSecret` (Supabase → Project Settings → JWT Keys → Legacy JWT secret). C'est un secret : jamais dans le dépôt.
++2. **Migration** : `20261216000000_SyncTables` crée les tables `sync_records`, `sync_cursors` et `sync_conflicts` dans le schéma `alfariq`. Elle part avec la CI de l'API (`api.yml`), comme les précédentes.
++3. **Site (GitHub Pages)** : variable de dépôt `PUBLIC_API_URL` (Settings → Secrets and variables → Actions → Variables) = adresse de l'API de test, par exemple `https://alfariq-api-test.onrender.com`. Puis relancer le déploiement du site. Sans elle, la synchronisation est désactivée.
++4. **CORS** : l'origine `https://masoltani.github.io` est déjà autorisée par `render.yaml`.
++
++## Comment ça marche
++
++- **Un seul appel** : `POST /sync` (jeton Supabase en `Authorization: Bearer`). Il envoie les changements de l'appareil et rend ce que les autres appareils ont modifié depuis le curseur de l'appareil.
++- **Documents JSON** : chaque entité locale (joueurs, matchs, inscriptions, équipes, buts, profil) est gardée telle quelle, une ligne par entité et par compte. Un nouveau type d'entité doit être ajouté à `SyncStores` (un test le vérifie).
++- **File d'attente** : il n'y a pas de file à part. Une entité est « à envoyer » quand sa date de modification diffère de celle que le serveur a confirmée. Rien ne se perd si l'appli ferme entre une modification et son envoi. Les entités partent de la plus ancienne modification à la plus récente, par lots de 100 ; plusieurs modifications de la même entité sont envoyées en une fois, dans son dernier état.
++- **Quand** : au démarrage, à la connexion, au retour du réseau, 3 secondes après une modification, toutes les 3 minutes, et à la demande (« Relancer »).
++- **Idempotence** : l'identifiant de l'entité vient de l'appareil. Rejouer un envoi (réponse perdue, nouvel essai) donne « déjà enregistré » : ni doublon, ni nouvelle version.
++- **Conflits** : la dernière modification gagne. À date égale mais contenu différent, la version du serveur l'emporte, partout. Un conflit n'existe que si l'appareil ignorait la version du serveur. La version perdante est écrite dans `sync_conflicts` (avec le contenu écarté, pour pouvoir la retrouver) et dans les journaux ; l'appareil garde aussi un journal local des versions qu'il a perdues (50 dernières).
++- **Horloge** : une date plus avancée de plus de 5 minutes que l'heure du serveur est ramenée à cette heure (sinon un appareil dont l'horloge avance gagnerait tous les conflits). Les dates sont comparées à la microseconde, la précision de PostgreSQL.
++- **Suppressions** : logiques (`DeletedAt`). Une suppression est une modification comme une autre et se propage.
++- **Reprise** : le serveur donne à chaque enregistrement un numéro de version propre au compte, attribué sous verrou (un envoi à la fois par compte) : un appareil ne manque donc jamais un enregistrement. Si le serveur est « en retard » sur l'appareil (base vidée ou restaurée), il l'indique ; l'appareil renvoie alors tout et repart du début.
++
++## Ce que montre l'indicateur
++
++Une barre en haut de l'appli (et une carte dans la page Compte) :
++
++| État | Sens |
++|---|---|
++| Synchronisé | Tout est à jour. |
++| En attente d'envoi : n | Des modifications vont partir. |
++| Synchronisation… | Un échange est en cours. |
++| Hors ligne | Le serveur est injoignable ; tout est gardé et partira au retour du réseau. |
++| Erreur | Cause affichée : connexion refusée, données d'un autre compte, données refusées, serveur en panne. |
++
++« Relancer » relance tout de suite. « Actualiser » apparaît quand un autre appareil a modifié des données : la page affichée est rechargée (les pages déjà ouvertes ne se mettent pas à jour toutes seules, pour ne pas perdre une saisie en cours).
++
++## Limites connues
++
++- **Premier compte** : à la première synchronisation, toutes les données de l'appareil sont rattachées au compte, sans question. La proposition de rattachement est l'objet de l'US-023. En attendant, un appareil déjà rattaché à un compte refuse de se synchroniser avec un autre (erreur « données d'un autre compte ») : se reconnecter avec le premier compte.
++- **Restauration d'une sauvegarde** (US-015) : les entités restaurées partent vers le compte comme toute modification, mais une version plus ancienne que celle du compte est écartée (la plus récente gagne). Les entités absentes du fichier restauré ne sont pas supprimées du compte.
++- **Mise à jour des autres appareils** : par interrogation (toutes les 3 minutes, au retour du réseau, à la demande), pas en temps réel. Les notifications poussées viendront avec les versions mobiles.
++- **Serveur gratuit** : Render endort l'API après inactivité ; le premier échange peut prendre une minute (délai d'attente de 90 secondes).
++- **Précision** : l'état des tables `sync_*` n'a pas d'entités EF Core ; les évolutions de ces tables passent par des migrations écrites en SQL.
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 1a1b23f..2408032 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -534,6 +534,8 @@ Critères d'acceptation :
+ - Un indicateur montre l'état (synchronisé, en attente, erreur) et permet de relancer.
+ - Les suppressions logiques se propagent.
+ 
++**Note (US-022)** : `POST /sync` de l'API (jeton Supabase validé par l'API) envoie les modifications de l'appareil et rend celles des autres, en un seul appel. Pas de file à part : une entité est « à envoyer » quand sa date diffère de celle que le serveur a confirmée ; les envois partent de la plus ancienne modification à la plus récente, par lots de 100, au démarrage, à la connexion, au retour du réseau, 3 secondes après une modification, toutes les 3 minutes et sur « Relancer ». Rejouer un envoi ne crée aucun doublon (identifiant créé par l'appareil, version déjà connue reconnue). Conflits : dernière modification gagnante (microseconde ; à égalité, le serveur), constatés quand l'appareil ignorait la version du serveur, journalisés avec le contenu écarté (table `sync_conflicts`, journaux, et journal local de l'appareil). Une date trop en avance sur le serveur est ramenée à son heure. Les suppressions logiques se propagent comme n'importe quelle modification. Indicateur : barre « synchronisé / en attente / synchronisation / hors ligne / erreur » avec « Relancer » et « Actualiser », carte détaillée dans la page Compte. Un appareil lié à un compte refuse de se synchroniser avec un autre. Mise en place : `docs/sync.md` (`Supabase__Url` sur Render, `PUBLIC_API_URL` sur GitHub) ; décisions : `docs/adr/0006-synchronisation-par-documents-et-derniere-modification.md`. Le rattachement des données locales au premier compte se fait sans question jusqu'à l'US-023.
++
+ ### US-023 — Migrer mes données locales vers mon compte
+ En tant qu'utilisateur, je veux que mes joueurs et mes matchs créés avant l'inscription soient rattachés à mon compte afin de ne rien perdre.
+ Priorité : M — Taille : M — Dépend de : US-021, US-022
+diff --git a/render.yaml b/render.yaml
+index 96865cb..d254781 100644
+--- a/render.yaml
++++ b/render.yaml
+@@ -15,6 +15,9 @@ services:
+         value: Staging
+       - key: DATABASE_URL
+         sync: false
++      # US-022 : adresse du projet Supabase du même environnement (sans « /auth/v1 »), pour valider les jetons.
++      - key: Supabase__Url
++        sync: false
+       - key: Cors__AllowedOrigins__0
+         value: https://masoltani.github.io
+ 
+@@ -32,5 +35,8 @@ services:
+         value: Production
+       - key: DATABASE_URL
+         sync: false
++      # US-022 : adresse du projet Supabase du même environnement (sans « /auth/v1 »), pour valider les jetons.
++      - key: Supabase__Url
++        sync: false
+       - key: Cors__AllowedOrigins__0
+         value: https://masoltani.github.io
+diff --git a/src/AlFariq.Api/AlFariq.Api.csproj b/src/AlFariq.Api/AlFariq.Api.csproj
+index 6584dae..2651d92 100644
+--- a/src/AlFariq.Api/AlFariq.Api.csproj
++++ b/src/AlFariq.Api/AlFariq.Api.csproj
+@@ -1,6 +1,6 @@
+ <Project Sdk="Microsoft.NET.Sdk.Web">
+ 
+-  <!-- API ASP.NET Core de R1 (US-020) : santé, journaux, erreurs, accès à la base. Les routes métier viennent ensuite. -->
++  <!-- API ASP.NET Core de R1 (US-020) : santé, journaux, erreurs, accès à la base, synchronisation (US-022). Les autres routes métier viennent ensuite. -->
+ 
+   <PropertyGroup>
+     <RootNamespace>AlFariq.Api</RootNamespace>
+@@ -9,6 +9,10 @@
+     <UserSecretsId>alfariq-api-0f5b6a1e-3c7d-4e0b-9a52-6d1e8c2b7f40</UserSecretsId>
+   </PropertyGroup>
+ 
++  <ItemGroup>
++    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
++  </ItemGroup>
++
+   <ItemGroup>
+     <ProjectReference Include="..\AlFariq.Domain\AlFariq.Domain.csproj" />
+     <ProjectReference Include="..\AlFariq.Infrastructure\AlFariq.Infrastructure.csproj" />
+diff --git a/src/AlFariq.Api/Program.cs b/src/AlFariq.Api/Program.cs
+index 929a4ca..1de2034 100644
+--- a/src/AlFariq.Api/Program.cs
++++ b/src/AlFariq.Api/Program.cs
+@@ -33,6 +33,17 @@ if (!builder.Environment.IsDevelopment())
+ 
+ builder.Services.AddAlFariqDatabase(databaseUrl);
+ 
++// US-022 : les entités tiennent en quelques ko, 4 Mo suffisent largement à une requête de synchronisation.
++builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 4 * 1024 * 1024);
++
++// US-022 : jetons de Supabase Auth, et synchronisation (qui a besoin de la base).
++builder.Services.AddSingleton(TimeProvider.System);
++builder.Services.AddSupabaseAuthentication(builder.Configuration);
++if (!string.IsNullOrWhiteSpace(databaseUrl))
++{
++    builder.Services.AddScoped<SyncService>();
++}
++
+ // Toute erreur, y compris un 404, est une réponse « problem details » (RFC 9457) qui porte l'identifiant de requête
+ // à donner pour retrouver la ligne du journal.
+ builder.Services.AddProblemDetails(options =>
+@@ -53,6 +64,12 @@ if (origins.Length > 0)
+ 
+ var app = builder.Build();
+ 
++if (string.IsNullOrWhiteSpace(builder.Configuration["Supabase:Url"]))
++{
++    app.Logger.LogWarning(
++        "Supabase:Url n'est pas renseigné : l'API refusera tous les jetons (synchronisation hors service).");
++}
++
+ app.UseExceptionHandler();
+ app.UseStatusCodePages();
+ if (origins.Length > 0)
+@@ -60,7 +77,11 @@ if (origins.Length > 0)
+     app.UseCors();
+ }
+ 
++app.UseAuthentication();
++app.UseAuthorization();
++
+ app.MapHealthEndpoints();
++app.MapSyncEndpoints();
+ 
+ await app.RunAsync();
+ return 0;
+diff --git a/src/AlFariq.Api/Sync/SupabaseAuthentication.cs b/src/AlFariq.Api/Sync/SupabaseAuthentication.cs
+new file mode 100644
+index 0000000..6e231d9
+--- /dev/null
++++ b/src/AlFariq.Api/Sync/SupabaseAuthentication.cs
+@@ -0,0 +1,117 @@
++using System.Text;
++using Microsoft.AspNetCore.Authentication.JwtBearer;
++using Microsoft.IdentityModel.Tokens;
++
++namespace AlFariq.Api;
++
++/// <summary>
++/// Validation des jetons d'accès de Supabase Auth (US-022). L'API ne s'occupe pas de la connexion (la PWA appelle
++/// Supabase directement, ADR 0005) : elle vérifie seulement que le jeton est authentique, et en lit l'utilisateur.
++/// </summary>
++public static class SupabaseAuthentication
++{
++    /// <summary>Audience des jetons des utilisateurs connectés.</summary>
++    public const string Audience = "authenticated";
++
++    /// <summary>
++    /// Configuration : <c>Supabase:Url</c> (adresse du projet, obligatoire). Par défaut, les clés publiques sont lues à
++    /// <c>{Url}/auth/v1/.well-known/jwks.json</c> (clés de signature asymétriques, le cas des projets récents).
++    /// <c>Supabase:JwtSecret</c> (facultatif) ne sert qu'à un projet qui signe encore avec l'ancienne clé partagée
++    /// HS256 : il remplace alors les clés publiques. Sans adresse, tous les jetons sont refusés.
++    /// </summary>
++    public static IServiceCollection AddSupabaseAuthentication(
++        this IServiceCollection services, IConfiguration configuration)
++    {
++        var url = configuration["Supabase:Url"]?.Trim().TrimEnd('/');
++        var secret = configuration["Supabase:JwtSecret"];
++        var issuer = string.IsNullOrEmpty(url) ? null : url + "/auth/v1";
++
++        IReadOnlyList<SecurityKey>? sharedKeys = string.IsNullOrEmpty(secret)
++            ? null
++            : [new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret))];
++        var publicKeys = new SupabaseSigningKeys(issuer is null ? null : new Uri(issuer + "/.well-known/jwks.json"));
++
++        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
++            .AddJwtBearer(options =>
++            {
++                // Garde « sub » tel quel dans les claims, sans le renommer.
++                options.MapInboundClaims = false;
++                options.TokenValidationParameters = new TokenValidationParameters
++                {
++                    ValidateIssuer = true,
++                    ValidIssuer = issuer ?? "https://non-configure.invalid",
++                    ValidateAudience = true,
++                    ValidAudience = Audience,
++                    ValidateLifetime = true,
++                    RequireExpirationTime = true,
++                    RequireSignedTokens = true,
++                    ClockSkew = TimeSpan.FromMinutes(1),
++                    // Un seul type de clé accepté à la fois : une clé publique ne sert jamais de secret HS256.
++                    ValidAlgorithms = sharedKeys is null
++                        ? [SecurityAlgorithms.EcdsaSha256, SecurityAlgorithms.RsaSha256]
++                        : [SecurityAlgorithms.HmacSha256],
++                    IssuerSigningKeyResolver = (_, _, keyId, _) => sharedKeys ?? publicKeys.Resolve(keyId),
++                };
++            });
++        services.AddAuthorization();
++        return services;
++    }
++}
++
++/// <summary>
++/// Clés publiques de signature de Supabase, lues une fois puis gardées dix minutes. Une clé inconnue (rotation) fait
++/// relire la liste, au plus une fois par minute.
++/// </summary>
++internal sealed class SupabaseSigningKeys
++{
++    private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
++    private static readonly TimeSpan MinimumRefresh = TimeSpan.FromMinutes(1);
++
++    private readonly Uri? _address;
++    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
++    private readonly object _gate = new();
++    private IReadOnlyList<SecurityKey> _keys = [];
++    private DateTimeOffset _loadedAt = DateTimeOffset.MinValue;
++
++    public SupabaseSigningKeys(Uri? address) => _address = address;
++
++    public IEnumerable<SecurityKey> Resolve(string? keyId)
++    {
++        if (_address is null)
++        {
++            return [];
++        }
++
++        lock (_gate)
++        {
++            var age = DateTimeOffset.UtcNow - _loadedAt;
++            var unknown = keyId is not null && !_keys.Any(key => key.KeyId == keyId);
++            if (age > Lifetime || (unknown && age > MinimumRefresh))
++            {
++                Load();
++            }
++
++            return _keys;
++        }
++    }
++
++    private void Load()
++    {
++        // Une lecture ratée garde les clés connues et réessaie à la prochaine demande, après la durée minimale.
++        _loadedAt = DateTimeOffset.UtcNow;
++        try
++        {
++            using var request = new HttpRequestMessage(HttpMethod.Get, _address);
++            using var response = _http.Send(request);
++            response.EnsureSuccessStatusCode();
++            using var reader = new StreamReader(response.Content.ReadAsStream());
++            _keys = new JsonWebKeySet(reader.ReadToEnd()).GetSigningKeys().ToList();
++        }
++        catch (Exception exception) when (
++            exception is HttpRequestException or TaskCanceledException or InvalidOperationException
++                or ArgumentException or System.Text.Json.JsonException)
++        {
++            // Pas de clés : le jeton est refusé (401) plutôt que l'API en panne.
++        }
++    }
++}
+diff --git a/src/AlFariq.Api/Sync/SyncEndpoints.cs b/src/AlFariq.Api/Sync/SyncEndpoints.cs
+new file mode 100644
+index 0000000..bb1b3b0
+--- /dev/null
++++ b/src/AlFariq.Api/Sync/SyncEndpoints.cs
+@@ -0,0 +1,43 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Api;
++
++/// <summary>Le point d'entrée de la synchronisation (US-022).</summary>
++public static class SyncEndpoints
++{
++    public static IEndpointRouteBuilder MapSyncEndpoints(this IEndpointRouteBuilder endpoints)
++    {
++        ArgumentNullException.ThrowIfNull(endpoints);
++
++        endpoints.MapPost("/sync", HandleAsync).RequireAuthorization();
++        return endpoints;
++    }
++
++    private static async Task<IResult> HandleAsync(
++        SyncRequest request, HttpContext http, CancellationToken cancellationToken)
++    {
++        // Le jeton est valide (signature, émetteur, audience, durée) ; son « sub » est l'identifiant du compte.
++        if (!Guid.TryParse(http.User.FindFirst("sub")?.Value, out var userId))
++        {
++            return Results.Problem(statusCode: StatusCodes.Status401Unauthorized, detail: "Jeton sans identifiant.");
++        }
++
++        // Sans base configurée, le service n'est pas enregistré : l'API répond, mais ne peut pas synchroniser.
++        var service = http.RequestServices.GetService<SyncService>();
++        if (service is null)
++        {
++            return Results.Problem(
++                statusCode: StatusCodes.Status503ServiceUnavailable,
++                detail: "La base de données n'est pas configurée.");
++        }
++
++        try
++        {
++            return Results.Ok(await service.SyncAsync(userId, request, cancellationToken));
++        }
++        catch (SyncRequestException exception)
++        {
++            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, detail: exception.Message);
++        }
++    }
++}
+diff --git a/src/AlFariq.Api/Sync/SyncRules.cs b/src/AlFariq.Api/Sync/SyncRules.cs
+new file mode 100644
+index 0000000..8a96fe2
+--- /dev/null
++++ b/src/AlFariq.Api/Sync/SyncRules.cs
+@@ -0,0 +1,119 @@
++using System.Text.Json;
++using System.Text.Json.Nodes;
++using AlFariq.Domain;
++
++namespace AlFariq.Api;
++
++/// <summary>Ce que le serveur fait d'un changement (<see cref="SyncRules.Decide"/>).</summary>
++/// <param name="Outcome">Le sort annoncé à l'appareil.</param>
++/// <param name="Store">La version à enregistrer (sans numéro de version) ; null s'il n'y a rien à écrire.</param>
++/// <param name="Discarded">La version écartée, pour le journal des conflits ; null s'il n'y a pas de conflit.</param>
++public sealed record SyncDecision(SyncOutcome Outcome, SyncRecord? Store, SyncDiscard? Discarded);
++
++/// <summary>La version perdante d'un conflit.</summary>
++/// <param name="UpdatedAt">Sa date de modification.</param>
++/// <param name="Payload">Son contenu.</param>
++/// <param name="IncomingKept">Vrai si l'on a gardé la version de l'appareil, faux si c'est celle du serveur.</param>
++public sealed record SyncDiscard(DateTimeOffset UpdatedAt, JsonElement Payload, bool IncomingKept);
++
++/// <summary>
++/// Les règles de la synchronisation (US-022) : la dernière modification gagne. Fonctions pures, sans accès à la base.
++/// </summary>
++public static class SyncRules
++{
++    /// <summary>
++    /// Écart toléré entre l'horloge de l'appareil et celle du serveur. Une date plus avancée est ramenée à l'heure du
++    /// serveur : sans cela, un appareil dont l'horloge avance gagnerait tous les conflits, pour toujours.
++    /// </summary>
++    public static readonly TimeSpan MaxClockSkew = TimeSpan.FromMinutes(5);
++
++    /// <summary>Décide du sort d'un changement face à la version du serveur (<c>null</c> s'il n'en a pas).</summary>
++    public static SyncDecision Decide(SyncChange change, SyncRecord? existing, DateTimeOffset now)
++    {
++        ArgumentNullException.ThrowIfNull(change);
++
++        // Dates à la microseconde, comme la base : voir SyncTime.
++        now = SyncTime.Normalize(now);
++        change = change with
++        {
++            UpdatedAt = SyncTime.Normalize(change.UpdatedAt),
++            DeletedAt = SyncTime.Normalize(change.DeletedAt),
++            KnownUpdatedAt = SyncTime.Normalize(change.KnownUpdatedAt),
++        };
++        existing = existing is null
++            ? null
++            : existing with
++            {
++                UpdatedAt = SyncTime.Normalize(existing.UpdatedAt),
++                DeletedAt = SyncTime.Normalize(existing.DeletedAt),
++            };
++
++        var (incoming, adjusted) = ClampToNow(change, now);
++        var applied = adjusted ? SyncOutcome.Superseded : SyncOutcome.Applied;
++
++        if (existing is null)
++        {
++            return new SyncDecision(applied, ToRecord(incoming), null);
++        }
++
++        if (incoming.UpdatedAt > existing.UpdatedAt)
++        {
++            // L'appareil ignorait la version du serveur : deux appareils ont modifié l'entité chacun de leur côté.
++            var concurrent = incoming.KnownUpdatedAt != existing.UpdatedAt;
++            return new SyncDecision(
++                applied,
++                ToRecord(incoming),
++                concurrent ? new SyncDiscard(existing.UpdatedAt, existing.Payload, IncomingKept: true) : null);
++        }
++
++        if (incoming.UpdatedAt == existing.UpdatedAt && SameContent(incoming, existing))
++        {
++            // Un envoi rejoué (réponse perdue, nouvel essai) : déjà enregistré, aucun doublon.
++            return new SyncDecision(SyncOutcome.Duplicate, null, null);
++        }
++
++        // Plus ancienne, ou de même date mais différente : le serveur garde la sienne (même règle partout, donc tous
++        // les appareils finissent avec la même version).
++        return new SyncDecision(
++            SyncOutcome.Superseded,
++            null,
++            new SyncDiscard(incoming.UpdatedAt, incoming.Payload, IncomingKept: false));
++    }
++
++    private static (SyncChange Change, bool Adjusted) ClampToNow(SyncChange change, DateTimeOffset now)
++    {
++        var limit = now + MaxClockSkew;
++        if (change.UpdatedAt <= limit && (change.DeletedAt is null || change.DeletedAt <= limit))
++        {
++            return (change, false);
++        }
++
++        var updatedAt = change.UpdatedAt > limit ? now : change.UpdatedAt;
++        var deletedAt = change.DeletedAt > limit ? now : change.DeletedAt;
++
++        // Le contenu doit dire la même chose que les dates : l'appareil l'adoptera tel quel.
++        var payload = JsonNode.Parse(change.Payload.GetRawText())!.AsObject();
++        payload["updatedAt"] = updatedAt.ToString("O");
++        if (deletedAt is not null)
++        {
++            payload["deletedAt"] = deletedAt.Value.ToString("O");
++        }
++
++        using var document = JsonDocument.Parse(payload.ToJsonString());
++        return (change with
++        {
++            UpdatedAt = updatedAt,
++            DeletedAt = deletedAt,
++            Payload = document.RootElement.Clone(),
++        }, true);
++    }
++
++    private static SyncRecord ToRecord(SyncChange change) =>
++        new(change.Store, change.Id, change.UpdatedAt, change.DeletedAt, change.Payload, Version: 0);
++
++    private static bool SameContent(SyncChange incoming, SyncRecord existing) =>
++        incoming.DeletedAt == existing.DeletedAt
++        && JsonNode.DeepEquals(
++            JsonNode.Parse(incoming.Payload.GetRawText()),
++            JsonNode.Parse(existing.Payload.GetRawText()));
++}
+diff --git a/src/AlFariq.Api/Sync/SyncService.cs b/src/AlFariq.Api/Sync/SyncService.cs
+new file mode 100644
+index 0000000..5f94f11
+--- /dev/null
++++ b/src/AlFariq.Api/Sync/SyncService.cs
+@@ -0,0 +1,164 @@
++using System.Text.Json;
++using AlFariq.Domain;
++using AlFariq.Infrastructure;
++
++namespace AlFariq.Api;
++
++/// <summary>La requête de synchronisation est invalide (renvoyée en 400).</summary>
++public sealed class SyncRequestException : Exception
++{
++    public SyncRequestException(string message)
++        : base(message)
++    {
++    }
++}
++
++/// <summary>
++/// La synchronisation d'un compte (US-022) : enregistre les changements d'un appareil, puis lui rend ce que les autres
++/// appareils ont modifié. Un seul appel fait les deux, ce qui limite les allers-retours d'un serveur qui s'endort.
++/// </summary>
++public sealed class SyncService
++{
++    /// <summary>Changements acceptés par requête.</summary>
++    public const int MaxChanges = 200;
++
++    /// <summary>Taille maximale d'une entité en JSON, en caractères.</summary>
++    public const int MaxPayloadLength = 64 * 1024;
++
++    /// <summary>Enregistrements rendus par requête ; si besoin, l'appareil redemande aussitôt la suite.</summary>
++    public const int PageSize = 500;
++
++    private const int MaxDeviceIdLength = 64;
++
++    private readonly ISyncStore _store;
++    private readonly TimeProvider _clock;
++    private readonly ILogger<SyncService> _logger;
++
++    public SyncService(ISyncStore store, TimeProvider clock, ILogger<SyncService> logger)
++    {
++        _store = store;
++        _clock = clock;
++        _logger = logger;
++    }
++
++    /// <exception cref="SyncRequestException">La requête est invalide.</exception>
++    public async Task<SyncResponse> SyncAsync(Guid userId, SyncRequest request, CancellationToken cancellationToken)
++    {
++        Validate(request);
++
++        var results = new List<SyncResult>(request.Changes.Count);
++        if (request.Changes.Count > 0)
++        {
++            await using var work = await _store.BeginWriteAsync(userId, cancellationToken);
++            var version = work.LastVersion;
++            var now = _clock.GetUtcNow();
++
++            foreach (var change in request.Changes)
++            {
++                var existing = await work.FindAsync(change.Store, change.Id, cancellationToken);
++                var decision = SyncRules.Decide(change, existing, now);
++
++                SyncRecord? written = null;
++                if (decision.Store is { } toStore)
++                {
++                    written = toStore with { Version = ++version };
++                    await work.SaveAsync(written, request.DeviceId, cancellationToken);
++                }
++
++                if (decision.Discarded is { } discarded)
++                {
++                    var kept = discarded.IncomingKept ? SyncConflict.KeptIncoming : SyncConflict.KeptStored;
++                    var keptUpdatedAt = (written ?? existing)!.UpdatedAt;
++                    await work.AddConflictAsync(
++                        new SyncConflict(
++                            userId,
++                            change.Store,
++                            change.Id,
++                            request.DeviceId,
++                            now,
++                            kept,
++                            keptUpdatedAt,
++                            discarded.UpdatedAt,
++                            discarded.Payload),
++                        cancellationToken);
++                    _logger.LogInformation(
++                        "Conflit de synchronisation sur {Store}/{RecordId} (appareil {DeviceId}) : {Kept} gardée",
++                        change.Store,
++                        change.Id,
++                        request.DeviceId,
++                        kept);
++                }
++
++                results.Add(new SyncResult(
++                    change.Store,
++                    change.Id,
++                    decision.Outcome,
++                    decision.Outcome == SyncOutcome.Superseded ? written ?? existing : null));
++            }
++
++            await work.CommitAsync(version, cancellationToken);
++        }
++
++        var page = await _store.ReadSinceAsync(userId, request.Cursor, PageSize, cancellationToken);
++        var reset = request.Cursor > page.LastVersion;
++        if (reset)
++        {
++            // Le serveur est « en retard » sur l'appareil (base restaurée ou vidée) : on repart du début.
++            page = await _store.ReadSinceAsync(userId, 0, PageSize, cancellationToken);
++        }
++
++        var cursor = page.Records.Count > 0 ? page.Records[^1].Version : reset ? 0 : request.Cursor;
++        return new SyncResponse(results, page.Records, cursor, page.HasMore, reset);
++    }
++
++    private static void Validate(SyncRequest? request)
++    {
++        if (request is null || request.Changes is null)
++        {
++            throw new SyncRequestException("La requête est vide.");
++        }
++
++        if (string.IsNullOrWhiteSpace(request.DeviceId) || request.DeviceId.Length > MaxDeviceIdLength)
++        {
++            throw new SyncRequestException("L'identifiant d'appareil est absent ou trop long.");
++        }
++
++        if (request.Cursor < 0)
++        {
++            throw new SyncRequestException("Le curseur est négatif.");
++        }
++
++        if (request.Changes.Count > MaxChanges)
++        {
++            throw new SyncRequestException($"Au plus {MaxChanges} changements par requête.");
++        }
++
++        foreach (var change in request.Changes)
++        {
++            if (change is null || !SyncStores.IsKnown(change.Store))
++            {
++                throw new SyncRequestException($"Magasin inconnu : « {change?.Store} ».");
++            }
++
++            if (change.Id == Guid.Empty)
++            {
++                throw new SyncRequestException("L'identifiant d'une entité ne peut pas être vide.");
++            }
++
++            if (change.Payload.ValueKind != JsonValueKind.Object
++                || change.Payload.GetRawText().Length > MaxPayloadLength)
++            {
++                throw new SyncRequestException($"Le contenu de {change.Store}/{change.Id} est invalide ou trop gros.");
++            }
++
++            if (!change.Payload.TryGetProperty("id", out var id)
++                || id.ValueKind != JsonValueKind.String
++                || !Guid.TryParse(id.GetString(), out var payloadId)
++                || payloadId != change.Id)
++            {
++                throw new SyncRequestException(
++                    $"L'identifiant de {change.Store}/{change.Id} ne correspond pas à son contenu.");
++            }
++        }
++    }
++}
+diff --git a/src/AlFariq.Application/Sync/ISyncService.cs b/src/AlFariq.Application/Sync/ISyncService.cs
+new file mode 100644
+index 0000000..fb3c510
+--- /dev/null
++++ b/src/AlFariq.Application/Sync/ISyncService.cs
+@@ -0,0 +1,83 @@
++namespace AlFariq.Application.Sync;
++
++/// <summary>Où en est la synchronisation.</summary>
++public enum SyncState
++{
++    /// <summary>Pas de synchronisation : personne n'est connecté, ou cette installation n'a pas d'API.</summary>
++    Disabled,
++
++    /// <summary>Tout est à jour.</summary>
++    Synced,
++
++    /// <summary>Des modifications attendent d'être envoyées.</summary>
++    Pending,
++
++    /// <summary>Un échange avec le serveur est en cours.</summary>
++    Syncing,
++
++    /// <summary>Le serveur est injoignable : tout est gardé sur l'appareil et partira au retour du réseau.</summary>
++    Offline,
++
++    /// <summary>Un problème demande l'attention de l'utilisateur ; voir <see cref="SyncStatus.Problem"/>.</summary>
++    Error,
++}
++
++/// <summary>La cause d'une erreur de synchronisation.</summary>
++public enum SyncProblem
++{
++    None,
++
++    /// <summary>Le serveur refuse la connexion de l'utilisateur : il faut se reconnecter.</summary>
++    Unauthorized,
++
++    /// <summary>Les données de cet appareil appartiennent à un autre compte.</summary>
++    OtherAccount,
++
++    /// <summary>Le serveur refuse les données envoyées.</summary>
++    Rejected,
++
++    /// <summary>Le serveur est en panne ou ne répond pas correctement.</summary>
++    Server,
++
++    /// <summary>Une erreur inattendue sur l'appareil.</summary>
++    Unexpected,
++}
++
++/// <summary>L'état de la synchronisation, tel que l'indicateur l'affiche.</summary>
++/// <param name="State">Où elle en est.</param>
++/// <param name="Pending">Nombre d'éléments modifiés sur l'appareil qui ne sont pas encore envoyés.</param>
++/// <param name="LastSyncAt">Dernier échange réussi avec le serveur ; null s'il n'y en a pas eu.</param>
++/// <param name="Problem">La cause, quand <paramref name="State"/> est <see cref="SyncState.Error"/>.</param>
++/// <param name="Conflicts">Conflits résolus sur cet appareil (la version la plus récente a été gardée).</param>
++/// <param name="HasRemoteChanges">Vrai si un autre appareil a modifié des données depuis le dernier affichage.</param>
++public sealed record SyncStatus(
++    SyncState State,
++    int Pending,
++    DateTimeOffset? LastSyncAt,
++    SyncProblem Problem,
++    int Conflicts,
++    bool HasRemoteChanges)
++{
++    public static SyncStatus Disabled { get; } = new(SyncState.Disabled, 0, null, SyncProblem.None, 0, false);
++}
++
++/// <summary>
++/// La synchronisation (US-022) : les modifications faites sur l'appareil, hors ligne comprises, partent vers le serveur
++/// au retour du réseau, et celles des autres appareils arrivent. Sans compte connecté, elle ne fait rien.
++/// </summary>
++public interface ISyncService
++{
++    SyncStatus Status { get; }
++
++    /// <summary>Levé à chaque changement d'état.</summary>
++    event Action? Changed;
++
++    /// <summary>Branche la synchronisation sur le compte et les modifications ; une fois au démarrage.</summary>
++    Task InitializeAsync();
++
++    /// <summary>Synchronise maintenant (bouton « Relancer », retour du réseau). Sans effet si déjà en cours.</summary>
++    Task SyncNowAsync();
++
++    /// <summary>Note que l'utilisateur a vu les changements reçus d'un autre appareil.</summary>
++    void AcknowledgeRemoteChanges();
++}
+diff --git a/src/AlFariq.Client.Core/DependencyInjection.cs b/src/AlFariq.Client.Core/DependencyInjection.cs
+index d1b4b20..2bff855 100644
+--- a/src/AlFariq.Client.Core/DependencyInjection.cs
++++ b/src/AlFariq.Client.Core/DependencyInjection.cs
+@@ -13,6 +13,7 @@ public static class DependencyInjection
+     public static IServiceCollection AddAlFariqClientCore(this IServiceCollection services)
+     {
+         services.TryAddSingleton(TimeProvider.System);
++        services.TryAddSingleton<LocalChanges>();
+         services.TryAddSingleton<IDocumentStore, IndexedDbDocumentStore>();
+         services.TryAddSingleton<IStoragePersistence, StoragePersistence>();
+         services.TryAddSingleton<IBackupStore, LocalBackupStore>();
+@@ -36,7 +37,8 @@ public static class DependencyInjection
+         services.AddSingleton<IRepository<T>>(sp => new LocalRepository<T>(
+             sp.GetRequiredService<IDocumentStore>(),
+             sp.GetRequiredService<TimeProvider>(),
+-            storeName));
++            storeName,
++            sp.GetService<LocalChanges>()));
+         return services;
+     }
+ }
+diff --git a/src/AlFariq.Client.Core/Storage/LocalBackupStore.cs b/src/AlFariq.Client.Core/Storage/LocalBackupStore.cs
+index 06a353c..08f09ab 100644
+--- a/src/AlFariq.Client.Core/Storage/LocalBackupStore.cs
++++ b/src/AlFariq.Client.Core/Storage/LocalBackupStore.cs
+@@ -13,8 +13,13 @@ public sealed class LocalBackupStore : IBackupStore
+     private const string JournalKey = "backup";
+ 
+     private readonly IDocumentStore _store;
++    private readonly LocalChanges? _changes;
+ 
+-    public LocalBackupStore(IDocumentStore store) => _store = store;
++    public LocalBackupStore(IDocumentStore store, LocalChanges? changes = null)
++    {
++        _store = store;
++        _changes = changes;
++    }
+ 
+     public async Task<DataSnapshot> ReadDataAsync(CancellationToken cancellationToken = default)
+     {
+@@ -29,12 +34,12 @@ public sealed class LocalBackupStore : IBackupStore
+             await ReadAsync<MatchEvent>(LocalSchema.MatchEventsStore));
+     }
+ 
+-    public Task ReplaceDataAsync(DataSnapshot data, CancellationToken cancellationToken = default)
++    public async Task ReplaceDataAsync(DataSnapshot data, CancellationToken cancellationToken = default)
+     {
+         ArgumentNullException.ThrowIfNull(data);
+         cancellationToken.ThrowIfCancellationRequested();
+ 
+-        return _store.ReplaceAllAsync(new Dictionary<string, IReadOnlyDictionary<string, string>>
++        await _store.ReplaceAllAsync(new Dictionary<string, IReadOnlyDictionary<string, string>>
+         {
+             [LocalSchema.ProfilesStore] = Documents(data.Profiles),
+             [LocalSchema.PlayersStore] = Documents(data.Players),
+@@ -43,6 +48,9 @@ public sealed class LocalBackupStore : IBackupStore
+             [LocalSchema.MatchSidesStore] = Documents(data.Sides),
+             [LocalSchema.MatchEventsStore] = Documents(data.Events),
+         });
++
++        // US-022 : les données restaurées ou fusionnées doivent partir vers le compte.
++        _changes?.Raise();
+     }
+ 
+     public async Task<BackupJournal> ReadJournalAsync(CancellationToken cancellationToken = default)
+diff --git a/src/AlFariq.Client.Core/Storage/LocalChanges.cs b/src/AlFariq.Client.Core/Storage/LocalChanges.cs
+new file mode 100644
+index 0000000..87234ad
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Storage/LocalChanges.cs
+@@ -0,0 +1,12 @@
++namespace AlFariq.Client.Core.Storage;
++
++/// <summary>
++/// Prévient que des données locales viennent d'être modifiées par l'utilisateur (dépôts, restauration d'une
++/// sauvegarde). La synchronisation s'y abonne pour envoyer les modifications.
++/// </summary>
++public sealed class LocalChanges
++{
++    public event Action? Changed;
++
++    public void Raise() => Changed?.Invoke();
++}
+diff --git a/src/AlFariq.Client.Core/Storage/LocalRepository.cs b/src/AlFariq.Client.Core/Storage/LocalRepository.cs
+index bc605a9..91146c5 100644
+--- a/src/AlFariq.Client.Core/Storage/LocalRepository.cs
++++ b/src/AlFariq.Client.Core/Storage/LocalRepository.cs
+@@ -12,11 +12,13 @@ public sealed class LocalRepository<T> : IRepository<T> where T : Entity
+     private readonly IDocumentStore _store;
+     private readonly TimeProvider _clock;
+     private readonly string _storeName;
++    private readonly LocalChanges? _changes;
+ 
+     // Les écritures sont lues puis réécrites : on les fait une par une pour qu'aucune modification ne soit perdue.
+-    private readonly SemaphoreSlim _writeGate = new(1, 1);
++    // Le verrou est celui du magasin, partagé avec la synchronisation (US-022).
++    private readonly SemaphoreSlim _writeGate;
+ 
+-    public LocalRepository(IDocumentStore store, TimeProvider clock, string storeName)
++    public LocalRepository(IDocumentStore store, TimeProvider clock, string storeName, LocalChanges? changes = null)
+     {
+         ArgumentNullException.ThrowIfNull(store);
+         ArgumentNullException.ThrowIfNull(clock);
+@@ -25,6 +27,8 @@ public sealed class LocalRepository<T> : IRepository<T> where T : Entity
+         _store = store;
+         _clock = clock;
+         _storeName = storeName;
++        _changes = changes;
++        _writeGate = StoreGates.For(storeName);
+     }
+ 
+     public async Task<T> AddAsync(T entity, CancellationToken cancellationToken = default)
+@@ -46,6 +50,7 @@ public sealed class LocalRepository<T> : IRepository<T> where T : Entity
+             entity.DeletedAt = null;
+ 
+             await WriteAsync(entity);
++            _changes?.Raise();
+             return entity;
+         }
+         finally
+@@ -94,6 +99,7 @@ public sealed class LocalRepository<T> : IRepository<T> where T : Entity
+             entity.DeletedAt = null;
+ 
+             await WriteAsync(entity);
++            _changes?.Raise();
+             return entity;
+         }
+         finally
+@@ -118,6 +124,7 @@ public sealed class LocalRepository<T> : IRepository<T> where T : Entity
+             existing.UpdatedAt = now;
+ 
+             await WriteAsync(existing);
++            _changes?.Raise();
+             return true;
+         }
+         finally
+diff --git a/src/AlFariq.Client.Core/Storage/StoreGates.cs b/src/AlFariq.Client.Core/Storage/StoreGates.cs
+new file mode 100644
+index 0000000..ca79519
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Storage/StoreGates.cs
+@@ -0,0 +1,14 @@
++using System.Collections.Concurrent;
++
++namespace AlFariq.Client.Core.Storage;
++
++/// <summary>
++/// Un verrou par magasin local. Le dépôt et la synchronisation lisent puis réécrivent des documents : sans verrou
++/// commun, une modification de l'utilisateur et l'arrivée d'une version d'un autre appareil pourraient s'écraser.
++/// </summary>
++internal static class StoreGates
++{
++    private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new(StringComparer.Ordinal);
++
++    public static SemaphoreSlim For(string store) => Gates.GetOrAdd(store, _ => new SemaphoreSlim(1, 1));
++}
+diff --git a/src/AlFariq.Client.Core/Sync/SyncApiClient.cs b/src/AlFariq.Client.Core/Sync/SyncApiClient.cs
+new file mode 100644
+index 0000000..9b77568
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Sync/SyncApiClient.cs
+@@ -0,0 +1,79 @@
++using System.Net;
++using System.Net.Http.Headers;
++using System.Text;
++using System.Text.Json;
++using AlFariq.Application.Sync;
++using AlFariq.Domain;
++
++namespace AlFariq.Client.Core.Sync;
++
++/// <summary>Le résultat d'un appel : une réponse, ou la cause de l'échec.</summary>
++/// <param name="Response">La réponse du serveur ; null si l'appel a échoué.</param>
++/// <param name="Problem">Pourquoi il a échoué ; null en cas de succès ou de réseau absent.</param>
++/// <param name="Offline">Vrai si le serveur n'a pas pu être joint (pas de réseau, délai dépassé).</param>
++public sealed record SyncCall(SyncResponse? Response, SyncProblem? Problem, bool Offline);
++
++/// <summary>Appelle <c>POST /sync</c> de l'API (US-022).</summary>
++public sealed class SyncApiClient
++{
++    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
++
++    private readonly HttpClient _http;
++    private readonly SyncOptions _options;
++
++    public SyncApiClient(HttpClient http, SyncOptions options)
++    {
++        _http = http;
++        _options = options;
++    }
++
++    public async Task<SyncCall> SyncAsync(string accessToken, SyncRequest request, CancellationToken ct = default)
++    {
++        if (!_options.IsConfigured)
++        {
++            return new SyncCall(null, SyncProblem.Unexpected, false);
++        }
++
++        try
++        {
++            using var message = new HttpRequestMessage(HttpMethod.Post, _options.Endpoint("sync"))
++            {
++                Content = new StringContent(JsonSerializer.Serialize(request, Json), Encoding.UTF8, "application/json"),
++            };
++            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
++
++            using var response = await _http.SendAsync(message, ct);
++            if (!response.IsSuccessStatusCode)
++            {
++                return new SyncCall(null, ProblemFor(response.StatusCode), false);
++            }
++
++            var body = await response.Content.ReadAsStringAsync(ct);
++            var parsed = JsonSerializer.Deserialize<SyncResponse>(body, Json);
++            return parsed is null || parsed.Results is null || parsed.Changes is null
++                ? new SyncCall(null, SyncProblem.Server, false)
++                : new SyncCall(parsed, null, false);
++        }
++        catch (HttpRequestException)
++        {
++            return new SyncCall(null, null, true);
++        }
++        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
++        {
++            // Délai dépassé : le serveur gratuit met du temps à se réveiller, on réessaiera.
++            return new SyncCall(null, null, true);
++        }
++        catch (JsonException)
++        {
++            return new SyncCall(null, SyncProblem.Server, false);
++        }
++    }
++
++    private static SyncProblem ProblemFor(HttpStatusCode status) => status switch
++    {
++        HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => SyncProblem.Unauthorized,
++        HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge or HttpStatusCode.UnprocessableEntity
++            => SyncProblem.Rejected,
++        _ => SyncProblem.Server,
++    };
++}
+diff --git a/src/AlFariq.Client.Core/Sync/SyncDependencyInjection.cs b/src/AlFariq.Client.Core/Sync/SyncDependencyInjection.cs
+new file mode 100644
+index 0000000..8572b20
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Sync/SyncDependencyInjection.cs
+@@ -0,0 +1,31 @@
++using AlFariq.Application.Sync;
++using AlFariq.Client.Core.Storage;
++using AlFariq.Client.Core.Sync;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.DependencyInjection.Extensions;
++
++namespace AlFariq.Client.Core;
++
++public static class SyncDependencyInjection
++{
++    /// <summary>
++    /// Enregistre la synchronisation (US-022). Sans adresse d'API, elle reste inactive et l'appli fonctionne comme
++    /// avant ; elle exige aussi le compte (<c>AddAlFariqAccount</c>) et le stockage (<c>AddAlFariqClientCore</c>).
++    /// </summary>
++    public static IServiceCollection AddAlFariqSync(this IServiceCollection services, SyncOptions options)
++    {
++        ArgumentNullException.ThrowIfNull(options);
++
++        services.TryAddSingleton(TimeProvider.System);
++        services.TryAddSingleton<LocalChanges>();
++        services.TryAddSingleton(options);
++        services.TryAddSingleton<SyncStateStore>();
++        services.TryAddSingleton(sp => new SyncApiClient(
++            // L'API gratuite s'endort : son réveil peut prendre une minute.
++            new HttpClient { Timeout = TimeSpan.FromSeconds(90) },
++            sp.GetRequiredService<SyncOptions>()));
++        services.TryAddSingleton<SyncService>();
++        services.TryAddSingleton<ISyncService>(sp => sp.GetRequiredService<SyncService>());
++        return services;
++    }
++}
+diff --git a/src/AlFariq.Client.Core/Sync/SyncOptions.cs b/src/AlFariq.Client.Core/Sync/SyncOptions.cs
+new file mode 100644
+index 0000000..c1bb5b9
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Sync/SyncOptions.cs
+@@ -0,0 +1,20 @@
++namespace AlFariq.Client.Core.Sync;
++
++/// <summary>Où joindre l'API de synchronisation (US-022). Valeur publique, remplie au déploiement.</summary>
++public sealed class SyncOptions
++{
++    /// <summary>Adresse de l'API, par exemple <c>https://alfariq-api-test.onrender.com</c>.</summary>
++    public string? ApiUrl { get; init; }
++
++    /// <summary>Vrai si l'adresse est renseignée et valide ; sinon la synchronisation est désactivée.</summary>
++    public bool IsConfigured => BaseUri is not null;
++
++    public Uri? BaseUri => Uri.TryCreate(ApiUrl?.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri)
++        && uri.Scheme is "http" or "https"
++        ? uri
++        : null;
++
++    public Uri Endpoint(string path) => new(
++        BaseUri ?? throw new InvalidOperationException("L'adresse de l'API n'est pas renseignée."),
++        path.TrimStart('/'));
++}
+diff --git a/src/AlFariq.Client.Core/Sync/SyncService.cs b/src/AlFariq.Client.Core/Sync/SyncService.cs
+new file mode 100644
+index 0000000..94f5ab1
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Sync/SyncService.cs
+@@ -0,0 +1,508 @@
++using System.Text.Json;
++using System.Text.Json.Nodes;
++using AlFariq.Application.Auth;
++using AlFariq.Application.Sync;
++using AlFariq.Client.Core.Storage;
++using AlFariq.Domain;
++using Microsoft.JSInterop;
++
++namespace AlFariq.Client.Core.Sync;
++
++/// <summary>
++/// La synchronisation de l'appareil avec le compte (US-022).
++/// </summary>
++/// <remarks>
++/// Pas de file d'attente à part : une entité est « à envoyer » quand sa date de modification diffère de celle que le
++/// serveur a confirmée (<see cref="SyncSnapshot.Acks"/>). C'est ce qui rend l'envoi fiable (rien ne se perd si
++/// l'appli ferme entre l'écriture et l'envoi) et idempotent (rejouer donne le même état). Les éléments partent de
++/// la modification la plus ancienne à la plus récente, par lots. Les conflits suivent « la dernière modification
++/// gagne » : à date égale, la version du serveur l'emporte, partout.
++/// </remarks>
++public sealed class SyncService : ISyncService, IDisposable
++{
++    /// <summary>Entités envoyées par requête.</summary>
++    public const int BatchSize = 100;
++
++    private const int MaxRounds = 50;
++    private const int MaxJournal = 50;
++
++    private static readonly TimeSpan Debounce = TimeSpan.FromSeconds(3);
++    private static readonly TimeSpan PollEvery = TimeSpan.FromMinutes(3);
++
++    private readonly IDocumentStore _store;
++    private readonly SyncStateStore _state;
++    private readonly SyncApiClient _api;
++    private readonly IAccountService _account;
++    private readonly SyncOptions _options;
++    private readonly LocalChanges _changes;
++    private readonly TimeProvider _clock;
++    private readonly SemaphoreSlim _running = new(1, 1);
++
++    private ITimer? _debounceTimer;
++    private ITimer? _pollTimer;
++    private bool _initialized;
++    private bool _again;
++    private string? _lastUserId;
++
++    public SyncService(
++        IDocumentStore store,
++        SyncStateStore state,
++        SyncApiClient api,
++        IAccountService account,
++        SyncOptions options,
++        LocalChanges changes,
++        TimeProvider clock)
++    {
++        _store = store;
++        _state = state;
++        _api = api;
++        _account = account;
++        _options = options;
++        _changes = changes;
++        _clock = clock;
++    }
++
++    public SyncStatus Status { get; private set; } = SyncStatus.Disabled;
++
++    public event Action? Changed;
++
++    private bool IsEnabled => _options.IsConfigured && _account.Session is not null;
++
++    public async Task InitializeAsync()
++    {
++        if (_initialized)
++        {
++            return;
++        }
++
++        _initialized = true;
++        _lastUserId = _account.Session?.UserId;
++        _account.Changed += OnAccountChanged;
++        _changes.Changed += OnLocalChanged;
++        _debounceTimer = _clock.CreateTimer(
++            _ => StartSync(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
++        _pollTimer = _clock.CreateTimer(_ => StartSync(), null, PollEvery, PollEvery);
++
++        await SyncNowAsync();
++    }
++
++    public async Task SyncNowAsync()
++    {
++        if (!IsEnabled)
++        {
++            Set(SyncStatus.Disabled);
++            return;
++        }
++
++        // Déjà en cours : la ronde en cours recommencera une fois pour prendre en compte ce qui vient de changer.
++        if (!await _running.WaitAsync(0))
++        {
++            _again = true;
++            return;
++        }
++
++        try
++        {
++            do
++            {
++                _again = false;
++                await RunAsync();
++            }
++            while (_again && IsEnabled && Status.State is not SyncState.Error);
++        }
++        finally
++        {
++            _running.Release();
++        }
++    }
++
++    public void AcknowledgeRemoteChanges()
++    {
++        if (Status.HasRemoteChanges)
++        {
++            Set(Status with { HasRemoteChanges = false });
++        }
++    }
++
++    public void Dispose()
++    {
++        _account.Changed -= OnAccountChanged;
++        _changes.Changed -= OnLocalChanged;
++        _debounceTimer?.Dispose();
++        _pollTimer?.Dispose();
++        _running.Dispose();
++    }
++
++    private void StartSync() => _ = SyncNowAsync();
++
++    private void OnAccountChanged()
++    {
++        // Le jeton se renouvelle toutes les heures : on ne synchronise qu'à la connexion ou à la déconnexion.
++        var userId = _account.Session?.UserId;
++        if (userId == _lastUserId)
++        {
++            return;
++        }
++
++        _lastUserId = userId;
++        _ = SyncNowAsync();
++    }
++
++    private void OnLocalChanged()
++    {
++        if (!IsEnabled)
++        {
++            return;
++        }
++
++        _ = ShowPendingAsync();
++        _debounceTimer?.Change(Debounce, Timeout.InfiniteTimeSpan);
++    }
++
++    // Une modification vient d'être faite : l'indicateur passe tout de suite à « en attente ».
++    private async Task ShowPendingAsync()
++    {
++        try
++        {
++            var snapshot = await _state.LoadAsync();
++            var pending = (await ReadLocalAsync(snapshot)).Count(document => document.IsDirty);
++            if (Status.State is not (SyncState.Syncing or SyncState.Error))
++            {
++                Set(Status with
++                {
++                    State = pending > 0 ? SyncState.Pending : SyncState.Synced,
++                    Pending = pending,
++                });
++            }
++        }
++        catch (Exception exception) when (exception is JsonException or InvalidOperationException or JSException)
++        {
++            // L'indicateur reste tel quel ; la prochaine synchronisation le corrigera.
++        }
++    }
++
++    private async Task RunAsync()
++    {
++        Set(Status with { State = SyncState.Syncing, Problem = SyncProblem.None });
++
++        try
++        {
++            var snapshot = await _state.LoadAsync();
++            if (!ClaimDevice(snapshot))
++            {
++                await FinishAsync(snapshot, SyncState.Error, SyncProblem.OtherAccount, false);
++                return;
++            }
++
++            var remoteChanged = false;
++            for (var round = 0; round < MaxRounds; round++)
++            {
++                var token = await _account.GetAccessTokenAsync();
++                if (token is null)
++                {
++                    // Déconnecté, ou jeton expiré sans réseau pour le renouveler : on réessaiera au retour du réseau.
++                    var state = _account.Session is null ? SyncState.Disabled : SyncState.Offline;
++                    await FinishAsync(snapshot, state, SyncProblem.None, remoteChanged);
++                    return;
++                }
++
++                var local = await ReadLocalAsync(snapshot);
++                var pending = local
++                    .Where(document => document.IsDirty)
++                    .OrderBy(document => document.UpdatedAt)
++                    .ThenBy(document => document.Id)
++                    .Take(BatchSize)
++                    .ToList();
++
++                var call = await _api.SyncAsync(
++                    token,
++                    new SyncRequest(snapshot.DeviceId, snapshot.Cursor, pending.Select(ToChange).ToList()));
++
++                if (call.Response is not { } response)
++                {
++                    var state = call.Offline ? SyncState.Offline : SyncState.Error;
++                    await FinishAsync(snapshot, state, call.Problem ?? SyncProblem.None, remoteChanged);
++                    return;
++                }
++
++                remoteChanged |= await ApplyAsync(snapshot, pending, response);
++                snapshot.LastSyncAt = _clock.GetUtcNow();
++                await _state.SaveAsync(snapshot);
++
++                if (!response.HasMore && pending.Count < BatchSize)
++                {
++                    break;
++                }
++            }
++
++            await FinishAsync(snapshot, null, SyncProblem.None, remoteChanged);
++        }
++        catch (Exception exception) when (exception is JsonException or InvalidOperationException or JSException)
++        {
++            Set(Status with { State = SyncState.Error, Problem = SyncProblem.Unexpected });
++        }
++    }
++
++    /// <summary>Rattache les données de l'appareil au compte connecté ; faux si elles sont d'un autre compte.</summary>
++    private bool ClaimDevice(SyncSnapshot snapshot)
++    {
++        var userId = _account.Session?.UserId;
++        if (snapshot.UserId is null)
++        {
++            snapshot.UserId = userId;
++            return true;
++        }
++
++        return snapshot.UserId == userId;
++    }
++
++    private async Task FinishAsync(SyncSnapshot snapshot, SyncState? forced, SyncProblem problem, bool remoteChanged)
++    {
++        if (forced == SyncState.Disabled)
++        {
++            Set(SyncStatus.Disabled);
++            return;
++        }
++
++        var pending = (await ReadLocalAsync(snapshot)).Count(document => document.IsDirty);
++        var state = forced ?? (pending > 0 ? SyncState.Pending : SyncState.Synced);
++        Set(new SyncStatus(
++            state,
++            pending,
++            snapshot.LastSyncAt,
++            problem,
++            snapshot.Journal.Count,
++            Status.HasRemoteChanges || remoteChanged));
++    }
++
++    private void Set(SyncStatus status)
++    {
++        Status = status;
++        Changed?.Invoke();
++    }
++
++    // Les documents de tous les magasins synchronisés, chacun avec sa date et son état « à envoyer ».
++    private async Task<List<LocalDocument>> ReadLocalAsync(SyncSnapshot snapshot)
++    {
++        var documents = new List<LocalDocument>();
++        foreach (var store in SyncStores.All)
++        {
++            foreach (var json in await _store.GetAllAsync(store))
++            {
++                if (LocalDocument.TryRead(store, json, snapshot.Acks) is { } document)
++                {
++                    documents.Add(document);
++                }
++            }
++        }
++
++        return documents;
++    }
++
++    private static SyncChange ToChange(LocalDocument document)
++    {
++        using var parsed = JsonDocument.Parse(document.Json);
++        return new SyncChange(
++            document.Store,
++            document.Id,
++            document.UpdatedAt,
++            document.DeletedAt,
++            parsed.RootElement.Clone(),
++            document.Acked);
++    }
++
++    // Applique la réponse : d'abord le sort des changements envoyés, puis ce que les autres appareils ont modifié.
++    private async Task<bool> ApplyAsync(SyncSnapshot snapshot, List<LocalDocument> sent, SyncResponse response)
++    {
++        if (response.Reset)
++        {
++            // Le serveur a perdu ses données (base restaurée ou vidée) : tout ce qui est ici est à renvoyer.
++            snapshot.Acks.Clear();
++        }
++
++        var remoteChanged = false;
++        for (var i = 0; i < response.Results.Count && i < sent.Count; i++)
++        {
++            var result = response.Results[i];
++            var document = sent[i];
++            if (result.Store != document.Store || result.Id != document.Id)
++            {
++                continue;
++            }
++
++            if (result.Outcome != SyncOutcome.Superseded || result.Current is null)
++            {
++                snapshot.Acks[SyncSnapshot.Key(document.Store, document.Id)] = document.UpdatedAt;
++                continue;
++            }
++
++            // Le serveur garde une autre version : la nôtre est écartée, sauf si elle a encore changé entre-temps.
++            remoteChanged |= await AdoptAsync(snapshot, result.Current, document.UpdatedAt, journal: true);
++        }
++
++        foreach (var record in response.Changes)
++        {
++            remoteChanged |= await ApplyRemoteAsync(snapshot, record);
++        }
++
++        snapshot.Cursor = response.Cursor;
++        return remoteChanged;
++    }
++
++    private async Task<bool> ApplyRemoteAsync(SyncSnapshot snapshot, SyncRecord record)
++    {
++        var gate = StoreGates.For(record.Store);
++        await gate.WaitAsync();
++        try
++        {
++            var key = SyncSnapshot.Key(record.Store, record.Id);
++            var remoteUpdatedAt = SyncTime.Normalize(record.UpdatedAt);
++            var localJson = await _store.GetAsync(record.Store, LocalJson.Key(record.Id));
++
++            if (localJson is null)
++            {
++                await _store.PutAsync(record.Store, LocalJson.Key(record.Id), record.Payload.GetRawText());
++                snapshot.Acks[key] = remoteUpdatedAt;
++                return true;
++            }
++
++            var localUpdatedAt = LocalDocument.UpdatedAtOf(localJson);
++            var isDirty = !snapshot.Acks.TryGetValue(key, out var acked) || acked != localUpdatedAt;
++
++            if (!isDirty && remoteUpdatedAt == localUpdatedAt)
++            {
++                // Notre propre envoi qui revient : déjà à jour.
++                return false;
++            }
++
++            if (isDirty && remoteUpdatedAt < localUpdatedAt)
++            {
++                // Modifié ici plus récemment : la version de l'appareil gagne. On retient celle du serveur, pour que
++                // l'envoi suivant ne soit pas pris pour un écrasement à l'aveugle.
++                snapshot.Acks[key] = remoteUpdatedAt;
++                return false;
++            }
++
++            if (isDirty && remoteUpdatedAt == localUpdatedAt && SameContent(localJson, record.Payload))
++            {
++                snapshot.Acks[key] = remoteUpdatedAt;
++                return false;
++            }
++
++            if (isDirty)
++            {
++                AddJournal(snapshot, record.Store, record.Id, localUpdatedAt);
++            }
++
++            await _store.PutAsync(record.Store, LocalJson.Key(record.Id), record.Payload.GetRawText());
++            snapshot.Acks[key] = remoteUpdatedAt;
++            return true;
++        }
++        finally
++        {
++            gate.Release();
++        }
++    }
++
++    private async Task<bool> AdoptAsync(
++        SyncSnapshot snapshot, SyncRecord current, DateTimeOffset sentUpdatedAt, bool journal)
++    {
++        var gate = StoreGates.For(current.Store);
++        await gate.WaitAsync();
++        try
++        {
++            var key = SyncSnapshot.Key(current.Store, current.Id);
++            var remoteUpdatedAt = SyncTime.Normalize(current.UpdatedAt);
++            var localJson = await _store.GetAsync(current.Store, LocalJson.Key(current.Id));
++            var localUpdatedAt = localJson is null ? (DateTimeOffset?)null : LocalDocument.UpdatedAtOf(localJson);
++
++            // Modifié sur l'appareil depuis l'envoi : cette nouvelle modification partira au prochain tour.
++            snapshot.Acks[key] = remoteUpdatedAt;
++            if (localUpdatedAt is not null && localUpdatedAt != sentUpdatedAt)
++            {
++                return false;
++            }
++
++            await _store.PutAsync(current.Store, LocalJson.Key(current.Id), current.Payload.GetRawText());
++            if (journal)
++            {
++                AddJournal(snapshot, current.Store, current.Id, sentUpdatedAt);
++            }
++
++            return true;
++        }
++        finally
++        {
++            gate.Release();
++        }
++    }
++
++    private void AddJournal(SyncSnapshot snapshot, string store, Guid id, DateTimeOffset lostUpdatedAt)
++    {
++        snapshot.Journal.Add(
++            new SyncJournalEntry(_clock.GetUtcNow(), store, id, SyncJournalEntry.KeptRemote, lostUpdatedAt));
++        if (snapshot.Journal.Count > MaxJournal)
++        {
++            snapshot.Journal.RemoveRange(0, snapshot.Journal.Count - MaxJournal);
++        }
++    }
++
++    private static bool SameContent(string localJson, JsonElement remote) =>
++        JsonNode.DeepEquals(JsonNode.Parse(localJson), JsonNode.Parse(remote.GetRawText()));
++
++    /// <summary>Un document local, lu pour la synchronisation.</summary>
++    private sealed record LocalDocument(
++        string Store,
++        Guid Id,
++        DateTimeOffset UpdatedAt,
++        DateTimeOffset? DeletedAt,
++        string Json,
++        DateTimeOffset? Acked)
++    {
++        public bool IsDirty => Acked != UpdatedAt;
++
++        public static LocalDocument? TryRead(
++            string store, string json, IReadOnlyDictionary<string, DateTimeOffset> acks)
++        {
++            try
++            {
++                using var parsed = JsonDocument.Parse(json);
++                var root = parsed.RootElement;
++                if (root.ValueKind != JsonValueKind.Object
++                    || !root.TryGetProperty("id", out var idElement)
++                    || !Guid.TryParse(idElement.GetString(), out var id))
++                {
++                    return null;
++                }
++
++                var updatedAt = DateOf(root, "updatedAt") ?? DateTimeOffset.MinValue;
++                DateTimeOffset? acked = acks.TryGetValue(SyncSnapshot.Key(store, id), out var value) ? value : null;
++                return new LocalDocument(store, id, updatedAt, DateOf(root, "deletedAt"), json, acked);
++            }
++            catch (JsonException)
++            {
++                return null;
++            }
++        }
++
++        public static DateTimeOffset UpdatedAtOf(string json)
++        {
++            try
++            {
++                using var parsed = JsonDocument.Parse(json);
++                return DateOf(parsed.RootElement, "updatedAt") ?? DateTimeOffset.MinValue;
++            }
++            catch (JsonException)
++            {
++                return DateTimeOffset.MinValue;
++            }
++        }
++
++        private static DateTimeOffset? DateOf(JsonElement element, string name) =>
++            element.TryGetProperty(name, out var value)
++            && value.ValueKind == JsonValueKind.String
++            && value.TryGetDateTimeOffset(out var date)
++                ? SyncTime.Normalize(date)
++                : null;
++    }
++}
+diff --git a/src/AlFariq.Client.Core/Sync/SyncSnapshot.cs b/src/AlFariq.Client.Core/Sync/SyncSnapshot.cs
+new file mode 100644
+index 0000000..3fd4ce1
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Sync/SyncSnapshot.cs
+@@ -0,0 +1,38 @@
++namespace AlFariq.Client.Core.Sync;
++
++/// <summary>Un conflit résolu sur cet appareil : la version la plus récente a été gardée.</summary>
++/// <param name="At">Quand.</param>
++/// <param name="Store">Le magasin de l'entité.</param>
++/// <param name="Id">L'identifiant de l'entité.</param>
++/// <param name="Kept"><see cref="KeptRemote"/> : la version du serveur a remplacé celle de l'appareil.</param>
++/// <param name="LostUpdatedAt">La date de modification de la version écartée.</param>
++public sealed record SyncJournalEntry(
++    DateTimeOffset At, string Store, Guid Id, string Kept, DateTimeOffset LostUpdatedAt)
++{
++    public const string KeptRemote = "remote";
++}
++
++/// <summary>
++/// Ce que l'appareil retient de la synchronisation (magasin technique) : sans file d'attente à part, les éléments à
++/// envoyer se déduisent en comparant chaque entité à la version que le serveur a confirmée (<see cref="Acks"/>).
++/// </summary>
++public sealed class SyncSnapshot
++{
++    /// <summary>Identifiant de cet appareil, pour le journal du serveur.</summary>
++    public string DeviceId { get; set; } = Guid.NewGuid().ToString("N");
++
++    /// <summary>Le compte auquel appartiennent les données de l'appareil, une fois synchronisé ; null avant.</summary>
++    public string? UserId { get; set; }
++
++    /// <summary>La version du dernier enregistrement du serveur reçu.</summary>
++    public long Cursor { get; set; }
++
++    public DateTimeOffset? LastSyncAt { get; set; }
++
++    /// <summary>Par « magasin/identifiant », la date de modification de la version connue du serveur.</summary>
++    public Dictionary<string, DateTimeOffset> Acks { get; set; } = new(StringComparer.Ordinal);
++
++    public List<SyncJournalEntry> Journal { get; set; } = [];
++
++    public static string Key(string store, Guid id) => store + "/" + id.ToString("D");
++}
+diff --git a/src/AlFariq.Client.Core/Sync/SyncStateStore.cs b/src/AlFariq.Client.Core/Sync/SyncStateStore.cs
+new file mode 100644
+index 0000000..9687f08
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Sync/SyncStateStore.cs
+@@ -0,0 +1,36 @@
++using System.Text.Json;
++using AlFariq.Client.Core.Storage;
++
++namespace AlFariq.Client.Core.Sync;
++
++/// <summary>Lit et écrit le <see cref="SyncSnapshot"/> dans le magasin technique.</summary>
++public sealed class SyncStateStore
++{
++    private const string Key = "sync";
++
++    private readonly IDocumentStore _store;
++
++    public SyncStateStore(IDocumentStore store) => _store = store;
++
++    public async Task<SyncSnapshot> LoadAsync()
++    {
++        var json = await _store.GetAsync(LocalSchema.MetaStore, Key);
++        if (json is null)
++        {
++            return new SyncSnapshot();
++        }
++
++        try
++        {
++            return LocalJson.Deserialize<SyncSnapshot>(json);
++        }
++        catch (JsonException)
++        {
++            // Illisible : tout redevient « à envoyer » et la réception repart du début. Rien n'est perdu.
++            return new SyncSnapshot();
++        }
++    }
++
++    public Task SaveAsync(SyncSnapshot snapshot) =>
++        _store.PutAsync(LocalSchema.MetaStore, Key, LocalJson.Serialize(snapshot));
++}
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index 7f89ff4..d3482a0 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,27 @@
+ {
+   "entries": [
++    {
++      "version": "0.28.0",
++      "date": "2026-12-16",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Quand tu es connecté, tes joueurs et tes matchs se synchronisent avec ton compte : ce que tu modifies sans réseau part au retour du réseau, et ce que tu modifies sur un autre appareil arrive ici.",
++            "en": "When you are signed in, your players and matches sync with your account: what you change offline is sent when the network is back, and what you change on another device arrives here.",
++            "ar": "عند تسجيل الدخول تتم مزامنة لاعبيك ومبارياتك مع حسابك: ما تعدّله دون شبكة يُرسل عند عودتها، وما تعدّله على جهاز آخر يصلك هنا."
++          }
++        },
++        {
++          "type": "added",
++          "text": {
++            "fr": "Un indicateur montre si tout est synchronisé, en attente ou en erreur, et permet de relancer. Si tu modifies la même chose sur deux appareils, la dernière modification est gardée.",
++            "en": "An indicator shows whether everything is synced, waiting or in error, and lets you retry. If you change the same thing on two devices, the latest change is kept.",
++            "ar": "يُظهر مؤشر ما إذا كان كل شيء متزامنًا أو في الانتظار أو به خطأ، ويتيح إعادة المحاولة. إذا عدّلت الشيء نفسه على جهازين يُحتفظ بآخر تعديل."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.27.1",
+       "date": "2026-12-12",
+diff --git a/src/AlFariq.Domain/Sync/SyncContracts.cs b/src/AlFariq.Domain/Sync/SyncContracts.cs
+new file mode 100644
+index 0000000..eeb5886
+--- /dev/null
++++ b/src/AlFariq.Domain/Sync/SyncContracts.cs
+@@ -0,0 +1,75 @@
++using System.Text.Json;
++using System.Text.Json.Serialization;
++
++namespace AlFariq.Domain;
++
++/// <summary>Une entité modifiée sur l'appareil, telle qu'elle est envoyée à l'API (US-022).</summary>
++/// <param name="Store">Le magasin local (voir <see cref="SyncStores"/>).</param>
++/// <param name="Id">L'identifiant de l'entité, créé par le client.</param>
++/// <param name="UpdatedAt">Sa date de dernière modification : la plus récente gagne en cas de conflit.</param>
++/// <param name="DeletedAt">Sa date de suppression logique ; null si elle est active.</param>
++/// <param name="Payload">L'entité entière, en JSON, comme elle est gardée sur l'appareil.</param>
++/// <param name="KnownUpdatedAt">
++/// La date de modification de la version du serveur que l'appareil connaît ; null si l'appareil n'a jamais reçu
++/// ni envoyé cette entité. Si le serveur a une autre version, deux appareils l'ont modifiée chacun de leur côté :
++/// c'est un conflit.
++/// </param>
++public sealed record SyncChange(
++    string Store,
++    Guid Id,
++    DateTimeOffset UpdatedAt,
++    DateTimeOffset? DeletedAt,
++    JsonElement Payload,
++    DateTimeOffset? KnownUpdatedAt);
++
++/// <summary>Une entité telle que le serveur la garde.</summary>
++/// <param name="Version">Numéro d'ordre de l'enregistrement dans le compte : on ne reçoit que le nouveau.</param>
++public sealed record SyncRecord(
++    string Store,
++    Guid Id,
++    DateTimeOffset UpdatedAt,
++    DateTimeOffset? DeletedAt,
++    JsonElement Payload,
++    long Version);
++
++/// <summary>Ce que le serveur a fait d'un changement envoyé.</summary>
++[JsonConverter(typeof(JsonStringEnumConverter<SyncOutcome>))]
++public enum SyncOutcome
++{
++    /// <summary>Le changement est enregistré tel quel.</summary>
++    Applied,
++
++    /// <summary>Le serveur avait déjà exactement cette version (envoi rejoué) : rien n'a changé.</summary>
++    Duplicate,
++
++    /// <summary>Le serveur a gardé une autre version, plus récente ou corrigée : l'appareil doit l'adopter.</summary>
++    Superseded,
++}
++
++/// <summary>
++/// Le sort d'un changement envoyé. <paramref name="Current"/> n'est donné que s'il est
++/// <see cref="SyncOutcome.Superseded"/>.
++/// </summary>
++public sealed record SyncResult(string Store, Guid Id, SyncOutcome Outcome, SyncRecord? Current);
++
++/// <summary>Une requête de synchronisation : ce que l'appareil envoie et jusqu'où il a déjà tout reçu.</summary>
++/// <param name="DeviceId">Identifiant de l'appareil, pour le journal des conflits.</param>
++/// <param name="Cursor">Le <see cref="SyncRecord.Version"/> du dernier enregistrement reçu ; 0 au début.</param>
++/// <param name="Changes">Les modifications de l'appareil, de la plus ancienne à la plus récente.</param>
++public sealed record SyncRequest(string DeviceId, long Cursor, IReadOnlyList<SyncChange> Changes);
++
++/// <summary>La réponse : le sort de chaque changement envoyé, puis ce que les autres appareils ont modifié.</summary>
++/// <param name="Results">Un résultat par changement envoyé, dans le même ordre.</param>
++/// <param name="Changes">Les enregistrements plus récents que le curseur de la requête (une page).</param>
++/// <param name="Cursor">Le curseur à renvoyer la fois suivante.</param>
++/// <param name="HasMore">Vrai s'il reste des enregistrements à recevoir : redemander tout de suite.</param>
++/// <param name="Reset">
++/// Vrai si le curseur de l'appareil dépassait celui du serveur (base restaurée ou vidée) : l'appareil doit tout
++/// renvoyer, et la page reçue repart du début.
++/// </param>
++public sealed record SyncResponse(
++    IReadOnlyList<SyncResult> Results,
++    IReadOnlyList<SyncRecord> Changes,
++    long Cursor,
++    bool HasMore,
++    bool Reset);
+diff --git a/src/AlFariq.Domain/Sync/SyncStores.cs b/src/AlFariq.Domain/Sync/SyncStores.cs
+new file mode 100644
+index 0000000..b5683e2
+--- /dev/null
++++ b/src/AlFariq.Domain/Sync/SyncStores.cs
+@@ -0,0 +1,20 @@
++namespace AlFariq.Domain;
++
++/// <summary>
++/// Les magasins locaux (un par type d'entité) que la synchronisation (US-022) envoie et reçoit. L'API refuse tout
++/// autre nom. Un nouveau type d'entité doit y être ajouté, comme dans <see cref="DataSnapshot"/> (un test le vérifie).
++/// </summary>
++public static class SyncStores
++{
++    public const string Profiles = "profiles";
++    public const string Players = "players";
++    public const string Matches = "matches";
++    public const string MatchParticipants = "match_participants";
++    public const string MatchSides = "match_sides";
++    public const string MatchEvents = "match_events";
++
++    public static IReadOnlyList<string> All { get; } =
++        [Profiles, Players, Matches, MatchParticipants, MatchSides, MatchEvents];
++
++    public static bool IsKnown(string? store) => store is not null && All.Contains(store);
++}
+diff --git a/src/AlFariq.Domain/Sync/SyncTime.cs b/src/AlFariq.Domain/Sync/SyncTime.cs
+new file mode 100644
+index 0000000..5dd959b
+--- /dev/null
++++ b/src/AlFariq.Domain/Sync/SyncTime.cs
+@@ -0,0 +1,16 @@
++namespace AlFariq.Domain;
++
++/// <summary>
++/// Les dates de la synchronisation (US-022) sont comparées à la microseconde, la précision de PostgreSQL : sans cela,
++/// une date relue en base (tronquée) différerait de celle de l'appareil (au dix-millionième de seconde) et chaque
++/// synchronisation croirait l'entité modifiée.
++/// </summary>
++public static class SyncTime
++{
++    private const long TicksPerMicrosecond = 10;
++
++    public static DateTimeOffset Normalize(DateTimeOffset value) =>
++        new(value.Ticks - (value.Ticks % TicksPerMicrosecond), value.Offset);
++
++    public static DateTimeOffset? Normalize(DateTimeOffset? value) => value is { } date ? Normalize(date) : null;
++}
+diff --git a/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs b/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs
+index 9c2eec2..bcaf43f 100644
+--- a/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs
++++ b/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs
+@@ -40,6 +40,7 @@ public static class DatabaseServiceCollectionExtensions
+         if (!string.IsNullOrWhiteSpace(urlOrConnectionString))
+         {
+             services.AddDbContext<AlFariqDbContext>(options => options.UseAlFariqDatabase(urlOrConnectionString));
++            services.AddScoped<ISyncStore, PostgresSyncStore>();
+         }
+ 
+         return services;
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261216000000_SyncTables.Designer.cs b/src/AlFariq.Infrastructure/Migrations/20261216000000_SyncTables.Designer.cs
+new file mode 100644
+index 0000000..3c5c538
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261216000000_SyncTables.Designer.cs
+@@ -0,0 +1,28 @@
++// <auto-generated />
++using AlFariq.Infrastructure;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Infrastructure;
++using Microsoft.EntityFrameworkCore.Migrations;
++using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++[DbContext(typeof(AlFariqDbContext))]
++[Migration("20261216000000_SyncTables")]
++partial class SyncTables
++{
++    /// <inheritdoc />
++    protected override void BuildTargetModel(ModelBuilder modelBuilder)
++    {
++#pragma warning disable 612, 618
++        modelBuilder
++            .HasDefaultSchema("alfariq")
++            .HasAnnotation("ProductVersion", "10.0.0")
++            .HasAnnotation("Relational:MaxIdentifierLength", 63);
++
++        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
++#pragma warning restore 612, 618
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261216000000_SyncTables.cs b/src/AlFariq.Infrastructure/Migrations/20261216000000_SyncTables.cs
+new file mode 100644
+index 0000000..bba9f57
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261216000000_SyncTables.cs
+@@ -0,0 +1,85 @@
++using Microsoft.EntityFrameworkCore.Migrations;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++/// <summary>
++/// Tables de la synchronisation (US-022), écrites en SQL : ce sont des documents JSON génériques lus par
++/// <c>PostgresSyncStore</c>, sans entités EF Core. La sécurité au niveau des lignes (RLS) est activée sans aucune
++/// politique : les rôles publics de Supabase ne voient rien, seule l'API (propriétaire des tables) y accède.
++/// </summary>
++public partial class SyncTables : Migration
++{
++    private static readonly string[] Tables = ["sync_records", "sync_cursors", "sync_conflicts"];
++
++    protected override void Up(MigrationBuilder migrationBuilder)
++    {
++        // Une ligne par entité d'un compte. « version » : numéro d'ordre dans le compte, qui sert de curseur.
++        migrationBuilder.Sql("""
++            CREATE TABLE alfariq.sync_records (
++                user_id uuid NOT NULL,
++                store text NOT NULL,
++                id uuid NOT NULL,
++                payload jsonb NOT NULL,
++                updated_at timestamptz NOT NULL,
++                deleted_at timestamptz NULL,
++                version bigint NOT NULL,
++                device_id text NOT NULL,
++                CONSTRAINT pk_sync_records PRIMARY KEY (user_id, store, id)
++            )
++            """);
++        migrationBuilder.Sql("CREATE INDEX ix_sync_records_user_version ON alfariq.sync_records (user_id, version)");
++
++        // Dernier numéro de version attribué à un compte ; sa ligne sert de verrou à chaque envoi.
++        migrationBuilder.Sql("""
++            CREATE TABLE alfariq.sync_cursors (
++                user_id uuid NOT NULL PRIMARY KEY,
++                last_version bigint NOT NULL
++            )
++            """);
++
++        // Journal des conflits : la version écartée est conservée pour pouvoir la retrouver.
++        migrationBuilder.Sql("""
++            CREATE TABLE alfariq.sync_conflicts (
++                id uuid NOT NULL PRIMARY KEY,
++                user_id uuid NOT NULL,
++                store text NOT NULL,
++                record_id uuid NOT NULL,
++                device_id text NOT NULL,
++                detected_at timestamptz NOT NULL,
++                kept text NOT NULL,
++                kept_updated_at timestamptz NOT NULL,
++                discarded_updated_at timestamptz NOT NULL,
++                discarded_payload jsonb NOT NULL
++            )
++            """);
++        migrationBuilder.Sql(
++            "CREATE INDEX ix_sync_conflicts_user_detected ON alfariq.sync_conflicts (user_id, detected_at)");
++
++        foreach (var table in Tables)
++        {
++            migrationBuilder.Sql($"ALTER TABLE alfariq.{table} ENABLE ROW LEVEL SECURITY");
++            migrationBuilder.Sql($$"""
++                DO $$
++                BEGIN
++                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
++                        REVOKE ALL ON alfariq.{{table}} FROM anon;
++                    END IF;
++                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
++                        REVOKE ALL ON alfariq.{{table}} FROM authenticated;
++                    END IF;
++                END
++                $$
++                """);
++        }
++    }
++
++    protected override void Down(MigrationBuilder migrationBuilder)
++    {
++        foreach (var table in Tables)
++        {
++            migrationBuilder.Sql($"DROP TABLE IF EXISTS alfariq.{table}");
++        }
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/Sync/ISyncStore.cs b/src/AlFariq.Infrastructure/Sync/ISyncStore.cs
+new file mode 100644
+index 0000000..4a507dc
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Sync/ISyncStore.cs
+@@ -0,0 +1,62 @@
++using System.Text.Json;
++using AlFariq.Domain;
++
++namespace AlFariq.Infrastructure;
++
++/// <summary>Une entrée du journal des conflits : deux appareils ont modifié la même entité.</summary>
++/// <param name="Kept">
++/// <see cref="KeptStored"/> si le serveur a gardé sa version, <see cref="KeptIncoming"/> si c'est celle de l'appareil.
++/// </param>
++public sealed record SyncConflict(
++    Guid UserId,
++    string Store,
++    Guid RecordId,
++    string DeviceId,
++    DateTimeOffset DetectedAt,
++    string Kept,
++    DateTimeOffset KeptUpdatedAt,
++    DateTimeOffset DiscardedUpdatedAt,
++    JsonElement DiscardedPayload)
++{
++    public const string KeptStored = "stored";
++
++    public const string KeptIncoming = "incoming";
++}
++
++/// <summary>Une page d'enregistrements plus récents qu'un curseur.</summary>
++/// <param name="Records">Les enregistrements, du plus ancien au plus récent.</param>
++/// <param name="HasMore">Vrai s'il en reste après cette page.</param>
++/// <param name="LastVersion">Le dernier numéro attribué dans le compte (0 si rien n'a jamais été envoyé).</param>
++public sealed record SyncPage(IReadOnlyList<SyncRecord> Records, bool HasMore, long LastVersion);
++
++/// <summary>Les entités synchronisées d'un compte (US-022), gardées en JSON, une ligne par entité.</summary>
++public interface ISyncStore
++{
++    /// <summary>
++    /// Ouvre une écriture : un seul envoi à la fois par compte, pour que les numéros de version soient attribués et
++    /// validés dans l'ordre (un appareil ne manque alors jamais un enregistrement). Tout réussit ou rien ne change.
++    /// </summary>
++    Task<ISyncWork> BeginWriteAsync(Guid userId, CancellationToken cancellationToken);
++
++    /// <summary>Les enregistrements après <paramref name="cursor"/>, au plus <paramref name="limit"/>.</summary>
++    Task<SyncPage> ReadSinceAsync(Guid userId, long cursor, int limit, CancellationToken cancellationToken);
++}
++
++/// <summary>
++/// Une écriture en cours (voir <see cref="ISyncStore.BeginWriteAsync"/>). Sans <see cref="CommitAsync"/>, annulée.
++/// </summary>
++public interface ISyncWork : IAsyncDisposable
++{
++    /// <summary>Le dernier numéro de version attribué avant cette écriture.</summary>
++    long LastVersion { get; }
++
++    Task<SyncRecord?> FindAsync(string store, Guid id, CancellationToken cancellationToken);
++
++    /// <summary>Crée ou remplace l'enregistrement, qui porte son numéro de version.</summary>
++    Task SaveAsync(SyncRecord record, string deviceId, CancellationToken cancellationToken);
++
++    Task AddConflictAsync(SyncConflict conflict, CancellationToken cancellationToken);
++
++    /// <summary>Valide l'écriture ; <paramref name="lastVersion"/> est le dernier numéro attribué.</summary>
++    Task CommitAsync(long lastVersion, CancellationToken cancellationToken);
++}
+diff --git a/src/AlFariq.Infrastructure/Sync/PostgresSyncStore.cs b/src/AlFariq.Infrastructure/Sync/PostgresSyncStore.cs
+new file mode 100644
+index 0000000..19a349b
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Sync/PostgresSyncStore.cs
+@@ -0,0 +1,237 @@
++using System.Data;
++using System.Data.Common;
++using System.Text.Json;
++using AlFariq.Domain;
++using Microsoft.EntityFrameworkCore;
++
++namespace AlFariq.Infrastructure;
++
++/// <summary>
++/// <see cref="ISyncStore"/> sur PostgreSQL, en SQL direct : les tables <c>sync_*</c> n'ont pas d'entités EF Core
++/// (elles contiennent des documents JSON génériques) et sont créées par une migration.
++/// </summary>
++public sealed class PostgresSyncStore : ISyncStore
++{
++    private const string Columns = "store, id, updated_at, deleted_at, payload::text, version";
++
++    private readonly AlFariqDbContext _db;
++
++    public PostgresSyncStore(AlFariqDbContext db) => _db = db;
++
++    public async Task<ISyncWork> BeginWriteAsync(Guid userId, CancellationToken cancellationToken)
++    {
++        await _db.Database.OpenConnectionAsync(cancellationToken);
++        var connection = _db.Database.GetDbConnection();
++        var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
++        try
++        {
++            await using (var create = Command(
++                connection,
++                transaction,
++                "INSERT INTO alfariq.sync_cursors (user_id, last_version) VALUES (@user, 0) " +
++                "ON CONFLICT (user_id) DO NOTHING",
++                ("user", userId)))
++            {
++                await create.ExecuteNonQueryAsync(cancellationToken);
++            }
++
++            // Le verrou de la ligne tient jusqu'à la fin de la transaction : un autre envoi du même compte attend ici.
++            long last;
++            await using (var read = Command(
++                connection,
++                transaction,
++                "SELECT last_version FROM alfariq.sync_cursors WHERE user_id = @user FOR UPDATE",
++                ("user", userId)))
++            {
++                last = Convert.ToInt64(await read.ExecuteScalarAsync(cancellationToken));
++            }
++
++            return new Work(_db, connection, transaction, userId, last);
++        }
++        catch
++        {
++            await transaction.DisposeAsync();
++            await _db.Database.CloseConnectionAsync();
++            throw;
++        }
++    }
++
++    public async Task<SyncPage> ReadSinceAsync(
++        Guid userId, long cursor, int limit, CancellationToken cancellationToken)
++    {
++        await _db.Database.OpenConnectionAsync(cancellationToken);
++        try
++        {
++            var connection = _db.Database.GetDbConnection();
++
++            await using var last = Command(
++                connection,
++                null,
++                "SELECT last_version FROM alfariq.sync_cursors WHERE user_id = @user",
++                ("user", userId));
++            var lastVersion = await last.ExecuteScalarAsync(cancellationToken) is { } value && value is not DBNull
++                ? Convert.ToInt64(value)
++                : 0;
++
++            await using var query = Command(
++                connection,
++                null,
++                $"SELECT {Columns} FROM alfariq.sync_records WHERE user_id = @user AND version > @cursor " +
++                "ORDER BY version LIMIT @limit",
++                ("user", userId),
++                ("cursor", cursor),
++                ("limit", limit + 1));
++
++            var records = new List<SyncRecord>();
++            await using (var reader = await query.ExecuteReaderAsync(cancellationToken))
++            {
++                while (await reader.ReadAsync(cancellationToken))
++                {
++                    records.Add(ReadRecord(reader));
++                }
++            }
++
++            var hasMore = records.Count > limit;
++            return new SyncPage(hasMore ? records.GetRange(0, limit) : records, hasMore, lastVersion);
++        }
++        finally
++        {
++            await _db.Database.CloseConnectionAsync();
++        }
++    }
++
++    internal static DbCommand Command(
++        DbConnection connection,
++        DbTransaction? transaction,
++        string sql,
++        params (string Name, object? Value)[] parameters)
++    {
++        var command = connection.CreateCommand();
++        command.CommandText = sql;
++        command.Transaction = transaction;
++        foreach (var (name, value) in parameters)
++        {
++            var parameter = command.CreateParameter();
++            parameter.ParameterName = name;
++            parameter.Value = value switch
++            {
++                null => DBNull.Value,
++                DateTimeOffset date => date.ToUniversalTime(),
++                _ => value,
++            };
++            command.Parameters.Add(parameter);
++        }
++
++        return command;
++    }
++
++    internal static SyncRecord ReadRecord(DbDataReader reader)
++    {
++        using var document = JsonDocument.Parse(reader.GetString(4));
++        return new SyncRecord(
++            reader.GetString(0),
++            reader.GetGuid(1),
++            reader.GetFieldValue<DateTimeOffset>(2),
++            reader.IsDBNull(3) ? null : reader.GetFieldValue<DateTimeOffset>(3),
++            document.RootElement.Clone(),
++            reader.GetInt64(5));
++    }
++
++    private sealed class Work : ISyncWork
++    {
++        private readonly AlFariqDbContext _db;
++        private readonly DbConnection _connection;
++        private readonly DbTransaction _transaction;
++        private readonly Guid _userId;
++
++        public Work(AlFariqDbContext db, DbConnection connection, DbTransaction transaction, Guid userId, long last)
++        {
++            _db = db;
++            _connection = connection;
++            _transaction = transaction;
++            _userId = userId;
++            LastVersion = last;
++        }
++
++        public long LastVersion { get; }
++
++        public async Task<SyncRecord?> FindAsync(string store, Guid id, CancellationToken cancellationToken)
++        {
++            await using var command = Command(
++                _connection,
++                _transaction,
++                $"SELECT {Columns} FROM alfariq.sync_records WHERE user_id = @user AND store = @store AND id = @id",
++                ("user", _userId),
++                ("store", store),
++                ("id", id));
++            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++            return await reader.ReadAsync(cancellationToken) ? ReadRecord(reader) : null;
++        }
++
++        public async Task SaveAsync(SyncRecord record, string deviceId, CancellationToken cancellationToken)
++        {
++            await using var command = Command(
++                _connection,
++                _transaction,
++                "INSERT INTO alfariq.sync_records " +
++                "(user_id, store, id, payload, updated_at, deleted_at, version, device_id) " +
++                "VALUES (@user, @store, @id, @payload::jsonb, @updated, @deleted, @version, @device) " +
++                "ON CONFLICT (user_id, store, id) DO UPDATE SET payload = EXCLUDED.payload, " +
++                "updated_at = EXCLUDED.updated_at, deleted_at = EXCLUDED.deleted_at, " +
++                "version = EXCLUDED.version, device_id = EXCLUDED.device_id",
++                ("user", _userId),
++                ("store", record.Store),
++                ("id", record.Id),
++                ("payload", record.Payload.GetRawText()),
++                ("updated", record.UpdatedAt),
++                ("deleted", record.DeletedAt),
++                ("version", record.Version),
++                ("device", deviceId));
++            await command.ExecuteNonQueryAsync(cancellationToken);
++        }
++
++        public async Task AddConflictAsync(SyncConflict conflict, CancellationToken cancellationToken)
++        {
++            await using var command = Command(
++                _connection,
++                _transaction,
++                "INSERT INTO alfariq.sync_conflicts (id, user_id, store, record_id, device_id, detected_at, kept, " +
++                "kept_updated_at, discarded_updated_at, discarded_payload) " +
++                "VALUES (@id, @user, @store, @record, @device, @detected, @kept, @keptAt, @discardedAt, " +
++                "@payload::jsonb)",
++                ("id", Guid.CreateVersion7()),
++                ("user", conflict.UserId),
++                ("store", conflict.Store),
++                ("record", conflict.RecordId),
++                ("device", conflict.DeviceId),
++                ("detected", conflict.DetectedAt),
++                ("kept", conflict.Kept),
++                ("keptAt", conflict.KeptUpdatedAt),
++                ("discardedAt", conflict.DiscardedUpdatedAt),
++                ("payload", conflict.DiscardedPayload.GetRawText()));
++            await command.ExecuteNonQueryAsync(cancellationToken);
++        }
++
++        public async Task CommitAsync(long lastVersion, CancellationToken cancellationToken)
++        {
++            await using (var command = Command(
++                _connection,
++                _transaction,
++                "UPDATE alfariq.sync_cursors SET last_version = @version WHERE user_id = @user",
++                ("version", lastVersion),
++                ("user", _userId)))
++            {
++                await command.ExecuteNonQueryAsync(cancellationToken);
++            }
++
++            await _transaction.CommitAsync(cancellationToken);
++        }
++
++        public async ValueTask DisposeAsync()
++        {
++            // Sans validation préalable, la libération de la transaction l'annule.
++            await _transaction.DisposeAsync();
++            await _db.Database.CloseConnectionAsync();
++        }
++    }
++}
+diff --git a/src/AlFariq.UI/Components/SyncIndicator.razor b/src/AlFariq.UI/Components/SyncIndicator.razor
+new file mode 100644
+index 0000000..ec4e116
+--- /dev/null
++++ b/src/AlFariq.UI/Components/SyncIndicator.razor
+@@ -0,0 +1,40 @@
++@implements IDisposable
++@using AlFariq.Application.Sync
++@inject ISyncService Sync
++@inject IStringLocalizer<Strings> L
++
++@* US-022 : l'état de la synchronisation, avec le moyen de la relancer. Invisible sans compte connecté. *@
++@if (Sync.Status.State != SyncState.Disabled)
++{
++    var status = Sync.Status;
++    <div class="@($"sync-bar sync-bar--{SyncLabels.Modifier(status)}")" role="status"
++         aria-label="@L["Sync_Indicator_Label"]">
++        <span class="sync-bar__text">@L[SyncLabels.TextKey(status), status.Pending]</span>
++        <span class="banner__actions">
++            @if (status.HasRemoteChanges)
++            {
++                <button type="button" class="button button--small" @onclick="OnRefresh">@L["Sync_Refresh"]</button>
++            }
++            @if (status.State != SyncState.Syncing)
++            {
++                <button type="button" class="button button--small button--ghost" @onclick="RetryAsync">
++                    @L["Sync_Retry"]
++                </button>
++            }
++        </span>
++    </div>
++}
++
++@code {
++    /// <summary>Demandé quand l'utilisateur veut voir les changements arrivés d'un autre appareil.</summary>
++    [Parameter]
++    public EventCallback OnRefresh { get; set; }
++
++    protected override void OnInitialized() => Sync.Changed += OnChanged;
++
++    private void OnChanged() => InvokeAsync(StateHasChanged);
++
++    private Task RetryAsync() => Sync.SyncNowAsync();
++
++    public void Dispose() => Sync.Changed -= OnChanged;
++}
+diff --git a/src/AlFariq.UI/Components/SyncStatusCard.razor b/src/AlFariq.UI/Components/SyncStatusCard.razor
+new file mode 100644
+index 0000000..35ab963
+--- /dev/null
++++ b/src/AlFariq.UI/Components/SyncStatusCard.razor
+@@ -0,0 +1,49 @@
++@implements IDisposable
++@using System.Globalization
++@using AlFariq.Application.Sync
++@inject ISyncService Sync
++@inject IStringLocalizer<Strings> L
++
++@* US-022 : le détail de la synchronisation, dans la page du compte. *@
++@if (Sync.Status.State != SyncState.Disabled)
++{
++    var status = Sync.Status;
++    <div class="card">
++        <h2>@L["Sync_Title"]</h2>
++        <p role="status">@L[SyncLabels.TextKey(status), status.Pending]</p>
++        <p class="hint">@LastSync(status)</p>
++        @if (status.Conflicts > 0)
++        {
++            <p class="hint">@L["Sync_Conflicts", status.Conflicts]</p>
++        }
++        <div class="actions">
++            <button type="button" class="button button--ghost" disabled="@(status.State == SyncState.Syncing)"
++                    @onclick="RetryAsync">
++                @L["Sync_Retry"]
++            </button>
++        </div>
++        <p class="hint">@L["Sync_Hint"]</p>
++    </div>
++}
++
++@code {
++    protected override void OnInitialized() => Sync.Changed += OnChanged;
++
++    private void OnChanged() => InvokeAsync(StateHasChanged);
++
++    private Task RetryAsync() => Sync.SyncNowAsync();
++
++    private string LastSync(SyncStatus status)
++    {
++        if (status.LastSyncAt is not { } at)
++        {
++            return L["Sync_NeverSynced"];
++        }
++
++        var local = at.ToLocalTime();
++        var day = DateFormatter.Format(local.DateTime, DatePattern.DayMonthYear);
++        return L["Sync_LastSync", day + " " + local.ToString("HH:mm", CultureInfo.CurrentUICulture)];
++    }
++
++    public void Dispose() => Sync.Changed -= OnChanged;
++}
+diff --git a/src/AlFariq.UI/Layout/MainLayout.razor b/src/AlFariq.UI/Layout/MainLayout.razor
+index 7e72553..066b1c8 100644
+--- a/src/AlFariq.UI/Layout/MainLayout.razor
++++ b/src/AlFariq.UI/Layout/MainLayout.razor
+@@ -5,20 +5,27 @@
+ @inject UpdateService Update
+ @inject AlFariq.Application.IStoragePersistence StoragePersistence
+ @inject AlFariq.Application.Auth.IAccountService Account
++@inject AlFariq.Application.Sync.ISyncService Sync
+ 
+ <div class="app-shell">
+     <OfflineBanner />
++    <SyncIndicator OnRefresh="RefreshData" />
+     <UpdatePrompt />
+     <WhatsNewPrompt />
+ 
+     <main class="app-main" id="main">
+-        @Body
++        @* La clé permet de recréer la page affichée quand l'utilisateur demande à voir les données reçues (US-022). *@
++        <div class="app-body" @key="_dataVersion">
++            @Body
++        </div>
+     </main>
+ 
+     <BottomNav />
+ </div>
+ 
+ @code {
++    private int _dataVersion;
++
+     protected override async Task OnAfterRenderAsync(bool firstRender)
+     {
+         if (!firstRender)
+@@ -35,6 +42,9 @@
+         Connectivity.Changed += OnConnectivityChanged;
+         await Account.InitializeAsync();
+ 
++        // US-022 : envoie les modifications faites hors ligne et reçoit celles des autres appareils.
++        await Sync.InitializeAsync();
++
+         // US-002 : demande au navigateur de ne pas effacer les données locales (sans effet s'il ne le propose pas).
+         await StoragePersistence.RequestAsync();
+     }
+@@ -44,8 +54,16 @@
+         if (Connectivity.IsOnline)
+         {
+             _ = Account.RefreshIfNeededAsync();
++            _ = Sync.SyncNowAsync();
+         }
+     }
+ 
++    // Recrée la page affichée pour qu'elle relise les données locales, que la synchronisation a pu changer.
++    private void RefreshData()
++    {
++        Sync.AcknowledgeRemoteChanges();
++        _dataVersion++;
++    }
++
+     public void Dispose() => Connectivity.Changed -= OnConnectivityChanged;
+ }
+diff --git a/src/AlFariq.UI/Pages/Account.razor b/src/AlFariq.UI/Pages/Account.razor
+index 92b745d..1951fc8 100644
+--- a/src/AlFariq.UI/Pages/Account.razor
++++ b/src/AlFariq.UI/Pages/Account.razor
+@@ -31,6 +31,7 @@
+             </div>
+             <p class="hint">@L["Account_SignOutHint"]</p>
+         </div>
++        <SyncStatusCard />
+     }
+     else
+     {
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index 20ff994..6f29891 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -630,4 +630,22 @@
+   <data name="Account_Link_Invalid" xml:space="preserve"><value>هذا الرابط غير صالح أو منتهي أو سبق استخدامه. اطلب رسالة جديدة من شاشة الحساب.</value></data>
+   <data name="Account_Link_Retry" xml:space="preserve"><value>إعادة المحاولة</value></data>
+   <data name="Account_Link_Open" xml:space="preserve"><value>فتح حسابي</value></data>
++  <data name="Sync_Indicator_Label" xml:space="preserve"><value>حالة المزامنة</value></data>
++  <data name="Sync_Synced" xml:space="preserve"><value>تمت المزامنة</value></data>
++  <data name="Sync_Pending" xml:space="preserve"><value>في انتظار الإرسال: {0}</value></data>
++  <data name="Sync_Syncing" xml:space="preserve"><value>جارٍ المزامنة…</value></data>
++  <data name="Sync_Offline" xml:space="preserve"><value>غير متصل: ستستأنف المزامنة عند عودة الشبكة.</value></data>
++  <data name="Sync_OfflinePending" xml:space="preserve"><value>غير متصل: {0} في الانتظار، وسيتم إرسالها عند عودة الشبكة.</value></data>
++  <data name="Sync_Error_Unauthorized" xml:space="preserve"><value>يرفض الخادم تسجيل دخولك. سجّل الخروج ثم سجّل الدخول من جديد.</value></data>
++  <data name="Sync_Error_OtherAccount" xml:space="preserve"><value>يحتوي هذا الجهاز على بيانات حساب آخر. سجّل الدخول بذلك الحساب للمزامنة.</value></data>
++  <data name="Sync_Error_Rejected" xml:space="preserve"><value>رفض الخادم بعض البيانات. حاول لاحقًا أو بعد تحديث التطبيق.</value></data>
++  <data name="Sync_Error_Server" xml:space="preserve"><value>لا يستجيب الخادم كما ينبغي. تبقى بياناتك على هذا الجهاز.</value></data>
++  <data name="Sync_Error_Unexpected" xml:space="preserve"><value>فشلت المزامنة على هذا الجهاز. تبقى بياناتك هنا.</value></data>
++  <data name="Sync_Retry" xml:space="preserve"><value>إعادة المحاولة</value></data>
++  <data name="Sync_Refresh" xml:space="preserve"><value>تحديث</value></data>
++  <data name="Sync_Title" xml:space="preserve"><value>المزامنة</value></data>
++  <data name="Sync_LastSync" xml:space="preserve"><value>آخر مزامنة: {0}</value></data>
++  <data name="Sync_NeverSynced" xml:space="preserve"><value>لم تتم المزامنة بعد.</value></data>
++  <data name="Sync_Conflicts" xml:space="preserve"><value>نزاعات تمت تسويتها: {0} (أُبقي على أحدث تعديل).</value></data>
++  <data name="Sync_Hint" xml:space="preserve"><value>تُرسل تعديلاتك إلى حسابك بمجرد توفر الشبكة، وتصلك تعديلات أجهزتك الأخرى. إذا عدّلت الشيء نفسه على جهازين يُحتفظ بآخر تعديل.</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index a329d15..1e121e3 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -630,4 +630,22 @@
+   <data name="Account_Link_Invalid" xml:space="preserve"><value>This link is not valid, has expired or was already used. Request a new email from the Account screen.</value></data>
+   <data name="Account_Link_Retry" xml:space="preserve"><value>Try again</value></data>
+   <data name="Account_Link_Open" xml:space="preserve"><value>Open my account</value></data>
++  <data name="Sync_Indicator_Label" xml:space="preserve"><value>Sync status</value></data>
++  <data name="Sync_Synced" xml:space="preserve"><value>Synced</value></data>
++  <data name="Sync_Pending" xml:space="preserve"><value>Waiting to be sent: {0}</value></data>
++  <data name="Sync_Syncing" xml:space="preserve"><value>Syncing…</value></data>
++  <data name="Sync_Offline" xml:space="preserve"><value>Offline: syncing will resume when the network is back.</value></data>
++  <data name="Sync_OfflinePending" xml:space="preserve"><value>Offline: {0} waiting, they will be sent when the network is back.</value></data>
++  <data name="Sync_Error_Unauthorized" xml:space="preserve"><value>The server refuses your sign-in. Sign out, then sign in again.</value></data>
++  <data name="Sync_Error_OtherAccount" xml:space="preserve"><value>This device holds the data of another account. Sign in with that account to sync.</value></data>
++  <data name="Sync_Error_Rejected" xml:space="preserve"><value>The server refused some data. Try again later or after an app update.</value></data>
++  <data name="Sync_Error_Server" xml:space="preserve"><value>The server is not answering properly. Your data stays on this device.</value></data>
++  <data name="Sync_Error_Unexpected" xml:space="preserve"><value>Syncing failed on this device. Your data stays here.</value></data>
++  <data name="Sync_Retry" xml:space="preserve"><value>Retry</value></data>
++  <data name="Sync_Refresh" xml:space="preserve"><value>Refresh</value></data>
++  <data name="Sync_Title" xml:space="preserve"><value>Sync</value></data>
++  <data name="Sync_LastSync" xml:space="preserve"><value>Last synced: {0}</value></data>
++  <data name="Sync_NeverSynced" xml:space="preserve"><value>Not synced yet.</value></data>
++  <data name="Sync_Conflicts" xml:space="preserve"><value>Conflicts resolved: {0} (the most recent change was kept).</value></data>
++  <data name="Sync_Hint" xml:space="preserve"><value>Your changes go to your account as soon as the network is there, and changes from your other devices arrive. If you change the same thing on two devices, the latest change is kept.</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index b09ed93..74fcde4 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -650,4 +650,22 @@
+   <data name="Account_Link_Invalid" xml:space="preserve"><value>Ce lien n'est pas valide, a expiré ou a déjà été utilisé. Demande un nouvel e-mail depuis l'écran Compte.</value></data>
+   <data name="Account_Link_Retry" xml:space="preserve"><value>Réessayer</value></data>
+   <data name="Account_Link_Open" xml:space="preserve"><value>Ouvrir mon compte</value></data>
++  <data name="Sync_Indicator_Label" xml:space="preserve"><value>État de la synchronisation</value></data>
++  <data name="Sync_Synced" xml:space="preserve"><value>Synchronisé</value></data>
++  <data name="Sync_Pending" xml:space="preserve"><value>En attente d'envoi : {0}</value></data>
++  <data name="Sync_Syncing" xml:space="preserve"><value>Synchronisation…</value></data>
++  <data name="Sync_Offline" xml:space="preserve"><value>Hors ligne : la synchronisation reprendra au retour du réseau.</value></data>
++  <data name="Sync_OfflinePending" xml:space="preserve"><value>Hors ligne : {0} en attente, envoi au retour du réseau.</value></data>
++  <data name="Sync_Error_Unauthorized" xml:space="preserve"><value>Le serveur refuse ta connexion. Déconnecte-toi puis reconnecte-toi.</value></data>
++  <data name="Sync_Error_OtherAccount" xml:space="preserve"><value>Cet appareil contient les données d'un autre compte. Reconnecte-toi avec ce compte pour synchroniser.</value></data>
++  <data name="Sync_Error_Rejected" xml:space="preserve"><value>Le serveur a refusé des données. Réessaie plus tard ou après une mise à jour de l'appli.</value></data>
++  <data name="Sync_Error_Server" xml:space="preserve"><value>Le serveur ne répond pas correctement. Tes données restent sur cet appareil.</value></data>
++  <data name="Sync_Error_Unexpected" xml:space="preserve"><value>La synchronisation a échoué sur cet appareil. Tes données restent ici.</value></data>
++  <data name="Sync_Retry" xml:space="preserve"><value>Relancer</value></data>
++  <data name="Sync_Refresh" xml:space="preserve"><value>Actualiser</value></data>
++  <data name="Sync_Title" xml:space="preserve"><value>Synchronisation</value></data>
++  <data name="Sync_LastSync" xml:space="preserve"><value>Dernière synchronisation : {0}</value></data>
++  <data name="Sync_NeverSynced" xml:space="preserve"><value>Pas encore synchronisé.</value></data>
++  <data name="Sync_Conflicts" xml:space="preserve"><value>Conflits résolus : {0} (la modification la plus récente a été gardée).</value></data>
++  <data name="Sync_Hint" xml:space="preserve"><value>Tes modifications partent vers ton compte dès que le réseau est là, et celles de tes autres appareils arrivent. Si tu modifies la même chose sur deux appareils, la dernière modification est gardée.</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/SyncLabels.cs b/src/AlFariq.UI/Resources/SyncLabels.cs
+new file mode 100644
+index 0000000..1a1e77b
+--- /dev/null
++++ b/src/AlFariq.UI/Resources/SyncLabels.cs
+@@ -0,0 +1,35 @@
++using AlFariq.Application.Sync;
++
++namespace AlFariq.UI.Resources;
++
++/// <summary>Clés de traduction de l'état de la synchronisation.</summary>
++public static class SyncLabels
++{
++    /// <summary>
++    /// La phrase qui décrit l'état. Le premier paramètre de chaque traduction est le nombre d'éléments en attente.
++    /// </summary>
++    public static string TextKey(SyncStatus status) => status.State switch
++    {
++        SyncState.Syncing => "Sync_Syncing",
++        SyncState.Pending => "Sync_Pending",
++        SyncState.Offline => status.Pending > 0 ? "Sync_OfflinePending" : "Sync_Offline",
++        SyncState.Error => status.Problem switch
++        {
++            SyncProblem.Unauthorized => "Sync_Error_Unauthorized",
++            SyncProblem.OtherAccount => "Sync_Error_OtherAccount",
++            SyncProblem.Rejected => "Sync_Error_Rejected",
++            SyncProblem.Server => "Sync_Error_Server",
++            _ => "Sync_Error_Unexpected",
++        },
++        _ => "Sync_Synced",
++    };
++
++    /// <summary>Le suffixe de la classe CSS de l'indicateur.</summary>
++    public static string Modifier(SyncStatus status) => status.State switch
++    {
++        SyncState.Error => "error",
++        SyncState.Offline or SyncState.Pending => "pending",
++        SyncState.Syncing => "syncing",
++        _ => "synced",
++    };
++}
+diff --git a/src/AlFariq.UI/wwwroot/css/app.css b/src/AlFariq.UI/wwwroot/css/app.css
+index 9372517..7899d87 100644
+--- a/src/AlFariq.UI/wwwroot/css/app.css
++++ b/src/AlFariq.UI/wwwroot/css/app.css
+@@ -1113,6 +1113,35 @@ h1:focus {
+   gap: 0.5rem;
+ }
+ 
++/* ---------- Synchronisation (US-022) ---------- */
++
++.app-body {
++  display: contents;
++}
++
++.sync-bar {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 0.5rem 1rem;
++  padding: 0.375rem var(--gutter);
++  font-size: 0.875rem;
++  background: var(--color-banner-update-bg);
++  color: var(--color-banner-update-text);
++}
++
++.sync-bar--pending,
++.sync-bar--syncing {
++  background: var(--color-banner-offline-bg);
++  color: var(--color-banner-offline-text);
++}
++
++.sync-bar--error {
++  background: var(--color-error);
++  color: var(--color-bg);
++}
++
+ /* ---------- Nouveautés (journal des changements) ---------- */
+ 
+ .release__title {
+diff --git a/src/AlFariq.Web/Program.cs b/src/AlFariq.Web/Program.cs
+index 8611eac..a883c8c 100644
+--- a/src/AlFariq.Web/Program.cs
++++ b/src/AlFariq.Web/Program.cs
+@@ -3,6 +3,7 @@ using AlFariq.Application;
+ using AlFariq.Client.Core;
+ using AlFariq.Client.Core.Auth;
+ using AlFariq.Client.Core.Storage;
++using AlFariq.Client.Core.Sync;
+ using AlFariq.Domain;
+ using AlFariq.UI;
+ using Microsoft.AspNetCore.Components.Web;
+@@ -27,6 +28,9 @@ builder.Services
+         // Page où Supabase renvoie après le lien d'un e-mail (à autoriser dans « Redirect URLs »).
+         RedirectUrl = builder.HostEnvironment.BaseAddress + "compte/lien",
+     })
++    // US-022 : adresse de l'API de synchronisation (wwwroot/appsettings.json, remplie au déploiement).
++    // Sans elle, pas de synchronisation.
++    .AddAlFariqSync(new SyncOptions { ApiUrl = builder.Configuration["Api:Url"] })
+     .AddLocalRepository<Profile>(LocalSchema.ProfilesStore)
+     .AddLocalRepository<Player>(LocalSchema.PlayersStore)
+     .AddLocalRepository<Match>(LocalSchema.MatchesStore)
+diff --git a/src/AlFariq.Web/wwwroot/appsettings.json b/src/AlFariq.Web/wwwroot/appsettings.json
+index b3e4ca8..9847c1e 100644
+--- a/src/AlFariq.Web/wwwroot/appsettings.json
++++ b/src/AlFariq.Web/wwwroot/appsettings.json
+@@ -2,5 +2,8 @@
+   "Supabase": {
+     "Url": "",
+     "PublishableKey": ""
++  },
++  "Api": {
++    "Url": ""
+   }
+ }
+diff --git a/tests/AlFariq.Api.Tests/InMemorySyncStore.cs b/tests/AlFariq.Api.Tests/InMemorySyncStore.cs
+new file mode 100644
+index 0000000..31b3a61
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/InMemorySyncStore.cs
+@@ -0,0 +1,98 @@
++using AlFariq.Domain;
++using AlFariq.Infrastructure;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>
++/// Un <see cref="ISyncStore"/> en mémoire, au même contrat que PostgreSQL : l'écriture n'est visible qu'une fois
++/// validée, et chaque enregistrement porte un numéro de version propre au compte.
++/// </summary>
++internal sealed class InMemorySyncStore : ISyncStore
++{
++    private readonly Dictionary<(Guid User, string Store, Guid Id), SyncRecord> _records = new();
++    private readonly Dictionary<Guid, long> _versions = new();
++
++    public List<SyncConflict> Conflicts { get; } = [];
++
++    /// <summary>Écritures ouvertes, validées ou non.</summary>
++    public int Writes { get; private set; }
++
++    public int Commits { get; private set; }
++
++    public SyncRecord? Get(Guid user, string store, Guid id) =>
++        _records.GetValueOrDefault((user, store, id));
++
++    public int Count(Guid user) => _records.Keys.Count(key => key.User == user);
++
++    public long LastVersion(Guid user) => _versions.GetValueOrDefault(user);
++
++    /// <summary>Ajoute un enregistrement directement, comme si un autre appareil l'avait envoyé.</summary>
++    public void Seed(Guid user, SyncRecord record)
++    {
++        _records[(user, record.Store, record.Id)] = record;
++        _versions[user] = Math.Max(LastVersion(user), record.Version);
++    }
++
++    public Task<ISyncWork> BeginWriteAsync(Guid userId, CancellationToken cancellationToken)
++    {
++        Writes++;
++        return Task.FromResult<ISyncWork>(new Work(this, userId));
++    }
++
++    public Task<SyncPage> ReadSinceAsync(Guid userId, long cursor, int limit, CancellationToken cancellationToken)
++    {
++        var all = _records
++            .Where(pair => pair.Key.User == userId && pair.Value.Version > cursor)
++            .Select(pair => pair.Value)
++            .OrderBy(record => record.Version)
++            .ToList();
++        return Task.FromResult(new SyncPage(all.Take(limit).ToList(), all.Count > limit, LastVersion(userId)));
++    }
++
++    private sealed class Work : ISyncWork
++    {
++        private readonly InMemorySyncStore _owner;
++        private readonly Guid _user;
++        private readonly Dictionary<(string Store, Guid Id), SyncRecord> _saved = new();
++        private readonly List<SyncConflict> _conflicts = [];
++
++        public Work(InMemorySyncStore owner, Guid user)
++        {
++            _owner = owner;
++            _user = user;
++            LastVersion = owner.LastVersion(user);
++        }
++
++        public long LastVersion { get; }
++
++        public Task<SyncRecord?> FindAsync(string store, Guid id, CancellationToken cancellationToken) =>
++            Task.FromResult(_saved.TryGetValue((store, id), out var saved) ? saved : _owner.Get(_user, store, id));
++
++        public Task SaveAsync(SyncRecord record, string deviceId, CancellationToken cancellationToken)
++        {
++            _saved[(record.Store, record.Id)] = record;
++            return Task.CompletedTask;
++        }
++
++        public Task AddConflictAsync(SyncConflict conflict, CancellationToken cancellationToken)
++        {
++            _conflicts.Add(conflict);
++            return Task.CompletedTask;
++        }
++
++        public Task CommitAsync(long lastVersion, CancellationToken cancellationToken)
++        {
++            foreach (var record in _saved.Values)
++            {
++                _owner._records[(_user, record.Store, record.Id)] = record;
++            }
++
++            _owner._versions[_user] = lastVersion;
++            _owner.Conflicts.AddRange(_conflicts);
++            _owner.Commits++;
++            return Task.CompletedTask;
++        }
++
++        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/SyncApiFactory.cs b/tests/AlFariq.Api.Tests/SyncApiFactory.cs
+new file mode 100644
+index 0000000..23dd135
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/SyncApiFactory.cs
+@@ -0,0 +1,61 @@
++using System.Security.Claims;
++using System.Text;
++using AlFariq.Infrastructure;
++using Microsoft.AspNetCore.Hosting;
++using Microsoft.AspNetCore.Mvc.Testing;
++using Microsoft.AspNetCore.TestHost;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.IdentityModel.JsonWebTokens;
++using Microsoft.IdentityModel.Tokens;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>
++/// L'API en mémoire avec l'authentification Supabase configurée (clé partagée HS256 de test) et une base en mémoire.
++/// La configuration passe par l'environnement : elle est lue dès le début du démarrage.
++/// </summary>
++public sealed class SyncApiFactory : WebApplicationFactory<Program>
++{
++    public const string Url = "https://test.supabase.example";
++    public const string Secret = "0123456789-0123456789-0123456789-test-secret";
++
++    public SyncApiFactory()
++    {
++        Environment.SetEnvironmentVariable("DATABASE_URL", null);
++        Environment.SetEnvironmentVariable("Supabase__Url", Url);
++        Environment.SetEnvironmentVariable("Supabase__JwtSecret", Secret);
++    }
++
++    internal InMemorySyncStore Store { get; } = new();
++
++    protected override void ConfigureWebHost(IWebHostBuilder builder) =>
++        builder.ConfigureTestServices(services =>
++        {
++            services.AddSingleton<ISyncStore>(Store);
++            services.AddScoped<SyncService>();
++        });
++
++    /// <summary>Un jeton comme Supabase en émet ; chaque paramètre permet de le rendre invalide.</summary>
++    public static string Token(
++        Guid? subject,
++        string issuer = Url + "/auth/v1",
++        string audience = "authenticated",
++        string secret = Secret,
++        TimeSpan? lifetime = null)
++    {
++        var expires = DateTime.UtcNow + (lifetime ?? TimeSpan.FromHours(1));
++        var claims = subject is null ? Array.Empty<Claim>() : [new Claim("sub", subject.Value.ToString())];
++        var descriptor = new SecurityTokenDescriptor
++        {
++            Subject = new ClaimsIdentity(claims),
++            Issuer = issuer,
++            Audience = audience,
++            NotBefore = DateTime.UtcNow.AddHours(-3),
++            Expires = expires,
++            SigningCredentials = new SigningCredentials(
++                new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret)), SecurityAlgorithms.HmacSha256),
++        };
++
++        return new JsonWebTokenHandler().CreateToken(descriptor);
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/SyncEndpointTests.cs b/tests/AlFariq.Api.Tests/SyncEndpointTests.cs
+new file mode 100644
+index 0000000..07954da
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/SyncEndpointTests.cs
+@@ -0,0 +1,127 @@
++using System.Net;
++using System.Net.Http.Headers;
++using System.Net.Http.Json;
++using AlFariq.Domain;
++
++namespace AlFariq.Api.Tests;
++
++public sealed class SyncEndpointTests : IClassFixture<SyncApiFactory>
++{
++    private readonly SyncApiFactory _factory;
++    private readonly HttpClient _client;
++
++    public SyncEndpointTests(SyncApiFactory factory)
++    {
++        _factory = factory;
++        _client = factory.CreateClient();
++    }
++
++    private Task<HttpResponseMessage> PostAsync(string? token, SyncRequest? request = null)
++    {
++        using var message = new HttpRequestMessage(HttpMethod.Post, "/sync")
++        {
++            Content = JsonContent.Create(request ?? SyncSamples.Request("phone", 0)),
++        };
++        if (token is not null)
++        {
++            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
++        }
++
++        return _client.SendAsync(message);
++    }
++
++    [Fact]
++    public async Task A_request_without_a_token_is_refused()
++    {
++        // Act
++        var response = await PostAsync(null);
++
++        // Assert
++        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
++    }
++
++    [Fact]
++    public async Task A_valid_token_gives_access_and_the_data_belongs_to_its_subject()
++    {
++        // Arrange
++        var user = Guid.NewGuid();
++        var id = Guid.NewGuid();
++        var request = SyncSamples.Request("phone", 0, SyncSamples.Change(id, SyncSamples.Now.AddHours(-1)));
++
++        // Act
++        var response = await PostAsync(SyncApiFactory.Token(user), request);
++
++        // Assert
++        response.StatusCode.Should().Be(HttpStatusCode.OK);
++        var body = await response.Content.ReadFromJsonAsync<SyncResponse>();
++        body!.Results.Should().ContainSingle().Which.Outcome.Should().Be(SyncOutcome.Applied);
++        _factory.Store.Get(user, SyncStores.Players, id).Should().NotBeNull();
++        _factory.Store.Get(Guid.NewGuid(), SyncStores.Players, id).Should().BeNull();
++    }
++
++    [Fact]
++    public async Task A_token_signed_with_another_secret_is_refused()
++    {
++        // Act
++        var response = await PostAsync(
++            SyncApiFactory.Token(Guid.NewGuid(), secret: "another-secret-another-secret-another-secret"));
++
++        // Assert
++        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
++    }
++
++    [Fact]
++    public async Task An_expired_token_is_refused()
++    {
++        // Act
++        var response = await PostAsync(SyncApiFactory.Token(Guid.NewGuid(), lifetime: TimeSpan.FromHours(-2)));
++
++        // Assert
++        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
++    }
++
++    [Fact]
++    public async Task A_token_from_another_project_is_refused()
++    {
++        // Act
++        var response = await PostAsync(
++            SyncApiFactory.Token(Guid.NewGuid(), issuer: "https://other.supabase.example/auth/v1"));
++
++        // Assert
++        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
++    }
++
++    [Fact]
++    public async Task A_token_for_another_audience_is_refused()
++    {
++        // Act
++        var response = await PostAsync(SyncApiFactory.Token(Guid.NewGuid(), audience: "anon"));
++
++        // Assert
++        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
++    }
++
++    [Fact]
++    public async Task A_token_without_a_subject_is_refused()
++    {
++        // Act
++        var response = await PostAsync(SyncApiFactory.Token(null));
++
++        // Assert
++        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
++    }
++
++    [Fact]
++    public async Task An_invalid_request_is_a_bad_request()
++    {
++        // Arrange
++        var change = SyncSamples.Change(Guid.NewGuid(), SyncSamples.Now, store: "secrets");
++
++        // Act
++        var response = await PostAsync(
++            SyncApiFactory.Token(Guid.NewGuid()), SyncSamples.Request("phone", 0, change));
++
++        // Assert
++        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/SyncRulesTests.cs b/tests/AlFariq.Api.Tests/SyncRulesTests.cs
+new file mode 100644
+index 0000000..99bdd06
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/SyncRulesTests.cs
+@@ -0,0 +1,171 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Api.Tests;
++
++public class SyncRulesTests
++{
++    private static readonly DateTimeOffset Earlier = SyncSamples.Now.AddHours(-2);
++    private static readonly DateTimeOffset Later = SyncSamples.Now.AddHours(-1);
++
++    private readonly Guid _id = Guid.NewGuid();
++
++    [Fact]
++    public void A_new_entity_is_applied_as_sent()
++    {
++        // Arrange
++        var change = SyncSamples.Change(_id, Earlier);
++
++        // Act
++        var decision = SyncRules.Decide(change, null, SyncSamples.Now);
++
++        // Assert
++        decision.Outcome.Should().Be(SyncOutcome.Applied);
++        decision.Store!.UpdatedAt.Should().Be(Earlier);
++        decision.Store.Id.Should().Be(_id);
++        decision.Discarded.Should().BeNull();
++    }
++
++    [Fact]
++    public void A_newer_change_made_knowing_the_server_version_is_applied_without_conflict()
++    {
++        // Arrange
++        var existing = SyncSamples.Record(_id, Earlier);
++        var change = SyncSamples.Change(_id, Later, "Karim", known: Earlier);
++
++        // Act
++        var decision = SyncRules.Decide(change, existing, SyncSamples.Now);
++
++        // Assert
++        decision.Outcome.Should().Be(SyncOutcome.Applied);
++        decision.Store!.UpdatedAt.Should().Be(Later);
++        decision.Discarded.Should().BeNull();
++    }
++
++    [Fact]
++    public void A_newer_change_made_without_knowing_the_server_version_is_applied_and_the_old_one_journaled()
++    {
++        // Arrange
++        var existing = SyncSamples.Record(_id, Earlier, "Ali");
++        var change = SyncSamples.Change(_id, Later, "Karim", known: null);
++
++        // Act
++        var decision = SyncRules.Decide(change, existing, SyncSamples.Now);
++
++        // Assert
++        decision.Outcome.Should().Be(SyncOutcome.Applied);
++        decision.Discarded.Should().NotBeNull();
++        decision.Discarded!.IncomingKept.Should().BeTrue();
++        decision.Discarded.UpdatedAt.Should().Be(Earlier);
++        SyncSamples.Name(decision.Discarded.Payload).Should().Be("Ali");
++    }
++
++    [Fact]
++    public void An_older_change_loses_and_is_journaled()
++    {
++        // Arrange
++        var existing = SyncSamples.Record(_id, Later, "Karim");
++        var change = SyncSamples.Change(_id, Earlier, "Ali", known: Earlier);
++
++        // Act
++        var decision = SyncRules.Decide(change, existing, SyncSamples.Now);
++
++        // Assert
++        decision.Outcome.Should().Be(SyncOutcome.Superseded);
++        decision.Store.Should().BeNull();
++        decision.Discarded!.IncomingKept.Should().BeFalse();
++        decision.Discarded.UpdatedAt.Should().Be(Earlier);
++        SyncSamples.Name(decision.Discarded.Payload).Should().Be("Ali");
++    }
++
++    [Fact]
++    public void Replaying_the_same_change_is_a_duplicate_and_writes_nothing()
++    {
++        // Arrange
++        var existing = SyncSamples.Record(_id, Earlier, "Ali");
++        var change = SyncSamples.Change(_id, Earlier, "Ali", known: null);
++
++        // Act
++        var decision = SyncRules.Decide(change, existing, SyncSamples.Now);
++
++        // Assert
++        decision.Outcome.Should().Be(SyncOutcome.Duplicate);
++        decision.Store.Should().BeNull();
++        decision.Discarded.Should().BeNull();
++    }
++
++    [Fact]
++    public void The_same_date_with_different_content_keeps_the_server_version()
++    {
++        // Arrange
++        var existing = SyncSamples.Record(_id, Earlier, "Ali");
++        var change = SyncSamples.Change(_id, Earlier, "Karim");
++
++        // Act
++        var decision = SyncRules.Decide(change, existing, SyncSamples.Now);
++
++        // Assert
++        decision.Outcome.Should().Be(SyncOutcome.Superseded);
++        decision.Store.Should().BeNull();
++        decision.Discarded!.IncomingKept.Should().BeFalse();
++    }
++
++    [Fact]
++    public void A_logical_deletion_is_a_change_like_any_other()
++    {
++        // Arrange
++        var existing = SyncSamples.Record(_id, Earlier);
++        var change = SyncSamples.Change(_id, Later, known: Earlier, deletedAt: Later);
++
++        // Act
++        var decision = SyncRules.Decide(change, existing, SyncSamples.Now);
++
++        // Assert
++        decision.Outcome.Should().Be(SyncOutcome.Applied);
++        decision.Store!.DeletedAt.Should().Be(Later);
++    }
++
++    [Fact]
++    public void A_date_a_little_ahead_is_tolerated()
++    {
++        // Arrange
++        var change = SyncSamples.Change(_id, SyncSamples.Now.AddMinutes(4));
++
++        // Act
++        var decision = SyncRules.Decide(change, null, SyncSamples.Now);
++
++        // Assert
++        decision.Outcome.Should().Be(SyncOutcome.Applied);
++        decision.Store!.UpdatedAt.Should().Be(SyncSamples.Now.AddMinutes(4));
++    }
++
++    [Fact]
++    public void A_date_far_ahead_is_brought_back_to_the_server_time_in_the_dates_and_the_content()
++    {
++        // Arrange
++        var change = SyncSamples.Change(_id, SyncSamples.Now.AddDays(30));
++
++        // Act
++        var decision = SyncRules.Decide(change, null, SyncSamples.Now);
++
++        // Assert
++        decision.Outcome.Should().Be(SyncOutcome.Superseded, "l'appareil doit adopter la version corrigée");
++        decision.Store!.UpdatedAt.Should().Be(SyncSamples.Now);
++        decision.Store.Payload.GetProperty("updatedAt").GetDateTimeOffset().Should().Be(SyncSamples.Now);
++    }
++
++    [Fact]
++    public void Dates_are_compared_to_the_microsecond_like_the_database()
++    {
++        // Arrange: la base a tronqué la date de la colonne, mais le contenu garde celle de l'appareil.
++        var sent = Earlier.AddTicks(7);
++        var existing = new SyncRecord(
++            SyncStores.Players, _id, Earlier, null, SyncSamples.Payload(_id, sent), Version: 1);
++        var change = SyncSamples.Change(_id, sent, known: Earlier);
++
++        // Act
++        var decision = SyncRules.Decide(change, existing, SyncSamples.Now);
++
++        // Assert
++        decision.Outcome.Should().Be(SyncOutcome.Duplicate, "moins d'une microseconde n'est pas une modification");
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/SyncSamples.cs b/tests/AlFariq.Api.Tests/SyncSamples.cs
+new file mode 100644
+index 0000000..a44ec41
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/SyncSamples.cs
+@@ -0,0 +1,54 @@
++using System.Text.Json;
++using AlFariq.Domain;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>Des changements et des enregistrements de synchronisation pour les tests.</summary>
++internal static class SyncSamples
++{
++    public static readonly DateTimeOffset Now = new(2026, 12, 16, 10, 0, 0, TimeSpan.Zero);
++
++    public static JsonElement Payload(
++        Guid id, DateTimeOffset updatedAt, string name = "Ali", DateTimeOffset? deletedAt = null)
++    {
++        var json = JsonSerializer.Serialize(new Dictionary<string, object?>
++        {
++            ["id"] = id,
++            ["name"] = name,
++            ["createdAt"] = updatedAt,
++            ["updatedAt"] = updatedAt,
++            ["deletedAt"] = deletedAt,
++        });
++        using var document = JsonDocument.Parse(json);
++        return document.RootElement.Clone();
++    }
++
++    public static SyncChange Change(
++        Guid id,
++        DateTimeOffset updatedAt,
++        string name = "Ali",
++        DateTimeOffset? known = null,
++        DateTimeOffset? deletedAt = null,
++        string store = SyncStores.Players) =>
++        new(store, id, updatedAt, deletedAt, Payload(id, updatedAt, name, deletedAt), known);
++
++    public static SyncRecord Record(
++        Guid id,
++        DateTimeOffset updatedAt,
++        string name = "Ali",
++        long version = 1,
++        DateTimeOffset? deletedAt = null,
++        string store = SyncStores.Players) =>
++        new(store, id, updatedAt, deletedAt, Payload(id, updatedAt, name, deletedAt), version);
++
++    public static SyncRequest Request(string device, long cursor, params SyncChange[] changes) =>
++        new(device, cursor, changes);
++
++    public static string Name(JsonElement payload) => payload.GetProperty("name").GetString()!;
++}
++
++/// <summary>Une horloge figée.</summary>
++internal sealed class FixedClock : TimeProvider
++{
++    public override DateTimeOffset GetUtcNow() => SyncSamples.Now;
++}
+diff --git a/tests/AlFariq.Api.Tests/SyncServiceTests.cs b/tests/AlFariq.Api.Tests/SyncServiceTests.cs
+new file mode 100644
+index 0000000..272bb20
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/SyncServiceTests.cs
+@@ -0,0 +1,274 @@
++using AlFariq.Domain;
++using Microsoft.Extensions.Logging.Abstractions;
++
++namespace AlFariq.Api.Tests;
++
++public class SyncServiceTests
++{
++    private static readonly DateTimeOffset T1 = SyncSamples.Now.AddHours(-3);
++    private static readonly DateTimeOffset T2 = SyncSamples.Now.AddHours(-2);
++    private static readonly DateTimeOffset T3 = SyncSamples.Now.AddHours(-1);
++
++    private readonly InMemorySyncStore _store = new();
++    private readonly SyncService _service;
++    private readonly Guid _user = Guid.NewGuid();
++
++    public SyncServiceTests() =>
++        _service = new SyncService(_store, new FixedClock(), NullLogger<SyncService>.Instance);
++
++    private Task<SyncResponse> SyncAsync(SyncRequest request, Guid? user = null) =>
++        _service.SyncAsync(user ?? _user, request, CancellationToken.None);
++
++    [Fact]
++    public async Task A_change_is_stored_with_a_version_and_acknowledged()
++    {
++        // Arrange
++        var id = Guid.NewGuid();
++
++        // Act
++        var response = await SyncAsync(SyncSamples.Request("phone", 0, SyncSamples.Change(id, T1)));
++
++        // Assert
++        response.Results.Should().ContainSingle().Which.Outcome.Should().Be(SyncOutcome.Applied);
++        _store.Get(_user, SyncStores.Players, id)!.Version.Should().Be(1);
++        _store.Commits.Should().Be(1);
++    }
++
++    [Fact]
++    public async Task Replaying_a_request_creates_no_duplicate_and_no_new_version()
++    {
++        // Arrange
++        var id = Guid.NewGuid();
++        var request = SyncSamples.Request("phone", 0, SyncSamples.Change(id, T1));
++        await SyncAsync(request);
++
++        // Act
++        var replay = await SyncAsync(request);
++
++        // Assert
++        replay.Results.Should().ContainSingle().Which.Outcome.Should().Be(SyncOutcome.Duplicate);
++        _store.Count(_user).Should().Be(1);
++        _store.LastVersion(_user).Should().Be(1);
++        _store.Conflicts.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task Changes_get_increasing_versions_in_the_order_sent()
++    {
++        // Arrange
++        var first = Guid.NewGuid();
++        var second = Guid.NewGuid();
++
++        // Act
++        var response = await SyncAsync(
++            SyncSamples.Request("phone", 0, SyncSamples.Change(first, T1), SyncSamples.Change(second, T2)));
++
++        // Assert
++        response.Changes.Select(record => record.Id).Should().Equal(first, second);
++        response.Changes.Select(record => record.Version).Should().Equal(1, 2);
++        response.Cursor.Should().Be(2);
++    }
++
++    [Fact]
++    public async Task A_device_receives_what_another_device_sent()
++    {
++        // Arrange
++        var id = Guid.NewGuid();
++        await SyncAsync(SyncSamples.Request("phone", 0, SyncSamples.Change(id, T1, "Ali")));
++
++        // Act
++        var response = await SyncAsync(SyncSamples.Request("laptop", 0));
++
++        // Assert
++        response.Changes.Should().ContainSingle();
++        SyncSamples.Name(response.Changes[0].Payload).Should().Be("Ali");
++        response.HasMore.Should().BeFalse();
++    }
++
++    [Fact]
++    public async Task Only_records_after_the_cursor_are_returned()
++    {
++        // Arrange
++        var first = Guid.NewGuid();
++        var second = Guid.NewGuid();
++        await SyncAsync(SyncSamples.Request("phone", 0, SyncSamples.Change(first, T1), SyncSamples.Change(second, T2)));
++
++        // Act
++        var response = await SyncAsync(SyncSamples.Request("laptop", 1));
++
++        // Assert
++        response.Changes.Select(record => record.Id).Should().Equal(second);
++        response.Cursor.Should().Be(2);
++    }
++
++    [Fact]
++    public async Task Accounts_never_see_each_others_data()
++    {
++        // Arrange
++        var other = Guid.NewGuid();
++        await SyncAsync(SyncSamples.Request("phone", 0, SyncSamples.Change(Guid.NewGuid(), T1)));
++
++        // Act
++        var response = await SyncAsync(SyncSamples.Request("phone", 0), other);
++
++        // Assert
++        response.Changes.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task A_logical_deletion_reaches_the_other_devices()
++    {
++        // Arrange
++        var id = Guid.NewGuid();
++        await SyncAsync(SyncSamples.Request("phone", 0, SyncSamples.Change(id, T1)));
++        await SyncAsync(SyncSamples.Request("phone", 1, SyncSamples.Change(id, T2, known: T1, deletedAt: T2)));
++
++        // Act
++        var response = await SyncAsync(SyncSamples.Request("laptop", 1));
++
++        // Assert
++        response.Changes.Should().ContainSingle().Which.DeletedAt.Should().Be(T2);
++    }
++
++    [Fact]
++    public async Task Two_devices_editing_the_same_entity_keep_the_latest_and_journal_the_other()
++    {
++        // Arrange: le téléphone et l'ordinateur partent tous deux de la version T1.
++        var id = Guid.NewGuid();
++        await SyncAsync(SyncSamples.Request("phone", 0, SyncSamples.Change(id, T1, "Ali")));
++        await SyncAsync(SyncSamples.Request("phone", 1, SyncSamples.Change(id, T3, "Karim", known: T1)));
++
++        // Act: l'ordinateur envoie sa modification, plus ancienne, sans connaître celle du téléphone.
++        var response = await SyncAsync(SyncSamples.Request("laptop", 1, SyncSamples.Change(id, T2, "Sami", known: T1)));
++
++        // Assert
++        var result = response.Results.Should().ContainSingle().Subject;
++        result.Outcome.Should().Be(SyncOutcome.Superseded);
++        SyncSamples.Name(result.Current!.Payload).Should().Be("Karim");
++        SyncSamples.Name(_store.Get(_user, SyncStores.Players, id)!.Payload).Should().Be("Karim");
++
++        var conflict = _store.Conflicts.Should().ContainSingle().Subject;
++        conflict.Kept.Should().Be(SyncConflict.KeptStored);
++        conflict.DeviceId.Should().Be("laptop");
++        conflict.DiscardedUpdatedAt.Should().Be(T2);
++        SyncSamples.Name(conflict.DiscardedPayload).Should().Be("Sami");
++    }
++
++    [Fact]
++    public async Task A_more_recent_change_from_an_unaware_device_wins_and_the_old_version_is_journaled()
++    {
++        // Arrange
++        var id = Guid.NewGuid();
++        await SyncAsync(SyncSamples.Request("phone", 0, SyncSamples.Change(id, T1, "Ali")));
++
++        // Act
++        var response = await SyncAsync(SyncSamples.Request("laptop", 0, SyncSamples.Change(id, T2, "Sami")));
++
++        // Assert
++        response.Results.Should().ContainSingle().Which.Outcome.Should().Be(SyncOutcome.Applied);
++        var conflict = _store.Conflicts.Should().ContainSingle().Subject;
++        conflict.Kept.Should().Be(SyncConflict.KeptIncoming);
++        SyncSamples.Name(conflict.DiscardedPayload).Should().Be("Ali");
++    }
++
++    [Fact]
++    public async Task A_cursor_ahead_of_the_server_restarts_from_the_beginning()
++    {
++        // Arrange: le serveur a été vidé ou restauré, l'appareil croit être à la version 40.
++        var id = Guid.NewGuid();
++        _store.Seed(_user, SyncSamples.Record(id, T1, version: 3));
++
++        // Act
++        var response = await SyncAsync(SyncSamples.Request("phone", 40));
++
++        // Assert
++        response.Reset.Should().BeTrue();
++        response.Changes.Should().ContainSingle().Which.Id.Should().Be(id);
++        response.Cursor.Should().Be(3);
++    }
++
++    [Fact]
++    public async Task A_large_backlog_is_returned_page_by_page()
++    {
++        // Arrange
++        for (var i = 1; i <= SyncService.PageSize + 1; i++)
++        {
++            _store.Seed(_user, SyncSamples.Record(Guid.NewGuid(), T1, version: i));
++        }
++
++        // Act
++        var first = await SyncAsync(SyncSamples.Request("phone", 0));
++        var second = await SyncAsync(SyncSamples.Request("phone", first.Cursor));
++
++        // Assert
++        first.Changes.Should().HaveCount(SyncService.PageSize);
++        first.HasMore.Should().BeTrue();
++        second.Changes.Should().ContainSingle();
++        second.HasMore.Should().BeFalse();
++    }
++
++    [Fact]
++    public async Task Asking_without_changes_opens_no_write()
++    {
++        // Act
++        await SyncAsync(SyncSamples.Request("phone", 0));
++
++        // Assert
++        _store.Writes.Should().Be(0);
++    }
++
++    [Fact]
++    public async Task An_unknown_store_is_refused()
++    {
++        // Arrange
++        var change = SyncSamples.Change(Guid.NewGuid(), T1, store: "secrets");
++
++        // Act
++        var act = () => SyncAsync(SyncSamples.Request("phone", 0, change));
++
++        // Assert
++        await act.Should().ThrowAsync<SyncRequestException>();
++        _store.Writes.Should().Be(0);
++    }
++
++    [Fact]
++    public async Task A_payload_that_names_another_identifier_is_refused()
++    {
++        // Arrange
++        var id = Guid.NewGuid();
++        var change = SyncSamples.Change(id, T1) with { Payload = SyncSamples.Payload(Guid.NewGuid(), T1) };
++
++        // Act
++        var act = () => SyncAsync(SyncSamples.Request("phone", 0, change));
++
++        // Assert
++        await act.Should().ThrowAsync<SyncRequestException>();
++    }
++
++    [Fact]
++    public async Task Too_many_changes_are_refused()
++    {
++        // Arrange
++        var changes = Enumerable.Range(0, SyncService.MaxChanges + 1)
++            .Select(_ => SyncSamples.Change(Guid.NewGuid(), T1))
++            .ToArray();
++
++        // Act
++        var act = () => SyncAsync(SyncSamples.Request("phone", 0, changes));
++
++        // Assert
++        await act.Should().ThrowAsync<SyncRequestException>();
++    }
++
++    [Theory]
++    [InlineData("")]
++    [InlineData("   ")]
++    public async Task A_request_without_a_device_is_refused(string device)
++    {
++        // Act
++        var act = () => SyncAsync(SyncSamples.Request(device, 0));
++
++        // Assert
++        await act.Should().ThrowAsync<SyncRequestException>();
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/LocalChangesTests.cs b/tests/AlFariq.Client.Core.Tests/LocalChangesTests.cs
+new file mode 100644
+index 0000000..36d46c3
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/LocalChangesTests.cs
+@@ -0,0 +1,109 @@
++using AlFariq.Client.Core.Storage;
++using AlFariq.Domain;
++using AwesomeAssertions;
++
++namespace AlFariq.Client.Core.Tests;
++
++public sealed class LocalChangesTests
++{
++    private readonly InMemoryDocumentStore _store = new();
++    private readonly LocalChanges _changes = new();
++    private readonly LocalRepository<Player> _players;
++    private int _raised;
++
++    public LocalChangesTests()
++    {
++        _players = new LocalRepository<Player>(_store, new FakeClock(), LocalSchema.PlayersStore, _changes);
++        _changes.Changed += () => _raised++;
++    }
++
++    [Fact]
++    public async Task Adding_an_entity_raises_the_change()
++    {
++        // Act
++        await _players.AddAsync(new Player { Name = "Ali" });
++
++        // Assert
++        _raised.Should().Be(1);
++    }
++
++    [Fact]
++    public async Task Updating_an_entity_raises_the_change()
++    {
++        // Arrange
++        var player = await _players.AddAsync(new Player { Name = "Ali" });
++        _raised = 0;
++
++        // Act
++        player.Name = "Karim";
++        await _players.UpdateAsync(player);
++
++        // Assert
++        _raised.Should().Be(1);
++    }
++
++    [Fact]
++    public async Task Deleting_an_entity_raises_the_change()
++    {
++        // Arrange
++        var player = await _players.AddAsync(new Player { Name = "Ali" });
++        _raised = 0;
++
++        // Act
++        await _players.DeleteAsync(player.Id);
++
++        // Assert
++        _raised.Should().Be(1);
++    }
++
++    [Fact]
++    public async Task Deleting_something_that_does_not_exist_raises_nothing()
++    {
++        // Act
++        await _players.DeleteAsync(Guid.NewGuid());
++
++        // Assert
++        _raised.Should().Be(0);
++    }
++
++    [Fact]
++    public async Task Reading_raises_nothing()
++    {
++        // Arrange
++        var player = await _players.AddAsync(new Player { Name = "Ali" });
++        _raised = 0;
++
++        // Act
++        await _players.GetAsync(player.Id);
++        await _players.ListAsync();
++
++        // Assert
++        _raised.Should().Be(0);
++    }
++
++    [Fact]
++    public async Task Restoring_a_backup_raises_the_change()
++    {
++        // Arrange
++        var backup = new LocalBackupStore(_store, _changes);
++
++        // Act
++        await backup.ReplaceDataAsync(DataSnapshot.Empty);
++
++        // Assert
++        _raised.Should().Be(1);
++    }
++
++    [Fact]
++    public async Task A_repository_without_a_listener_still_works()
++    {
++        // Arrange
++        var repository = new LocalRepository<Player>(_store, new FakeClock(), LocalSchema.PlayersStore);
++
++        // Act
++        var player = await repository.AddAsync(new Player { Name = "Ali" });
++
++        // Assert
++        player.Name.Should().Be("Ali");
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/SyncServiceTests.cs b/tests/AlFariq.Client.Core.Tests/SyncServiceTests.cs
+new file mode 100644
+index 0000000..7c8723d
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/SyncServiceTests.cs
+@@ -0,0 +1,507 @@
++using System.Net;
++using AlFariq.Application.Sync;
++using AlFariq.Client.Core.Sync;
++using AlFariq.Domain;
++using AwesomeAssertions;
++using static AlFariq.Client.Core.Tests.SyncHarness;
++
++namespace AlFariq.Client.Core.Tests;
++
++public sealed class SyncServiceTests
++{
++    [Fact]
++    public async Task Pending_changes_are_sent_oldest_first_with_the_account_token()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        Guid newest = Guid.NewGuid(), oldest = Guid.NewGuid(), middle = Guid.NewGuid();
++        await host.PutAsync(newest, T3);
++        await host.PutAsync(oldest, T1);
++        await host.PutAsync(middle, T2);
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Handler.Requests.Should().ContainSingle().Which.Bearer.Should().Be("token");
++        host.Request().Changes.Select(change => change.Id).Should().Equal(oldest, middle, newest);
++        host.Service.Status.State.Should().Be(SyncState.Synced);
++        host.Service.Status.Pending.Should().Be(0);
++        host.Service.Status.LastSyncAt.Should().NotBeNull();
++    }
++
++    [Fact]
++    public async Task An_acknowledged_change_is_not_sent_again()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        await host.PutAsync(Guid.NewGuid(), T1);
++        await host.Service.SyncNowAsync();
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Request(0).Changes.Should().HaveCount(1);
++        host.Request(1).Changes.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task A_modified_entity_is_sent_again_with_the_version_the_server_knows()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        var id = Guid.NewGuid();
++        await host.PutAsync(id, T1);
++        await host.Service.SyncNowAsync();
++        await host.PutAsync(id, T2, "Karim");
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        var change = host.Request(1).Changes.Should().ContainSingle().Subject;
++        change.UpdatedAt.Should().Be(T2);
++        change.KnownUpdatedAt.Should().Be(T1);
++    }
++
++    [Fact]
++    public async Task A_new_entity_is_sent_without_a_known_version()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        await host.PutAsync(Guid.NewGuid(), T1);
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Request().Changes.Should().ContainSingle().Which.KnownUpdatedAt.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task Offline_the_changes_stay_pending_and_leave_when_the_network_is_back()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        await host.PutAsync(Guid.NewGuid(), T1);
++        host.Handler.Fail();
++
++        // Act
++        await host.Service.SyncNowAsync();
++        var offline = host.Service.Status;
++        host.RespondApplied();
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        offline.State.Should().Be(SyncState.Offline);
++        offline.Pending.Should().Be(1);
++        host.Service.Status.State.Should().Be(SyncState.Synced);
++        host.Request().Changes.Should().HaveCount(1);
++    }
++
++    [Fact]
++    public async Task A_replayed_request_answered_as_duplicate_creates_nothing_new_and_is_acknowledged()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        await host.PutAsync(Guid.NewGuid(), T1);
++        host.Respond(request => Reply(results: request.Changes
++            .Select(change => new SyncResult(change.Store, change.Id, SyncOutcome.Duplicate, null))
++            .ToList()));
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Service.Status.State.Should().Be(SyncState.Synced);
++        host.Service.Status.Conflicts.Should().Be(0);
++    }
++
++    [Fact]
++    public async Task The_server_version_replaces_ours_when_it_is_the_one_kept_and_the_conflict_is_journaled()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        var id = Guid.NewGuid();
++        await host.PutAsync(id, T1, "Ali");
++        host.Respond(request => Reply(
++            results: [new SyncResult(SyncStores.Players, id, SyncOutcome.Superseded, Record(id, T2, "Karim", 5))],
++            changes: [Record(id, T2, "Karim", 5)],
++            cursor: 5));
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        NameOf(await host.ReadAsync(id)).Should().Be("Karim");
++        host.Service.Status.Conflicts.Should().Be(1);
++        host.Service.Status.HasRemoteChanges.Should().BeTrue();
++        host.Service.Status.State.Should().Be(SyncState.Synced);
++    }
++
++    [Fact]
++    public async Task An_edit_made_during_the_exchange_is_not_overwritten_and_is_sent_next_time()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        var id = Guid.NewGuid();
++        await host.PutAsync(id, T1, "Ali");
++        host.Respond(request =>
++        {
++            host.PutAsync(id, T3, "Sami").GetAwaiter().GetResult();
++            var kept = Record(id, T2, "Karim", 5);
++            return Reply(results: [new SyncResult(SyncStores.Players, id, SyncOutcome.Superseded, kept)]);
++        });
++
++        // Act
++        await host.Service.SyncNowAsync();
++        var afterFirst = host.Service.Status;
++        host.RespondApplied();
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        NameOf(await host.ReadAsync(id)).Should().Be("Sami");
++        afterFirst.State.Should().Be(SyncState.Pending);
++        var second = host.Request().Changes.Should().ContainSingle().Subject;
++        second.UpdatedAt.Should().Be(T3);
++        second.KnownUpdatedAt.Should().Be(T2, "l'appareil sait maintenant ce que le serveur garde");
++    }
++
++    [Fact]
++    public async Task A_record_from_another_device_is_stored_and_the_cursor_is_kept()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        var id = Guid.NewGuid();
++        host.Respond(request => Reply(changes: [Record(id, T1, "Ali", 7)], cursor: 7));
++
++        // Act
++        await host.Service.SyncNowAsync();
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        NameOf(await host.ReadAsync(id)).Should().Be("Ali");
++        host.Service.Status.HasRemoteChanges.Should().BeTrue();
++        host.Request(1).Cursor.Should().Be(7);
++        host.Service.Status.Pending.Should().Be(0, "ce qui vient du serveur n'est pas à renvoyer");
++    }
++
++    [Fact]
++    public async Task A_logical_deletion_from_another_device_reaches_this_one()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        var id = Guid.NewGuid();
++        await host.PutAsync(id, T1);
++        await host.Service.SyncNowAsync();
++        host.Respond(request => Reply(changes: [Record(id, T2, "Ali", 9, deletedAt: T2)], cursor: 9));
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        var local = await host.ReadAsync(id);
++        local.GetProperty("deletedAt").GetDateTimeOffset().Should().Be(T2);
++        host.Service.Status.Pending.Should().Be(0);
++    }
++
++    [Fact]
++    public async Task A_logical_deletion_made_here_is_sent()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        var id = Guid.NewGuid();
++        await host.PutAsync(id, T1);
++        await host.Service.SyncNowAsync();
++        await host.PutAsync(id, T2, deletedAt: T2);
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Request().Changes.Should().ContainSingle().Which.DeletedAt.Should().Be(T2);
++    }
++
++    [Fact]
++    public async Task A_newer_local_edit_wins_over_an_older_remote_record()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        var id = Guid.NewGuid();
++        await host.PutAsync(id, T1);
++        await host.Service.SyncNowAsync();
++        await host.PutAsync(id, T3, "Local");
++        host.Respond(request => Reply(changes: [Record(id, T2, "Remote", 4)], cursor: 4));
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        NameOf(await host.ReadAsync(id)).Should().Be("Local");
++        host.Service.Status.Conflicts.Should().Be(0);
++        host.Service.Status.Pending.Should().Be(1, "la modification locale reste à envoyer");
++    }
++
++    [Fact]
++    public async Task An_older_local_edit_loses_to_a_newer_remote_record_and_is_journaled()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        var id = Guid.NewGuid();
++        await host.PutAsync(id, T1);
++        await host.Service.SyncNowAsync();
++        await host.PutAsync(id, T2, "Local");
++        host.Respond(request => Reply(changes: [Record(id, T3, "Remote", 4)], cursor: 4));
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        NameOf(await host.ReadAsync(id)).Should().Be("Remote");
++        host.Service.Status.Conflicts.Should().Be(1);
++        host.Service.Status.Pending.Should().Be(0);
++    }
++
++    [Fact]
++    public async Task A_reset_cursor_makes_everything_to_be_sent_again()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        await host.PutAsync(Guid.NewGuid(), T1);
++        await host.Service.SyncNowAsync();
++        host.Respond(request => Reply(reset: true));
++
++        // Act
++        await host.Service.SyncNowAsync();
++        var afterReset = host.Service.Status;
++        host.RespondApplied();
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        afterReset.Pending.Should().Be(1);
++        host.Request().Changes.Should().HaveCount(1);
++    }
++
++    [Fact]
++    public async Task More_pages_are_asked_for_right_away()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        host.Respond(request => request.Cursor == 0
++            ? Reply(changes: [Record(Guid.NewGuid(), T1, version: 1)], cursor: 1, hasMore: true)
++            : Reply(changes: [Record(Guid.NewGuid(), T2, version: 2)], cursor: 2));
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Handler.Requests.Should().HaveCount(2);
++        host.Request(1).Cursor.Should().Be(1);
++    }
++
++    [Fact]
++    public async Task More_than_a_batch_of_changes_is_sent_in_several_requests()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        for (var i = 0; i < SyncService.BatchSize + 5; i++)
++        {
++            await host.PutAsync(Guid.NewGuid(), T1.AddSeconds(i));
++        }
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Request(0).Changes.Should().HaveCount(SyncService.BatchSize);
++        host.Request(1).Changes.Should().HaveCount(5);
++        host.Service.Status.Pending.Should().Be(0);
++    }
++
++    [Fact]
++    public async Task The_device_keeps_the_same_identifier()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++
++        // Act
++        await host.Service.SyncNowAsync();
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Request(0).DeviceId.Should().NotBeNullOrEmpty().And.Be(host.Request(1).DeviceId);
++    }
++
++    [Fact]
++    public async Task Data_that_belongs_to_another_account_is_never_sent()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        await host.PutAsync(Guid.NewGuid(), T1);
++        await host.State.SaveAsync(new SyncSnapshot { UserId = "someone-else" });
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Service.Status.State.Should().Be(SyncState.Error);
++        host.Service.Status.Problem.Should().Be(SyncProblem.OtherAccount);
++        host.Handler.Requests.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task The_first_synchronization_attaches_the_device_to_the_account()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        (await host.State.LoadAsync()).UserId.Should().Be("user-1");
++    }
++
++    [Theory]
++    [InlineData(HttpStatusCode.Unauthorized, SyncProblem.Unauthorized)]
++    [InlineData(HttpStatusCode.Forbidden, SyncProblem.Unauthorized)]
++    [InlineData(HttpStatusCode.BadRequest, SyncProblem.Rejected)]
++    [InlineData(HttpStatusCode.RequestEntityTooLarge, SyncProblem.Rejected)]
++    [InlineData(HttpStatusCode.InternalServerError, SyncProblem.Server)]
++    [InlineData(HttpStatusCode.ServiceUnavailable, SyncProblem.Server)]
++    public async Task A_refusal_from_the_server_is_an_error_and_keeps_the_changes(
++        HttpStatusCode status, SyncProblem expected)
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        await host.PutAsync(Guid.NewGuid(), T1);
++        host.Handler.Respond = _ => new HttpResponseMessage(status);
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Service.Status.State.Should().Be(SyncState.Error);
++        host.Service.Status.Problem.Should().Be(expected);
++        host.Service.Status.Pending.Should().Be(1);
++    }
++
++    [Fact]
++    public async Task An_unreadable_answer_is_a_server_error()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        host.Handler.Respond = _ => StubHttpHandler.Json(HttpStatusCode.OK, "not json");
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Service.Status.Problem.Should().Be(SyncProblem.Server);
++    }
++
++    [Fact]
++    public async Task An_error_can_be_retried()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        await host.PutAsync(Guid.NewGuid(), T1);
++        host.Handler.Respond = _ => new HttpResponseMessage(HttpStatusCode.InternalServerError);
++        await host.Service.SyncNowAsync();
++
++        // Act
++        host.RespondApplied();
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Service.Status.State.Should().Be(SyncState.Synced);
++        host.Service.Status.Problem.Should().Be(SyncProblem.None);
++    }
++
++    [Fact]
++    public async Task Nothing_happens_without_a_signed_in_account()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        host.Account.Session = null;
++        await host.PutAsync(Guid.NewGuid(), T1);
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Service.Status.State.Should().Be(SyncState.Disabled);
++        host.Handler.Requests.Should().BeEmpty();
++    }
++
++    [Theory]
++    [InlineData(null)]
++    [InlineData("")]
++    [InlineData("alfariq-api.onrender.com")]
++    public async Task Nothing_happens_without_a_valid_api_address(string? address)
++    {
++        // Arrange
++        using var host = new SyncHarness(address);
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Service.Status.State.Should().Be(SyncState.Disabled);
++        host.Handler.Requests.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task An_expired_token_that_cannot_be_renewed_waits_for_the_network()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        host.Account.Token = null;
++        await host.PutAsync(Guid.NewGuid(), T1);
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Service.Status.State.Should().Be(SyncState.Offline);
++        host.Service.Status.Pending.Should().Be(1);
++        host.Handler.Requests.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task Changes_in_every_synchronized_store_are_sent()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        foreach (var store in SyncStores.All)
++        {
++            var id = Guid.NewGuid();
++            await host.Store.PutAsync(store, id.ToString("D"), Payload(id, T1).GetRawText());
++        }
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Request().Changes.Select(change => change.Store).Should().BeEquivalentTo(SyncStores.All);
++    }
++
++    [Fact]
++    public async Task Acknowledging_the_remote_changes_clears_the_flag()
++    {
++        // Arrange
++        using var host = new SyncHarness();
++        host.Respond(request => Reply(changes: [Record(Guid.NewGuid(), T1)], cursor: 1));
++        await host.Service.SyncNowAsync();
++
++        // Act
++        host.Service.AcknowledgeRemoteChanges();
++
++        // Assert
++        host.Service.Status.HasRemoteChanges.Should().BeFalse();
++    }
++
++    private static string NameOf(System.Text.Json.JsonElement payload) =>
++        payload.GetProperty("name").GetString()!;
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/SyncSupportTests.cs b/tests/AlFariq.Client.Core.Tests/SyncSupportTests.cs
+new file mode 100644
+index 0000000..99f26d1
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/SyncSupportTests.cs
+@@ -0,0 +1,117 @@
++using AlFariq.Client.Core.Storage;
++using AlFariq.Client.Core.Sync;
++using AlFariq.Domain;
++using AwesomeAssertions;
++
++namespace AlFariq.Client.Core.Tests;
++
++public sealed class SyncStoresTests
++{
++    [Fact]
++    public void The_synchronized_stores_are_exactly_the_entity_stores_of_the_local_schema()
++    {
++        // Arrange
++        var entityStores = LocalSchema.Migrations
++            .SelectMany(migration => migration.CreateStores)
++            .Select(store => store.Name)
++            .Where(name => name != LocalSchema.MetaStore);
++
++        // Act
++        var synchronized = SyncStores.All;
++
++        // Assert
++        synchronized.Should().BeEquivalentTo(entityStores, "un nouveau type d'entité doit être synchronisé");
++    }
++
++    [Theory]
++    [InlineData("players", true)]
++    [InlineData("meta", false)]
++    [InlineData("secrets", false)]
++    [InlineData(null, false)]
++    public void Only_entity_stores_are_known(string? store, bool expected)
++    {
++        // Act
++        var known = SyncStores.IsKnown(store);
++
++        // Assert
++        known.Should().Be(expected);
++    }
++}
++
++public sealed class SyncTimeTests
++{
++    [Fact]
++    public void A_date_is_truncated_to_the_microsecond_and_keeps_its_offset()
++    {
++        // Arrange
++        var date = new DateTimeOffset(2026, 12, 16, 10, 0, 0, TimeSpan.FromHours(1)).AddTicks(17);
++
++        // Act
++        var normalized = SyncTime.Normalize(date);
++
++        // Assert
++        normalized.Ticks.Should().Be(date.Ticks - 7);
++        normalized.Offset.Should().Be(date.Offset);
++    }
++
++    [Fact]
++    public void A_date_already_at_the_microsecond_is_unchanged()
++    {
++        // Arrange
++        var date = new DateTimeOffset(2026, 12, 16, 10, 0, 0, TimeSpan.Zero).AddTicks(30);
++
++        // Act
++        var normalized = SyncTime.Normalize(date);
++
++        // Assert
++        normalized.Should().Be(date);
++    }
++
++    [Fact]
++    public void No_date_stays_no_date()
++    {
++        // Act
++        var normalized = SyncTime.Normalize((DateTimeOffset?)null);
++
++        // Assert
++        normalized.Should().BeNull();
++    }
++}
++
++public sealed class SyncOptionsTests
++{
++    [Theory]
++    [InlineData("https://alfariq-api-test.onrender.com", "https://alfariq-api-test.onrender.com/sync")]
++    [InlineData("https://alfariq-api-test.onrender.com/", "https://alfariq-api-test.onrender.com/sync")]
++    [InlineData("  http://localhost:5000  ", "http://localhost:5000/sync")]
++    public void A_valid_address_gives_the_sync_endpoint(string address, string expected)
++    {
++        // Arrange
++        var options = new SyncOptions { ApiUrl = address };
++
++        // Act
++        var endpoint = options.Endpoint("sync");
++
++        // Assert
++        options.IsConfigured.Should().BeTrue();
++        endpoint.ToString().Should().Be(expected);
++    }
++
++    [Theory]
++    [InlineData(null)]
++    [InlineData("")]
++    [InlineData("   ")]
++    [InlineData("alfariq-api.onrender.com")]
++    [InlineData("ftp://alfariq.example")]
++    public void An_absent_or_invalid_address_means_not_configured(string? address)
++    {
++        // Arrange
++        var options = new SyncOptions { ApiUrl = address };
++
++        // Act
++        var configured = options.IsConfigured;
++
++        // Assert
++        configured.Should().BeFalse();
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/SyncTestSupport.cs b/tests/AlFariq.Client.Core.Tests/SyncTestSupport.cs
+new file mode 100644
+index 0000000..2575e1e
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/SyncTestSupport.cs
+@@ -0,0 +1,154 @@
++using System.Net;
++using System.Text.Json;
++using AlFariq.Application.Auth;
++using AlFariq.Application.Sync;
++using AlFariq.Client.Core.Storage;
++using AlFariq.Client.Core.Sync;
++using AlFariq.Domain;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>Un compte réglable pour les tests de synchronisation.</summary>
++internal sealed class FakeAccount : IAccountService
++{
++    public bool IsConfigured => true;
++
++    public AuthSession? Session { get; set; } =
++        new("access", "refresh", new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero), "user-1", "a@b.fr");
++
++    /// <summary>Le jeton rendu ; null pour un jeton expiré qu'on ne peut pas renouveler.</summary>
++    public string? Token { get; set; } = "token";
++
++    public event Action? Changed
++    {
++        add { }
++        remove { }
++    }
++
++    public Task<string?> GetAccessTokenAsync() => Task.FromResult(Session is null ? null : Token);
++
++    public Task InitializeAsync() => Task.CompletedTask;
++
++    public Task RefreshIfNeededAsync() => Task.CompletedTask;
++
++    public Task SignOutAsync() => throw new NotSupportedException();
++
++    public Task<AuthResult> SignUpAsync(string email, string password) => throw new NotSupportedException();
++
++    public Task<AuthResult> ConfirmSignUpAsync(string email, string code) => throw new NotSupportedException();
++
++    public Task<AuthResult> SignInAsync(string email, string password) => throw new NotSupportedException();
++
++    public Task<AuthResult> RequestSignInCodeAsync(string email) => throw new NotSupportedException();
++
++    public Task<AuthResult> SignInWithCodeAsync(string email, string code) => throw new NotSupportedException();
++
++    public Task<AuthResult> RequestPasswordResetAsync(string email) => throw new NotSupportedException();
++
++    public Task<AuthResult> ResetPasswordAsync(string email, string code, string newPassword) =>
++        throw new NotSupportedException();
++
++    public Task<AuthResult> SignInWithLinkAsync(AuthLink link) => throw new NotSupportedException();
++
++    public Task<AuthResult> ChangePasswordAsync(string newPassword) => throw new NotSupportedException();
++}
++
++/// <summary>Tout ce qu'il faut pour essayer la synchronisation : stockage, faux serveur, faux compte.</summary>
++internal sealed class SyncHarness : IDisposable
++{
++    public static readonly DateTimeOffset T1 = new(2026, 11, 20, 10, 0, 0, TimeSpan.Zero);
++    public static readonly DateTimeOffset T2 = T1.AddHours(1);
++    public static readonly DateTimeOffset T3 = T1.AddHours(2);
++
++    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
++
++    public SyncHarness(string? apiUrl = "https://api.example")
++    {
++        var options = new SyncOptions { ApiUrl = apiUrl };
++        State = new SyncStateStore(Store);
++        Service = new SyncService(
++            Store,
++            State,
++            new SyncApiClient(new HttpClient(Handler), options),
++            Account,
++            options,
++            new LocalChanges(),
++            Clock);
++        RespondApplied();
++    }
++
++    public InMemoryDocumentStore Store { get; } = new();
++
++    public StubHttpHandler Handler { get; } = new();
++
++    public FakeClock Clock { get; } = new();
++
++    public FakeAccount Account { get; } = new();
++
++    public SyncStateStore State { get; }
++
++    public SyncService Service { get; }
++
++    public SyncRequest Request(int index = -1) =>
++        JsonSerializer.Deserialize<SyncRequest>(
++            Handler.Requests[index < 0 ? Handler.Requests.Count + index : index].Body!, Web)!;
++
++    public static JsonElement Payload(
++        Guid id, DateTimeOffset updatedAt, string name = "Ali", DateTimeOffset? deletedAt = null)
++    {
++        var json = JsonSerializer.Serialize(new Dictionary<string, object?>
++        {
++            ["id"] = id,
++            ["name"] = name,
++            ["createdAt"] = updatedAt,
++            ["updatedAt"] = updatedAt,
++            ["deletedAt"] = deletedAt,
++        });
++        using var document = JsonDocument.Parse(json);
++        return document.RootElement.Clone();
++    }
++
++    public static SyncRecord Record(
++        Guid id,
++        DateTimeOffset updatedAt,
++        string name = "Ali",
++        long version = 1,
++        DateTimeOffset? deletedAt = null) =>
++        new(SyncStores.Players, id, updatedAt, deletedAt, Payload(id, updatedAt, name, deletedAt), version);
++
++    /// <summary>Écrit un joueur dans le stockage local, comme le ferait le dépôt.</summary>
++    public Task PutAsync(
++        Guid id, DateTimeOffset updatedAt, string name = "Ali", DateTimeOffset? deletedAt = null) =>
++        Store.PutAsync(
++            SyncStores.Players, id.ToString("D"), Payload(id, updatedAt, name, deletedAt).GetRawText());
++
++    public async Task<JsonElement> ReadAsync(Guid id)
++    {
++        var json = await Store.GetAsync(SyncStores.Players, id.ToString("D"));
++        using var document = JsonDocument.Parse(json!);
++        return document.RootElement.Clone();
++    }
++
++    public static HttpResponseMessage Ok(SyncResponse response) =>
++        StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(response, Web));
++
++    public static SyncResponse Reply(
++        IReadOnlyList<SyncResult>? results = null,
++        IReadOnlyList<SyncRecord>? changes = null,
++        long cursor = 0,
++        bool hasMore = false,
++        bool reset = false) =>
++        new(results ?? [], changes ?? [], cursor, hasMore, reset);
++
++    /// <summary>Le serveur accepte tout ce qui lui est envoyé.</summary>
++    public void RespondApplied() => Respond(request => Reply(
++        results: request.Changes
++            .Select(change => new SyncResult(change.Store, change.Id, SyncOutcome.Applied, null))
++            .ToList()));
++
++    public void Respond(Func<SyncRequest, SyncResponse> reply) =>
++        Handler.Respond = recorded =>
++            Ok(reply(JsonSerializer.Deserialize<SyncRequest>(recorded.Body!, Web)!));
++
++    public void Dispose() => Service.Dispose();
++}

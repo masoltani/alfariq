@@ -12,11 +12,13 @@ public sealed class LocalRepository<T> : IRepository<T> where T : Entity
     private readonly IDocumentStore _store;
     private readonly TimeProvider _clock;
     private readonly string _storeName;
+    private readonly LocalChanges? _changes;
 
     // Les écritures sont lues puis réécrites : on les fait une par une pour qu'aucune modification ne soit perdue.
-    private readonly SemaphoreSlim _writeGate = new(1, 1);
+    // Le verrou est celui du magasin, partagé avec la synchronisation (US-022).
+    private readonly SemaphoreSlim _writeGate;
 
-    public LocalRepository(IDocumentStore store, TimeProvider clock, string storeName)
+    public LocalRepository(IDocumentStore store, TimeProvider clock, string storeName, LocalChanges? changes = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(clock);
@@ -25,6 +27,8 @@ public sealed class LocalRepository<T> : IRepository<T> where T : Entity
         _store = store;
         _clock = clock;
         _storeName = storeName;
+        _changes = changes;
+        _writeGate = StoreGates.For(storeName);
     }
 
     public async Task<T> AddAsync(T entity, CancellationToken cancellationToken = default)
@@ -46,6 +50,7 @@ public sealed class LocalRepository<T> : IRepository<T> where T : Entity
             entity.DeletedAt = null;
 
             await WriteAsync(entity);
+            _changes?.Raise();
             return entity;
         }
         finally
@@ -94,6 +99,7 @@ public sealed class LocalRepository<T> : IRepository<T> where T : Entity
             entity.DeletedAt = null;
 
             await WriteAsync(entity);
+            _changes?.Raise();
             return entity;
         }
         finally
@@ -118,6 +124,7 @@ public sealed class LocalRepository<T> : IRepository<T> where T : Entity
             existing.UpdatedAt = now;
 
             await WriteAsync(existing);
+            _changes?.Raise();
             return true;
         }
         finally

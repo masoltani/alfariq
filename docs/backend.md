@@ -14,7 +14,8 @@
 3. **GitHub** : Settings → Environments → créer `test` et `production` (approbation requise sur `production`). Dans chacun :
    - secret `MIGRATION_DATABASE_URL` ;
    - secret `RENDER_DEPLOY_HOOK_URL` ;
-   - variable `API_URL` (par exemple `https://alfariq-api-test.onrender.com`).
+   - variable `API_URL` (par exemple `https://alfariq-api-test.onrender.com`) ;
+   - côté site (GitHub Pages), variable de dépôt `PUBLIC_API_URL` avec la même adresse (US-022).
 4. Activer *Secret scanning* et *Push protection* (Settings → Code security).
 5. Supabase : activer la sécurité au niveau des lignes sur toute table créée plus tard ; le schéma `alfariq` n'est pas exposé à l'API REST de Supabase (Settings → API → Exposed schemas : ne pas l'ajouter).
 
@@ -37,6 +38,7 @@ Ne jamais modifier une migration déjà appliquée dans un environnement.
 
 ## Exploitation
 
+- **Synchronisation (US-022)** : `POST /sync`, protégé par le jeton Supabase. Variables de l'API : `Supabase__Url` (obligatoire pour la synchronisation) et, pour un ancien projet à clé partagée, `Supabase__JwtSecret`. Voir `docs/sync.md`.
 - **Santé** : `GET /health` (processus vivant, version, commit) ; `GET /health/ready` (base joignable et à jour, 503 sinon).
 - **Journaux** : Render → service → Logs (une ligne JSON par événement). Une réponse d'erreur contient `traceId` : le rechercher dans les journaux.
 - **Retour arrière** : redéployer le commit précédent depuis Render ; une migration s'annule par une nouvelle migration corrective.

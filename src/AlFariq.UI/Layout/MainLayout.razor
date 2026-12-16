@@ -5,20 +5,27 @@
 @inject UpdateService Update
 @inject AlFariq.Application.IStoragePersistence StoragePersistence
 @inject AlFariq.Application.Auth.IAccountService Account
+@inject AlFariq.Application.Sync.ISyncService Sync
 
 <div class="app-shell">
     <OfflineBanner />
+    <SyncIndicator OnRefresh="RefreshData" />
     <UpdatePrompt />
     <WhatsNewPrompt />
 
     <main class="app-main" id="main">
-        @Body
+        @* La clé permet de recréer la page affichée quand l'utilisateur demande à voir les données reçues (US-022). *@
+        <div class="app-body" @key="_dataVersion">
+            @Body
+        </div>
     </main>
 
     <BottomNav />
 </div>
 
 @code {
+    private int _dataVersion;
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender)
@@ -35,6 +42,9 @@
         Connectivity.Changed += OnConnectivityChanged;
         await Account.InitializeAsync();
 
+        // US-022 : envoie les modifications faites hors ligne et reçoit celles des autres appareils.
+        await Sync.InitializeAsync();
+
         // US-002 : demande au navigateur de ne pas effacer les données locales (sans effet s'il ne le propose pas).
         await StoragePersistence.RequestAsync();
     }
@@ -44,7 +54,15 @@
         if (Connectivity.IsOnline)
         {
             _ = Account.RefreshIfNeededAsync();
+            _ = Sync.SyncNowAsync();
         }
+    }
+
+    // Recrée la page affichée pour qu'elle relise les données locales, que la synchronisation a pu changer.
+    private void RefreshData()
+    {
+        Sync.AcknowledgeRemoteChanges();
+        _dataVersion++;
     }
 
     public void Dispose() => Connectivity.Changed -= OnConnectivityChanged;

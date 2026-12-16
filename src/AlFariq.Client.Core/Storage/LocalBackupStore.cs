@@ -13,8 +13,13 @@ public sealed class LocalBackupStore : IBackupStore
     private const string JournalKey = "backup";
 
     private readonly IDocumentStore _store;
+    private readonly LocalChanges? _changes;
 
-    public LocalBackupStore(IDocumentStore store) => _store = store;
+    public LocalBackupStore(IDocumentStore store, LocalChanges? changes = null)
+    {
+        _store = store;
+        _changes = changes;
+    }
 
     public async Task<DataSnapshot> ReadDataAsync(CancellationToken cancellationToken = default)
     {
@@ -29,12 +34,12 @@ public sealed class LocalBackupStore : IBackupStore
             await ReadAsync<MatchEvent>(LocalSchema.MatchEventsStore));
     }
 
-    public Task ReplaceDataAsync(DataSnapshot data, CancellationToken cancellationToken = default)
+    public async Task ReplaceDataAsync(DataSnapshot data, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(data);
         cancellationToken.ThrowIfCancellationRequested();
 
-        return _store.ReplaceAllAsync(new Dictionary<string, IReadOnlyDictionary<string, string>>
+        await _store.ReplaceAllAsync(new Dictionary<string, IReadOnlyDictionary<string, string>>
         {
             [LocalSchema.ProfilesStore] = Documents(data.Profiles),
             [LocalSchema.PlayersStore] = Documents(data.Players),
@@ -43,6 +48,9 @@ public sealed class LocalBackupStore : IBackupStore
             [LocalSchema.MatchSidesStore] = Documents(data.Sides),
             [LocalSchema.MatchEventsStore] = Documents(data.Events),
         });
+
+        // US-022 : les données restaurées ou fusionnées doivent partir vers le compte.
+        _changes?.Raise();
     }
 
     public async Task<BackupJournal> ReadJournalAsync(CancellationToken cancellationToken = default)

@@ -1,0 +1,31 @@
+using AlFariq.Application.Sync;
+using AlFariq.Client.Core.Storage;
+using AlFariq.Client.Core.Sync;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace AlFariq.Client.Core;
+
+public static class SyncDependencyInjection
+{
+    /// <summary>
+    /// Enregistre la synchronisation (US-022). Sans adresse d'API, elle reste inactive et l'appli fonctionne comme
+    /// avant ; elle exige aussi le compte (<c>AddAlFariqAccount</c>) et le stockage (<c>AddAlFariqClientCore</c>).
+    /// </summary>
+    public static IServiceCollection AddAlFariqSync(this IServiceCollection services, SyncOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<LocalChanges>();
+        services.TryAddSingleton(options);
+        services.TryAddSingleton<SyncStateStore>();
+        services.TryAddSingleton(sp => new SyncApiClient(
+            // L'API gratuite s'endort : son réveil peut prendre une minute.
+            new HttpClient { Timeout = TimeSpan.FromSeconds(90) },
+            sp.GetRequiredService<SyncOptions>()));
+        services.TryAddSingleton<SyncService>();
+        services.TryAddSingleton<ISyncService>(sp => sp.GetRequiredService<SyncService>());
+        return services;
+    }
+}

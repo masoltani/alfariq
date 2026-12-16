@@ -1,6 +1,28 @@
 {
   "entries": [
     {
+      "version": "0.28.0",
+      "date": "2026-12-16",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Quand tu es connecté, tes joueurs et tes matchs se synchronisent avec ton compte : ce que tu modifies sans réseau part au retour du réseau, et ce que tu modifies sur un autre appareil arrive ici.",
+            "en": "When you are signed in, your players and matches sync with your account: what you change offline is sent when the network is back, and what you change on another device arrives here.",
+            "ar": "عند تسجيل الدخول تتم مزامنة لاعبيك ومبارياتك مع حسابك: ما تعدّله دون شبكة يُرسل عند عودتها، وما تعدّله على جهاز آخر يصلك هنا."
+          }
+        },
+        {
+          "type": "added",
+          "text": {
+            "fr": "Un indicateur montre si tout est synchronisé, en attente ou en erreur, et permet de relancer. Si tu modifies la même chose sur deux appareils, la dernière modification est gardée.",
+            "en": "An indicator shows whether everything is synced, waiting or in error, and lets you retry. If you change the same thing on two devices, the latest change is kept.",
+            "ar": "يُظهر مؤشر ما إذا كان كل شيء متزامنًا أو في الانتظار أو به خطأ، ويتيح إعادة المحاولة. إذا عدّلت الشيء نفسه على جهازين يُحتفظ بآخر تعديل."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.27.1",
       "date": "2026-12-12",
       "changes": [

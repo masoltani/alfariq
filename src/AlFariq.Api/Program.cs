@@ -33,6 +33,17 @@ if (!builder.Environment.IsDevelopment())
 
 builder.Services.AddAlFariqDatabase(databaseUrl);
 
+// US-022 : les entités tiennent en quelques ko, 4 Mo suffisent largement à une requête de synchronisation.
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 4 * 1024 * 1024);
+
+// US-022 : jetons de Supabase Auth, et synchronisation (qui a besoin de la base).
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSupabaseAuthentication(builder.Configuration);
+if (!string.IsNullOrWhiteSpace(databaseUrl))
+{
+    builder.Services.AddScoped<SyncService>();
+}
+
 // Toute erreur, y compris un 404, est une réponse « problem details » (RFC 9457) qui porte l'identifiant de requête
 // à donner pour retrouver la ligne du journal.
 builder.Services.AddProblemDetails(options =>
@@ -53,6 +64,12 @@ if (origins.Length > 0)
 
 var app = builder.Build();
 
+if (string.IsNullOrWhiteSpace(builder.Configuration["Supabase:Url"]))
+{
+    app.Logger.LogWarning(
+        "Supabase:Url n'est pas renseigné : l'API refusera tous les jetons (synchronisation hors service).");
+}
+
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 if (origins.Length > 0)
@@ -60,7 +77,11 @@ if (origins.Length > 0)
     app.UseCors();
 }
 
+app.UseAuthentication();
+app.UseAuthorization();
+
 app.MapHealthEndpoints();
+app.MapSyncEndpoints();
 
 await app.RunAsync();
 return 0;

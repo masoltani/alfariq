@@ -15,6 +15,9 @@ services:
         value: Staging
       - key: DATABASE_URL
         sync: false
+      # US-022 : adresse du projet Supabase du même environnement (sans « /auth/v1 »), pour valider les jetons.
+      - key: Supabase__Url
+        sync: false
       - key: Cors__AllowedOrigins__0
         value: https://masoltani.github.io
 
@@ -31,6 +34,9 @@ services:
       - key: ASPNETCORE_ENVIRONMENT
         value: Production
       - key: DATABASE_URL
+        sync: false
+      # US-022 : adresse du projet Supabase du même environnement (sans « /auth/v1 »), pour valider les jetons.
+      - key: Supabase__Url
         sync: false
       - key: Cors__AllowedOrigins__0
         value: https://masoltani.github.io

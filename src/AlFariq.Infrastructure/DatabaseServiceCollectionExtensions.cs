@@ -40,6 +40,7 @@ public static class DatabaseServiceCollectionExtensions
         if (!string.IsNullOrWhiteSpace(urlOrConnectionString))
         {
             services.AddDbContext<AlFariqDbContext>(options => options.UseAlFariqDatabase(urlOrConnectionString));
+            services.AddScoped<ISyncStore, PostgresSyncStore>();
         }
 
         return services;

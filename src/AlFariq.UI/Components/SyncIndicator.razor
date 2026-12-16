@@ -1,0 +1,40 @@
+@implements IDisposable
+@using AlFariq.Application.Sync
+@inject ISyncService Sync
+@inject IStringLocalizer<Strings> L
+
+@* US-022 : l'état de la synchronisation, avec le moyen de la relancer. Invisible sans compte connecté. *@
+@if (Sync.Status.State != SyncState.Disabled)
+{
+    var status = Sync.Status;
+    <div class="@($"sync-bar sync-bar--{SyncLabels.Modifier(status)}")" role="status"
+         aria-label="@L["Sync_Indicator_Label"]">
+        <span class="sync-bar__text">@L[SyncLabels.TextKey(status), status.Pending]</span>
+        <span class="banner__actions">
+            @if (status.HasRemoteChanges)
+            {
+                <button type="button" class="button button--small" @onclick="OnRefresh">@L["Sync_Refresh"]</button>
+            }
+            @if (status.State != SyncState.Syncing)
+            {
+                <button type="button" class="button button--small button--ghost" @onclick="RetryAsync">
+                    @L["Sync_Retry"]
+                </button>
+            }
+        </span>
+    </div>
+}
+
+@code {
+    /// <summary>Demandé quand l'utilisateur veut voir les changements arrivés d'un autre appareil.</summary>
+    [Parameter]
+    public EventCallback OnRefresh { get; set; }
+
+    protected override void OnInitialized() => Sync.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private Task RetryAsync() => Sync.SyncNowAsync();
+
+    public void Dispose() => Sync.Changed -= OnChanged;
+}

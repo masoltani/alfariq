@@ -13,6 +13,7 @@ public static class DependencyInjection
     public static IServiceCollection AddAlFariqClientCore(this IServiceCollection services)
     {
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<LocalChanges>();
         services.TryAddSingleton<IDocumentStore, IndexedDbDocumentStore>();
         services.TryAddSingleton<IStoragePersistence, StoragePersistence>();
         services.TryAddSingleton<IBackupStore, LocalBackupStore>();
@@ -36,7 +37,8 @@ public static class DependencyInjection
         services.AddSingleton<IRepository<T>>(sp => new LocalRepository<T>(
             sp.GetRequiredService<IDocumentStore>(),
             sp.GetRequiredService<TimeProvider>(),
-            storeName));
+            storeName,
+            sp.GetService<LocalChanges>()));
         return services;
     }
 }

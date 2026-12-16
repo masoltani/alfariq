@@ -650,4 +650,22 @@
   <data name="Account_Link_Invalid" xml:space="preserve"><value>Ce lien n'est pas valide, a expiré ou a déjà été utilisé. Demande un nouvel e-mail depuis l'écran Compte.</value></data>
   <data name="Account_Link_Retry" xml:space="preserve"><value>Réessayer</value></data>
   <data name="Account_Link_Open" xml:space="preserve"><value>Ouvrir mon compte</value></data>
+  <data name="Sync_Indicator_Label" xml:space="preserve"><value>État de la synchronisation</value></data>
+  <data name="Sync_Synced" xml:space="preserve"><value>Synchronisé</value></data>
+  <data name="Sync_Pending" xml:space="preserve"><value>En attente d'envoi : {0}</value></data>
+  <data name="Sync_Syncing" xml:space="preserve"><value>Synchronisation…</value></data>
+  <data name="Sync_Offline" xml:space="preserve"><value>Hors ligne : la synchronisation reprendra au retour du réseau.</value></data>
+  <data name="Sync_OfflinePending" xml:space="preserve"><value>Hors ligne : {0} en attente, envoi au retour du réseau.</value></data>
+  <data name="Sync_Error_Unauthorized" xml:space="preserve"><value>Le serveur refuse ta connexion. Déconnecte-toi puis reconnecte-toi.</value></data>
+  <data name="Sync_Error_OtherAccount" xml:space="preserve"><value>Cet appareil contient les données d'un autre compte. Reconnecte-toi avec ce compte pour synchroniser.</value></data>
+  <data name="Sync_Error_Rejected" xml:space="preserve"><value>Le serveur a refusé des données. Réessaie plus tard ou après une mise à jour de l'appli.</value></data>
+  <data name="Sync_Error_Server" xml:space="preserve"><value>Le serveur ne répond pas correctement. Tes données restent sur cet appareil.</value></data>
+  <data name="Sync_Error_Unexpected" xml:space="preserve"><value>La synchronisation a échoué sur cet appareil. Tes données restent ici.</value></data>
+  <data name="Sync_Retry" xml:space="preserve"><value>Relancer</value></data>
+  <data name="Sync_Refresh" xml:space="preserve"><value>Actualiser</value></data>
+  <data name="Sync_Title" xml:space="preserve"><value>Synchronisation</value></data>
+  <data name="Sync_LastSync" xml:space="preserve"><value>Dernière synchronisation : {0}</value></data>
+  <data name="Sync_NeverSynced" xml:space="preserve"><value>Pas encore synchronisé.</value></data>
+  <data name="Sync_Conflicts" xml:space="preserve"><value>Conflits résolus : {0} (la modification la plus récente a été gardée).</value></data>
+  <data name="Sync_Hint" xml:space="preserve"><value>Tes modifications partent vers ton compte dès que le réseau est là, et celles de tes autres appareils arrivent. Si tu modifies la même chose sur deux appareils, la dernière modification est gardée.</value></data>
 </root>

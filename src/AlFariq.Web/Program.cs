@@ -3,6 +3,7 @@ using AlFariq.Application;
 using AlFariq.Client.Core;
 using AlFariq.Client.Core.Auth;
 using AlFariq.Client.Core.Storage;
+using AlFariq.Client.Core.Sync;
 using AlFariq.Domain;
 using AlFariq.UI;
 using Microsoft.AspNetCore.Components.Web;
@@ -27,6 +28,9 @@ builder.Services
         // Page où Supabase renvoie après le lien d'un e-mail (à autoriser dans « Redirect URLs »).
         RedirectUrl = builder.HostEnvironment.BaseAddress + "compte/lien",
     })
+    // US-022 : adresse de l'API de synchronisation (wwwroot/appsettings.json, remplie au déploiement).
+    // Sans elle, pas de synchronisation.
+    .AddAlFariqSync(new SyncOptions { ApiUrl = builder.Configuration["Api:Url"] })
     .AddLocalRepository<Profile>(LocalSchema.ProfilesStore)
     .AddLocalRepository<Player>(LocalSchema.PlayersStore)
     .AddLocalRepository<Match>(LocalSchema.MatchesStore)

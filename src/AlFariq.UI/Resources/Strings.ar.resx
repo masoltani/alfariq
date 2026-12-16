@@ -630,4 +630,22 @@
   <data name="Account_Link_Invalid" xml:space="preserve"><value>هذا الرابط غير صالح أو منتهي أو سبق استخدامه. اطلب رسالة جديدة من شاشة الحساب.</value></data>
   <data name="Account_Link_Retry" xml:space="preserve"><value>إعادة المحاولة</value></data>
   <data name="Account_Link_Open" xml:space="preserve"><value>فتح حسابي</value></data>
+  <data name="Sync_Indicator_Label" xml:space="preserve"><value>حالة المزامنة</value></data>
+  <data name="Sync_Synced" xml:space="preserve"><value>تمت المزامنة</value></data>
+  <data name="Sync_Pending" xml:space="preserve"><value>في انتظار الإرسال: {0}</value></data>
+  <data name="Sync_Syncing" xml:space="preserve"><value>جارٍ المزامنة…</value></data>
+  <data name="Sync_Offline" xml:space="preserve"><value>غير متصل: ستستأنف المزامنة عند عودة الشبكة.</value></data>
+  <data name="Sync_OfflinePending" xml:space="preserve"><value>غير متصل: {0} في الانتظار، وسيتم إرسالها عند عودة الشبكة.</value></data>
+  <data name="Sync_Error_Unauthorized" xml:space="preserve"><value>يرفض الخادم تسجيل دخولك. سجّل الخروج ثم سجّل الدخول من جديد.</value></data>
+  <data name="Sync_Error_OtherAccount" xml:space="preserve"><value>يحتوي هذا الجهاز على بيانات حساب آخر. سجّل الدخول بذلك الحساب للمزامنة.</value></data>
+  <data name="Sync_Error_Rejected" xml:space="preserve"><value>رفض الخادم بعض البيانات. حاول لاحقًا أو بعد تحديث التطبيق.</value></data>
+  <data name="Sync_Error_Server" xml:space="preserve"><value>لا يستجيب الخادم كما ينبغي. تبقى بياناتك على هذا الجهاز.</value></data>
+  <data name="Sync_Error_Unexpected" xml:space="preserve"><value>فشلت المزامنة على هذا الجهاز. تبقى بياناتك هنا.</value></data>
+  <data name="Sync_Retry" xml:space="preserve"><value>إعادة المحاولة</value></data>
+  <data name="Sync_Refresh" xml:space="preserve"><value>تحديث</value></data>
+  <data name="Sync_Title" xml:space="preserve"><value>المزامنة</value></data>
+  <data name="Sync_LastSync" xml:space="preserve"><value>آخر مزامنة: {0}</value></data>
+  <data name="Sync_NeverSynced" xml:space="preserve"><value>لم تتم المزامنة بعد.</value></data>
+  <data name="Sync_Conflicts" xml:space="preserve"><value>نزاعات تمت تسويتها: {0} (أُبقي على أحدث تعديل).</value></data>
+  <data name="Sync_Hint" xml:space="preserve"><value>تُرسل تعديلاتك إلى حسابك بمجرد توفر الشبكة، وتصلك تعديلات أجهزتك الأخرى. إذا عدّلت الشيء نفسه على جهازين يُحتفظ بآخر تعديل.</value></data>
 </root>
