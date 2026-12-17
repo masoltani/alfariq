@@ -351,10 +351,10 @@ public sealed class SyncServiceTests
     }
 
     [Fact]
-    public async Task The_first_synchronization_attaches_the_device_to_the_account()
+    public async Task The_first_synchronization_of_an_empty_device_attaches_it_to_the_account()
     {
         // Arrange
-        using var host = new SyncHarness();
+        using var host = new SyncHarness(attached: false);
 
         // Act
         await host.Service.SyncNowAsync();

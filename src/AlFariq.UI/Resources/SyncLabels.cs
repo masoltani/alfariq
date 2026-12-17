@@ -12,6 +12,7 @@ public static class SyncLabels
     {
         SyncState.Syncing => "Sync_Syncing",
         SyncState.Pending => "Sync_Pending",
+        SyncState.AwaitingAttach => "Sync_AwaitingAttach",
         SyncState.Offline => status.Pending > 0 ? "Sync_OfflinePending" : "Sync_Offline",
         SyncState.Error => status.Problem switch
         {
@@ -28,7 +29,7 @@ public static class SyncLabels
     public static string Modifier(SyncStatus status) => status.State switch
     {
         SyncState.Error => "error",
-        SyncState.Offline or SyncState.Pending => "pending",
+        SyncState.Offline or SyncState.Pending or SyncState.AwaitingAttach => "pending",
         SyncState.Syncing => "syncing",
         _ => "synced",
     };

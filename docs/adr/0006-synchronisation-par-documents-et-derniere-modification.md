@@ -34,4 +34,4 @@ Statut : proposé — 16/12/2026 (US-022)
 - La détection des modifications repose sur `UpdatedAt` : tout code qui écrit une entité doit passer par le dépôt (qui le met à jour). La restauration de sauvegarde le respecte.
 - Les écrans déjà ouverts ne se rafraîchissent pas seuls quand un autre appareil modifie des données : bouton « Actualiser ».
 - Les tables `sync_*` sont créées par une migration écrite en SQL (hors modèle EF) ; toute évolution suit le même chemin.
-- Le premier rattachement des données locales au compte se fait sans question jusqu'à l'US-023.
+- Le premier rattachement des données locales au compte demande l'accord de l'utilisateur (US-023) ; il n'y a pas de migration à part, c'est la synchronisation ordinaire une fois l'appareil rattaché.

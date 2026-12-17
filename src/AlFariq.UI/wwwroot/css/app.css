@@ -1142,6 +1142,11 @@ h1:focus {
   color: var(--color-bg);
 }
 
+.attach-prompt {
+  margin: 0.75rem var(--gutter) 0;
+  margin-top: calc(0.75rem + env(safe-area-inset-top));
+}
+
 /* ---------- Nouveautés (journal des changements) ---------- */
 
 .release__title {

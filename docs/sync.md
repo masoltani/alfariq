@@ -39,7 +39,9 @@ Une barre en haut de l'appli (et une carte dans la page Compte) :
 
 ## Limites connues
 
-- **Premier compte** : à la première synchronisation, toutes les données de l'appareil sont rattachées au compte, sans question. La proposition de rattachement est l'objet de l'US-023. En attendant, un appareil déjà rattaché à un compte refuse de se synchroniser avec un autre (erreur « données d'un autre compte ») : se reconnecter avec le premier compte.
+- **Premier compte (US-023)** : si l'appareil contient des données, l'appli propose de les rattacher au compte. Tant que l'utilisateur n'a pas accepté, rien ne part ni n'arrive ; « Plus tard » laisse la proposition dans la page Compte. Un appareil sans données est rattaché d'office. Les identifiants sont conservés et les données locales ne sont pas effacées : un envoi interrompu reprend là où il s'est arrêté, sans doublon.
+- **Un seul compte par appareil** : un appareil rattaché refuse de se synchroniser avec un autre compte (erreur « données d'un autre compte ») : se reconnecter avec le premier.
+- **Profils créés séparément** : deux appareils qui avaient chacun leur profil avant le compte en envoient deux, et deux fiches « moi » apparaissent dans le répertoire. La fusion des profils relève de l'US-024.
 - **Restauration d'une sauvegarde** (US-015) : les entités restaurées partent vers le compte comme toute modification, mais une version plus ancienne que celle du compte est écartée (la plus récente gagne). Les entités absentes du fichier restauré ne sont pas supprimées du compte.
 - **Mise à jour des autres appareils** : par interrogation (toutes les 3 minutes, au retour du réseau, à la demande), pas en temps réel. Les notifications poussées viendront avec les versions mobiles.
 - **Serveur gratuit** : Render endort l'API après inactivité ; le premier échange peut prendre une minute (délai d'attente de 90 secondes).

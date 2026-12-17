@@ -668,4 +668,11 @@
   <data name="Sync_NeverSynced" xml:space="preserve"><value>Pas encore synchronisé.</value></data>
   <data name="Sync_Conflicts" xml:space="preserve"><value>Conflits résolus : {0} (la modification la plus récente a été gardée).</value></data>
   <data name="Sync_Hint" xml:space="preserve"><value>Tes modifications partent vers ton compte dès que le réseau est là, et celles de tes autres appareils arrivent. Si tu modifies la même chose sur deux appareils, la dernière modification est gardée.</value></data>
+  <data name="Sync_AwaitingAttach" xml:space="preserve"><value>Données de cet appareil non rattachées à ton compte.</value></data>
+  <data name="Attach_Title" xml:space="preserve"><value>Rattacher mes données à mon compte ?</value></data>
+  <data name="Attach_Summary" xml:space="preserve"><value>Cet appareil contient des données créées sans compte. Joueurs : {0} · Matchs : {1}.</value></data>
+  <data name="Attach_Hint" xml:space="preserve"><value>Elles seront copiées dans ton compte et resteront sur cet appareil. Sans rattachement, rien n'est synchronisé.</value></data>
+  <data name="Attach_Confirm" xml:space="preserve"><value>Rattacher</value></data>
+  <data name="Attach_Later" xml:space="preserve"><value>Plus tard</value></data>
+  <data name="Attach_Review" xml:space="preserve"><value>Voir</value></data>
 </root>

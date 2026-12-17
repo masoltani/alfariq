@@ -1,0 +1,20 @@
+@implements IDisposable
+@using AlFariq.Application.Sync
+@inject ISyncService Sync
+@inject IStringLocalizer<Strings> L
+
+@* US-023 : proposée à la première connexion, en haut de la page ouverte, sans la bloquer. *@
+@if (Sync.Status.Offer is { Postponed: false } offer)
+{
+    <section class="card attach-prompt" aria-label="@L["Attach_Title"]">
+        <AttachDataChoice Offer="offer" />
+    </section>
+}
+
+@code {
+    protected override void OnInitialized() => Sync.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Sync.Changed -= OnChanged;
+}

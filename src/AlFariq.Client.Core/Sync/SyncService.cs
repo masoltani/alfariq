@@ -116,6 +116,23 @@ public sealed class SyncService : ISyncService, IDisposable
         }
     }
 
+    public async Task AttachLocalDataAsync()
+    {
+        if (await DecideAsync((snapshot, offer) => snapshot.UserId = offer.UserId))
+        {
+            await SyncNowAsync();
+        }
+    }
+
+    public async Task PostponeAttachAsync()
+    {
+        if (await DecideAsync((snapshot, offer) => snapshot.PostponedUserId = offer.UserId)
+            && Status.Offer is { } offer)
+        {
+            Set(Status with { Offer = offer with { Postponed = true } });
+        }
+    }
+
     public void AcknowledgeRemoteChanges()
     {
         if (Status.HasRemoteChanges)
@@ -134,6 +151,29 @@ public sealed class SyncService : ISyncService, IDisposable
     }
 
     private void StartSync() => _ = SyncNowAsync();
+
+    // Enregistre la réponse à la proposition, sans chevaucher une synchronisation. Sans effet si le compte a changé
+    // depuis que la proposition a été affichée.
+    private async Task<bool> DecideAsync(Action<SyncSnapshot, AttachOffer> decide)
+    {
+        await _running.WaitAsync();
+        try
+        {
+            if (Status.Offer is not { } offer || offer.UserId != _account.Session?.UserId)
+            {
+                return false;
+            }
+
+            var snapshot = await _state.LoadAsync();
+            decide(snapshot, offer);
+            await _state.SaveAsync(snapshot);
+            return true;
+        }
+        finally
+        {
+            _running.Release();
+        }
+    }
 
     private void OnAccountChanged()
     {
@@ -166,7 +206,7 @@ public sealed class SyncService : ISyncService, IDisposable
         {
             var snapshot = await _state.LoadAsync();
             var pending = (await ReadLocalAsync(snapshot)).Count(document => document.IsDirty);
-            if (Status.State is not (SyncState.Syncing or SyncState.Error))
+            if (Status.State is not (SyncState.Syncing or SyncState.Error or SyncState.AwaitingAttach))
             {
                 Set(Status with
                 {
@@ -183,16 +223,15 @@ public sealed class SyncService : ISyncService, IDisposable
 
     private async Task RunAsync()
     {
-        Set(Status with { State = SyncState.Syncing, Problem = SyncProblem.None });
-
         try
         {
             var snapshot = await _state.LoadAsync();
-            if (!ClaimDevice(snapshot))
+            if (!await ClaimDeviceAsync(snapshot))
             {
-                await FinishAsync(snapshot, SyncState.Error, SyncProblem.OtherAccount, false);
                 return;
             }
+
+            Set(Status with { State = SyncState.Syncing, Problem = SyncProblem.None, Offer = null });
 
             var remoteChanged = false;
             for (var round = 0; round < MaxRounds; round++)
@@ -239,21 +278,50 @@ public sealed class SyncService : ISyncService, IDisposable
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or JSException)
         {
-            Set(Status with { State = SyncState.Error, Problem = SyncProblem.Unexpected });
+            Set(Status with { State = SyncState.Error, Problem = SyncProblem.Unexpected, Offer = null });
         }
     }
 
-    /// <summary>Rattache les données de l'appareil au compte connecté ; faux si elles sont d'un autre compte.</summary>
-    private bool ClaimDevice(SyncSnapshot snapshot)
+    // Vrai si l'on peut échanger avec le serveur ; sinon l'état dit pourquoi. Un appareil sans données est rattaché
+    // d'office ; avec des données, il faut l'accord de l'utilisateur (US-023) : d'ici là, rien ne part ni n'arrive,
+    // pour ne pas mélanger les données de deux personnes.
+    private async Task<bool> ClaimDeviceAsync(SyncSnapshot snapshot)
     {
-        var userId = _account.Session?.UserId;
-        if (snapshot.UserId is null)
+        if (_account.Session?.UserId is not { } userId)
         {
-            snapshot.UserId = userId;
+            Set(SyncStatus.Disabled);
+            return false;
+        }
+
+        if (snapshot.UserId == userId)
+        {
             return true;
         }
 
-        return snapshot.UserId == userId;
+        if (snapshot.UserId is not null)
+        {
+            await FinishAsync(snapshot, SyncState.Error, SyncProblem.OtherAccount, false);
+            return false;
+        }
+
+        var active = (await ReadLocalAsync(snapshot)).Where(document => document.DeletedAt is null).ToList();
+        if (active.Count == 0)
+        {
+            // Enregistré tout de suite : ce qui sera créé ensuite appartient à ce compte, même si l'échange échoue.
+            snapshot.UserId = userId;
+            await _state.SaveAsync(snapshot);
+            return true;
+        }
+
+        Set(new SyncStatus(SyncState.AwaitingAttach, 0, null, SyncProblem.None, 0, false)
+        {
+            Offer = new AttachOffer(
+                userId,
+                active.Count(document => document.Store == SyncStores.Players),
+                active.Count(document => document.Store == SyncStores.Matches),
+                snapshot.PostponedUserId == userId),
+        });
+        return false;
     }
 
     private async Task FinishAsync(SyncSnapshot snapshot, SyncState? forced, SyncProblem problem, bool remoteChanged)

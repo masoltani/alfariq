@@ -21,8 +21,11 @@ public sealed class SyncSnapshot
     /// <summary>Identifiant de cet appareil, pour le journal du serveur.</summary>
     public string DeviceId { get; set; } = Guid.NewGuid().ToString("N");
 
-    /// <summary>Le compte auquel appartiennent les données de l'appareil, une fois synchronisé ; null avant.</summary>
+    /// <summary>Le compte auquel les données de l'appareil sont rattachées (US-023) ; null avant.</summary>
     public string? UserId { get; set; }
+
+    /// <summary>Le compte pour lequel l'utilisateur a répondu « Plus tard » à la proposition de rattachement.</summary>
+    public string? PostponedUserId { get; set; }
 
     /// <summary>La version du dernier enregistrement du serveur reçu.</summary>
     public long Cursor { get; set; }

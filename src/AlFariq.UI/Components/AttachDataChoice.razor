@@ -1,0 +1,44 @@
+@using AlFariq.Application.Sync
+@inject ISyncService Sync
+@inject IStringLocalizer<Strings> L
+
+@* US-023 : la question et les réponses, communes à la proposition ouverte et à la page du compte. *@
+<h2>@L["Attach_Title"]</h2>
+<p>@L["Attach_Summary", Offer.Players, Offer.Matches]</p>
+<p class="hint">@L["Attach_Hint"]</p>
+<div class="actions">
+    <button type="button" class="button" disabled="@_busy" @onclick="AttachAsync">@L["Attach_Confirm"]</button>
+    @if (ShowPostpone)
+    {
+        <button type="button" class="button button--ghost" disabled="@_busy" @onclick="PostponeAsync">
+            @L["Attach_Later"]
+        </button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public AttachOffer Offer { get; set; } = default!;
+
+    [Parameter]
+    public bool ShowPostpone { get; set; } = true;
+
+    private bool _busy;
+
+    private Task AttachAsync() => RunAsync(Sync.AttachLocalDataAsync);
+
+    private Task PostponeAsync() => RunAsync(Sync.PostponeAttachAsync);
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        _busy = true;
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

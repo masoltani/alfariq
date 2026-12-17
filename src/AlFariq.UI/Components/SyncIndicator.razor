@@ -4,7 +4,8 @@
 @inject IStringLocalizer<Strings> L
 
 @* US-022 : l'état de la synchronisation, avec le moyen de la relancer. Invisible sans compte connecté. *@
-@if (Sync.Status.State != SyncState.Disabled)
+@* US-023 : tant que la proposition de rattachement est ouverte, elle suffit ; la barre ne la double pas. *@
+@if (Sync.Status.State != SyncState.Disabled && Sync.Status.Offer is not { Postponed: false })
 {
     var status = Sync.Status;
     <div class="@($"sync-bar sync-bar--{SyncLabels.Modifier(status)}")" role="status"
@@ -15,7 +16,11 @@
             {
                 <button type="button" class="button button--small" @onclick="OnRefresh">@L["Sync_Refresh"]</button>
             }
-            @if (status.State != SyncState.Syncing)
+            @if (status.State == SyncState.AwaitingAttach)
+            {
+                <a class="button button--small" href="compte">@L["Attach_Review"]</a>
+            }
+            else if (status.State != SyncState.Syncing)
             {
                 <button type="button" class="button button--small button--ghost" @onclick="RetryAsync">
                     @L["Sync_Retry"]

@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.29.0",
+      "date": "2026-12-17",
+      "changes": [
+        {
+          "type": "changed",
+          "text": {
+            "fr": "À la première connexion, l'appli te propose de rattacher à ton compte les joueurs et les matchs déjà sur l'appareil. Rien n'est envoyé sans ton accord.",
+            "en": "The first time you sign in, the app offers to link the players and matches already on the device to your account. Nothing is sent without your agreement.",
+            "ar": "عند أول تسجيل دخول يقترح التطبيق ربط اللاعبين والمباريات الموجودة على الجهاز بحسابك. لا يُرسل شيء دون موافقتك."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.28.0",
       "date": "2026-12-16",
       "changes": [

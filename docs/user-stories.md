@@ -545,6 +545,8 @@ Critères d'acceptation :
 - Les identifiants GUID existants sont conservés, ceux des équipes (US-034) et des saisons (US-038) comme les autres.
 - En cas d'échec partiel, les données locales restent intactes.
 
+**Note (US-023)** : la migration est la synchronisation de l'US-022, précédée d'un accord. Un appareil avec des données et sans compte rattaché passe à l'état « non rattaché » : rien n'est envoyé ni reçu. « Rattacher » enregistre le compte puis synchronise ; « Plus tard » est retenu pour ce compte et la proposition reste dans la page Compte. Un appareil vide est rattaché d'office. Les appareils déjà synchronisés avec la v0.28.0 ne sont pas interrogés. Les profils créés séparément sur deux appareils ne sont pas fusionnés (US-024). La connexion Google n'en fait pas partie.
+
 ### US-024 — Profil complet et rôles contextuels
 En tant qu'utilisateur, je veux compléter mon profil (photo plus tard, bio, sports, poste préféré, visibilité) afin de me présenter aux autres joueurs.
 Priorité : S — Taille : M — Dépend de : US-021

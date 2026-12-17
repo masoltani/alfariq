@@ -62,10 +62,18 @@ internal sealed class SyncHarness : IDisposable
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
-    public SyncHarness(string? apiUrl = "https://api.example")
+    /// <param name="apiUrl">Adresse de l'API ; vide pour une installation sans synchronisation.</param>
+    /// <param name="attached">Vrai (par défaut) si l'appareil est déjà rattaché au compte (US-023).</param>
+    public SyncHarness(string? apiUrl = "https://api.example", bool attached = true)
     {
         var options = new SyncOptions { ApiUrl = apiUrl };
         State = new SyncStateStore(Store);
+        if (attached)
+        {
+            // Le stockage en mémoire termine tout de suite : rien à attendre.
+            State.SaveAsync(new SyncSnapshot { UserId = Account.Session!.UserId }).GetAwaiter().GetResult();
+        }
+
         Service = new SyncService(
             Store,
             State,

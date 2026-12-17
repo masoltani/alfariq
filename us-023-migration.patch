@@ -1,0 +1,705 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 0e11531..483485a 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.28.0</Version>
++    <Version>0.29.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/adr/0006-synchronisation-par-documents-et-derniere-modification.md b/docs/adr/0006-synchronisation-par-documents-et-derniere-modification.md
+index d0af20e..c761323 100644
+--- a/docs/adr/0006-synchronisation-par-documents-et-derniere-modification.md
++++ b/docs/adr/0006-synchronisation-par-documents-et-derniere-modification.md
+@@ -34,4 +34,4 @@ Statut : proposé — 16/12/2026 (US-022)
+ - La détection des modifications repose sur `UpdatedAt` : tout code qui écrit une entité doit passer par le dépôt (qui le met à jour). La restauration de sauvegarde le respecte.
+ - Les écrans déjà ouverts ne se rafraîchissent pas seuls quand un autre appareil modifie des données : bouton « Actualiser ».
+ - Les tables `sync_*` sont créées par une migration écrite en SQL (hors modèle EF) ; toute évolution suit le même chemin.
+-- Le premier rattachement des données locales au compte se fait sans question jusqu'à l'US-023.
++- Le premier rattachement des données locales au compte demande l'accord de l'utilisateur (US-023) ; il n'y a pas de migration à part, c'est la synchronisation ordinaire une fois l'appareil rattaché.
+diff --git a/docs/sync.md b/docs/sync.md
+index bc89f33..629fb92 100644
+--- a/docs/sync.md
++++ b/docs/sync.md
+@@ -39,7 +39,9 @@ Une barre en haut de l'appli (et une carte dans la page Compte) :
+ 
+ ## Limites connues
+ 
+-- **Premier compte** : à la première synchronisation, toutes les données de l'appareil sont rattachées au compte, sans question. La proposition de rattachement est l'objet de l'US-023. En attendant, un appareil déjà rattaché à un compte refuse de se synchroniser avec un autre (erreur « données d'un autre compte ») : se reconnecter avec le premier compte.
++- **Premier compte (US-023)** : si l'appareil contient des données, l'appli propose de les rattacher au compte. Tant que l'utilisateur n'a pas accepté, rien ne part ni n'arrive ; « Plus tard » laisse la proposition dans la page Compte. Un appareil sans données est rattaché d'office. Les identifiants sont conservés et les données locales ne sont pas effacées : un envoi interrompu reprend là où il s'est arrêté, sans doublon.
++- **Un seul compte par appareil** : un appareil rattaché refuse de se synchroniser avec un autre compte (erreur « données d'un autre compte ») : se reconnecter avec le premier.
++- **Profils créés séparément** : deux appareils qui avaient chacun leur profil avant le compte en envoient deux, et deux fiches « moi » apparaissent dans le répertoire. La fusion des profils relève de l'US-024.
+ - **Restauration d'une sauvegarde** (US-015) : les entités restaurées partent vers le compte comme toute modification, mais une version plus ancienne que celle du compte est écartée (la plus récente gagne). Les entités absentes du fichier restauré ne sont pas supprimées du compte.
+ - **Mise à jour des autres appareils** : par interrogation (toutes les 3 minutes, au retour du réseau, à la demande), pas en temps réel. Les notifications poussées viendront avec les versions mobiles.
+ - **Serveur gratuit** : Render endort l'API après inactivité ; le premier échange peut prendre une minute (délai d'attente de 90 secondes).
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 2408032..df4470f 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -545,6 +545,8 @@ Critères d'acceptation :
+ - Les identifiants GUID existants sont conservés, ceux des équipes (US-034) et des saisons (US-038) comme les autres.
+ - En cas d'échec partiel, les données locales restent intactes.
+ 
++**Note (US-023)** : la migration est la synchronisation de l'US-022, précédée d'un accord. Un appareil avec des données et sans compte rattaché passe à l'état « non rattaché » : rien n'est envoyé ni reçu. « Rattacher » enregistre le compte puis synchronise ; « Plus tard » est retenu pour ce compte et la proposition reste dans la page Compte. Un appareil vide est rattaché d'office. Les appareils déjà synchronisés avec la v0.28.0 ne sont pas interrogés. Les profils créés séparément sur deux appareils ne sont pas fusionnés (US-024). La connexion Google n'en fait pas partie.
++
+ ### US-024 — Profil complet et rôles contextuels
+ En tant qu'utilisateur, je veux compléter mon profil (photo plus tard, bio, sports, poste préféré, visibilité) afin de me présenter aux autres joueurs.
+ Priorité : S — Taille : M — Dépend de : US-021
+diff --git a/src/AlFariq.Application/Sync/ISyncService.cs b/src/AlFariq.Application/Sync/ISyncService.cs
+index fb3c510..68135a7 100644
+--- a/src/AlFariq.Application/Sync/ISyncService.cs
++++ b/src/AlFariq.Application/Sync/ISyncService.cs
+@@ -6,6 +6,12 @@ public enum SyncState
+     /// <summary>Pas de synchronisation : personne n'est connecté, ou cette installation n'a pas d'API.</summary>
+     Disabled,
+ 
++    /// <summary>
++    /// L'appareil a des données qui ne sont rattachées à aucun compte : rien n'est envoyé ni reçu tant que
++    /// l'utilisateur n'a pas accepté (US-023).
++    /// </summary>
++    AwaitingAttach,
++
+     /// <summary>Tout est à jour.</summary>
+     Synced,
+ 
+@@ -59,8 +65,18 @@ public sealed record SyncStatus(
+     bool HasRemoteChanges)
+ {
+     public static SyncStatus Disabled { get; } = new(SyncState.Disabled, 0, null, SyncProblem.None, 0, false);
++
++    /// <summary>La proposition de rattachement, quand <see cref="State"/> est <see cref="SyncState.AwaitingAttach"/>.</summary>
++    public AttachOffer? Offer { get; init; }
+ }
+ 
++/// <summary>Les données locales qu'on propose de rattacher au compte connecté (US-023).</summary>
++/// <param name="UserId">Le compte auquel la proposition s'adresse.</param>
++/// <param name="Players">Joueurs du répertoire, hors supprimés.</param>
++/// <param name="Matches">Matchs, hors supprimés.</param>
++/// <param name="Postponed">Vrai si l'utilisateur a répondu « Plus tard » pour ce compte.</param>
++public sealed record AttachOffer(string UserId, int Players, int Matches, bool Postponed);
++
+ /// <summary>
+ /// La synchronisation (US-022) : les modifications faites sur l'appareil, hors ligne comprises, partent vers le serveur
+ /// au retour du réseau, et celles des autres appareils arrivent. Sans compte connecté, elle ne fait rien.
+@@ -78,6 +94,15 @@ public interface ISyncService
+     /// <summary>Synchronise maintenant (bouton « Relancer », retour du réseau). Sans effet si déjà en cours.</summary>
+     Task SyncNowAsync();
+ 
++    /// <summary>
++    /// Rattache les données de l'appareil au compte connecté, puis synchronise (US-023). Sans proposition en cours,
++    /// sans effet. Peut être relancé sans créer de doublon.
++    /// </summary>
++    Task AttachLocalDataAsync();
++
++    /// <summary>« Plus tard » : la proposition ne s'ouvre plus d'elle-même pour ce compte (US-023).</summary>
++    Task PostponeAttachAsync();
++
+     /// <summary>Note que l'utilisateur a vu les changements reçus d'un autre appareil.</summary>
+     void AcknowledgeRemoteChanges();
+ }
+diff --git a/src/AlFariq.Client.Core/Sync/SyncService.cs b/src/AlFariq.Client.Core/Sync/SyncService.cs
+index 94f5ab1..8f27edc 100644
+--- a/src/AlFariq.Client.Core/Sync/SyncService.cs
++++ b/src/AlFariq.Client.Core/Sync/SyncService.cs
+@@ -116,6 +116,23 @@ public sealed class SyncService : ISyncService, IDisposable
+         }
+     }
+ 
++    public async Task AttachLocalDataAsync()
++    {
++        if (await DecideAsync((snapshot, offer) => snapshot.UserId = offer.UserId))
++        {
++            await SyncNowAsync();
++        }
++    }
++
++    public async Task PostponeAttachAsync()
++    {
++        if (await DecideAsync((snapshot, offer) => snapshot.PostponedUserId = offer.UserId)
++            && Status.Offer is { } offer)
++        {
++            Set(Status with { Offer = offer with { Postponed = true } });
++        }
++    }
++
+     public void AcknowledgeRemoteChanges()
+     {
+         if (Status.HasRemoteChanges)
+@@ -135,6 +152,29 @@ public sealed class SyncService : ISyncService, IDisposable
+ 
+     private void StartSync() => _ = SyncNowAsync();
+ 
++    // Enregistre la réponse à la proposition, sans chevaucher une synchronisation. Sans effet si le compte a changé
++    // depuis que la proposition a été affichée.
++    private async Task<bool> DecideAsync(Action<SyncSnapshot, AttachOffer> decide)
++    {
++        await _running.WaitAsync();
++        try
++        {
++            if (Status.Offer is not { } offer || offer.UserId != _account.Session?.UserId)
++            {
++                return false;
++            }
++
++            var snapshot = await _state.LoadAsync();
++            decide(snapshot, offer);
++            await _state.SaveAsync(snapshot);
++            return true;
++        }
++        finally
++        {
++            _running.Release();
++        }
++    }
++
+     private void OnAccountChanged()
+     {
+         // Le jeton se renouvelle toutes les heures : on ne synchronise qu'à la connexion ou à la déconnexion.
+@@ -166,7 +206,7 @@ public sealed class SyncService : ISyncService, IDisposable
+         {
+             var snapshot = await _state.LoadAsync();
+             var pending = (await ReadLocalAsync(snapshot)).Count(document => document.IsDirty);
+-            if (Status.State is not (SyncState.Syncing or SyncState.Error))
++            if (Status.State is not (SyncState.Syncing or SyncState.Error or SyncState.AwaitingAttach))
+             {
+                 Set(Status with
+                 {
+@@ -183,17 +223,16 @@ public sealed class SyncService : ISyncService, IDisposable
+ 
+     private async Task RunAsync()
+     {
+-        Set(Status with { State = SyncState.Syncing, Problem = SyncProblem.None });
+-
+         try
+         {
+             var snapshot = await _state.LoadAsync();
+-            if (!ClaimDevice(snapshot))
++            if (!await ClaimDeviceAsync(snapshot))
+             {
+-                await FinishAsync(snapshot, SyncState.Error, SyncProblem.OtherAccount, false);
+                 return;
+             }
+ 
++            Set(Status with { State = SyncState.Syncing, Problem = SyncProblem.None, Offer = null });
++
+             var remoteChanged = false;
+             for (var round = 0; round < MaxRounds; round++)
+             {
+@@ -239,21 +278,50 @@ public sealed class SyncService : ISyncService, IDisposable
+         }
+         catch (Exception exception) when (exception is JsonException or InvalidOperationException or JSException)
+         {
+-            Set(Status with { State = SyncState.Error, Problem = SyncProblem.Unexpected });
++            Set(Status with { State = SyncState.Error, Problem = SyncProblem.Unexpected, Offer = null });
+         }
+     }
+ 
+-    /// <summary>Rattache les données de l'appareil au compte connecté ; faux si elles sont d'un autre compte.</summary>
+-    private bool ClaimDevice(SyncSnapshot snapshot)
++    // Vrai si l'on peut échanger avec le serveur ; sinon l'état dit pourquoi. Un appareil sans données est rattaché
++    // d'office ; avec des données, il faut l'accord de l'utilisateur (US-023) : d'ici là, rien ne part ni n'arrive,
++    // pour ne pas mélanger les données de deux personnes.
++    private async Task<bool> ClaimDeviceAsync(SyncSnapshot snapshot)
+     {
+-        var userId = _account.Session?.UserId;
+-        if (snapshot.UserId is null)
++        if (_account.Session?.UserId is not { } userId)
++        {
++            Set(SyncStatus.Disabled);
++            return false;
++        }
++
++        if (snapshot.UserId == userId)
++        {
++            return true;
++        }
++
++        if (snapshot.UserId is not null)
+         {
++            await FinishAsync(snapshot, SyncState.Error, SyncProblem.OtherAccount, false);
++            return false;
++        }
++
++        var active = (await ReadLocalAsync(snapshot)).Where(document => document.DeletedAt is null).ToList();
++        if (active.Count == 0)
++        {
++            // Enregistré tout de suite : ce qui sera créé ensuite appartient à ce compte, même si l'échange échoue.
+             snapshot.UserId = userId;
++            await _state.SaveAsync(snapshot);
+             return true;
+         }
+ 
+-        return snapshot.UserId == userId;
++        Set(new SyncStatus(SyncState.AwaitingAttach, 0, null, SyncProblem.None, 0, false)
++        {
++            Offer = new AttachOffer(
++                userId,
++                active.Count(document => document.Store == SyncStores.Players),
++                active.Count(document => document.Store == SyncStores.Matches),
++                snapshot.PostponedUserId == userId),
++        });
++        return false;
+     }
+ 
+     private async Task FinishAsync(SyncSnapshot snapshot, SyncState? forced, SyncProblem problem, bool remoteChanged)
+diff --git a/src/AlFariq.Client.Core/Sync/SyncSnapshot.cs b/src/AlFariq.Client.Core/Sync/SyncSnapshot.cs
+index 3fd4ce1..9b8db78 100644
+--- a/src/AlFariq.Client.Core/Sync/SyncSnapshot.cs
++++ b/src/AlFariq.Client.Core/Sync/SyncSnapshot.cs
+@@ -21,9 +21,12 @@ public sealed class SyncSnapshot
+     /// <summary>Identifiant de cet appareil, pour le journal du serveur.</summary>
+     public string DeviceId { get; set; } = Guid.NewGuid().ToString("N");
+ 
+-    /// <summary>Le compte auquel appartiennent les données de l'appareil, une fois synchronisé ; null avant.</summary>
++    /// <summary>Le compte auquel les données de l'appareil sont rattachées (US-023) ; null avant.</summary>
+     public string? UserId { get; set; }
+ 
++    /// <summary>Le compte pour lequel l'utilisateur a répondu « Plus tard » à la proposition de rattachement.</summary>
++    public string? PostponedUserId { get; set; }
++
+     /// <summary>La version du dernier enregistrement du serveur reçu.</summary>
+     public long Cursor { get; set; }
+ 
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index d3482a0..33edc85 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.29.0",
++      "date": "2026-12-17",
++      "changes": [
++        {
++          "type": "changed",
++          "text": {
++            "fr": "À la première connexion, l'appli te propose de rattacher à ton compte les joueurs et les matchs déjà sur l'appareil. Rien n'est envoyé sans ton accord.",
++            "en": "The first time you sign in, the app offers to link the players and matches already on the device to your account. Nothing is sent without your agreement.",
++            "ar": "عند أول تسجيل دخول يقترح التطبيق ربط اللاعبين والمباريات الموجودة على الجهاز بحسابك. لا يُرسل شيء دون موافقتك."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.28.0",
+       "date": "2026-12-16",
+diff --git a/src/AlFariq.UI/Components/AttachDataChoice.razor b/src/AlFariq.UI/Components/AttachDataChoice.razor
+new file mode 100644
+index 0000000..af6c749
+--- /dev/null
++++ b/src/AlFariq.UI/Components/AttachDataChoice.razor
+@@ -0,0 +1,44 @@
++@using AlFariq.Application.Sync
++@inject ISyncService Sync
++@inject IStringLocalizer<Strings> L
++
++@* US-023 : la question et les réponses, communes à la proposition ouverte et à la page du compte. *@
++<h2>@L["Attach_Title"]</h2>
++<p>@L["Attach_Summary", Offer.Players, Offer.Matches]</p>
++<p class="hint">@L["Attach_Hint"]</p>
++<div class="actions">
++    <button type="button" class="button" disabled="@_busy" @onclick="AttachAsync">@L["Attach_Confirm"]</button>
++    @if (ShowPostpone)
++    {
++        <button type="button" class="button button--ghost" disabled="@_busy" @onclick="PostponeAsync">
++            @L["Attach_Later"]
++        </button>
++    }
++</div>
++
++@code {
++    [Parameter, EditorRequired]
++    public AttachOffer Offer { get; set; } = default!;
++
++    [Parameter]
++    public bool ShowPostpone { get; set; } = true;
++
++    private bool _busy;
++
++    private Task AttachAsync() => RunAsync(Sync.AttachLocalDataAsync);
++
++    private Task PostponeAsync() => RunAsync(Sync.PostponeAttachAsync);
++
++    private async Task RunAsync(Func<Task> action)
++    {
++        _busy = true;
++        try
++        {
++            await action();
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++}
+diff --git a/src/AlFariq.UI/Components/AttachDataPrompt.razor b/src/AlFariq.UI/Components/AttachDataPrompt.razor
+new file mode 100644
+index 0000000..39b6be9
+--- /dev/null
++++ b/src/AlFariq.UI/Components/AttachDataPrompt.razor
+@@ -0,0 +1,20 @@
++@implements IDisposable
++@using AlFariq.Application.Sync
++@inject ISyncService Sync
++@inject IStringLocalizer<Strings> L
++
++@* US-023 : proposée à la première connexion, en haut de la page ouverte, sans la bloquer. *@
++@if (Sync.Status.Offer is { Postponed: false } offer)
++{
++    <section class="card attach-prompt" aria-label="@L["Attach_Title"]">
++        <AttachDataChoice Offer="offer" />
++    </section>
++}
++
++@code {
++    protected override void OnInitialized() => Sync.Changed += OnChanged;
++
++    private void OnChanged() => InvokeAsync(StateHasChanged);
++
++    public void Dispose() => Sync.Changed -= OnChanged;
++}
+diff --git a/src/AlFariq.UI/Components/SyncIndicator.razor b/src/AlFariq.UI/Components/SyncIndicator.razor
+index ec4e116..1a6e046 100644
+--- a/src/AlFariq.UI/Components/SyncIndicator.razor
++++ b/src/AlFariq.UI/Components/SyncIndicator.razor
+@@ -4,7 +4,8 @@
+ @inject IStringLocalizer<Strings> L
+ 
+ @* US-022 : l'état de la synchronisation, avec le moyen de la relancer. Invisible sans compte connecté. *@
+-@if (Sync.Status.State != SyncState.Disabled)
++@* US-023 : tant que la proposition de rattachement est ouverte, elle suffit ; la barre ne la double pas. *@
++@if (Sync.Status.State != SyncState.Disabled && Sync.Status.Offer is not { Postponed: false })
+ {
+     var status = Sync.Status;
+     <div class="@($"sync-bar sync-bar--{SyncLabels.Modifier(status)}")" role="status"
+@@ -15,7 +16,11 @@
+             {
+                 <button type="button" class="button button--small" @onclick="OnRefresh">@L["Sync_Refresh"]</button>
+             }
+-            @if (status.State != SyncState.Syncing)
++            @if (status.State == SyncState.AwaitingAttach)
++            {
++                <a class="button button--small" href="compte">@L["Attach_Review"]</a>
++            }
++            else if (status.State != SyncState.Syncing)
+             {
+                 <button type="button" class="button button--small button--ghost" @onclick="RetryAsync">
+                     @L["Sync_Retry"]
+diff --git a/src/AlFariq.UI/Components/SyncStatusCard.razor b/src/AlFariq.UI/Components/SyncStatusCard.razor
+index 35ab963..9d22edb 100644
+--- a/src/AlFariq.UI/Components/SyncStatusCard.razor
++++ b/src/AlFariq.UI/Components/SyncStatusCard.razor
+@@ -5,7 +5,13 @@
+ @inject IStringLocalizer<Strings> L
+ 
+ @* US-022 : le détail de la synchronisation, dans la page du compte. *@
+-@if (Sync.Status.State != SyncState.Disabled)
++@if (Sync.Status.Offer is { } offer)
++{
++    <div class="card">
++        <AttachDataChoice Offer="offer" ShowPostpone="false" />
++    </div>
++}
++else if (Sync.Status.State != SyncState.Disabled)
+ {
+     var status = Sync.Status;
+     <div class="card">
+diff --git a/src/AlFariq.UI/Layout/MainLayout.razor b/src/AlFariq.UI/Layout/MainLayout.razor
+index 066b1c8..649b4e5 100644
+--- a/src/AlFariq.UI/Layout/MainLayout.razor
++++ b/src/AlFariq.UI/Layout/MainLayout.razor
+@@ -10,6 +10,7 @@
+ <div class="app-shell">
+     <OfflineBanner />
+     <SyncIndicator OnRefresh="RefreshData" />
++    <AttachDataPrompt />
+     <UpdatePrompt />
+     <WhatsNewPrompt />
+ 
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index 6f29891..a503bf0 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -648,4 +648,11 @@
+   <data name="Sync_NeverSynced" xml:space="preserve"><value>لم تتم المزامنة بعد.</value></data>
+   <data name="Sync_Conflicts" xml:space="preserve"><value>نزاعات تمت تسويتها: {0} (أُبقي على أحدث تعديل).</value></data>
+   <data name="Sync_Hint" xml:space="preserve"><value>تُرسل تعديلاتك إلى حسابك بمجرد توفر الشبكة، وتصلك تعديلات أجهزتك الأخرى. إذا عدّلت الشيء نفسه على جهازين يُحتفظ بآخر تعديل.</value></data>
++  <data name="Sync_AwaitingAttach" xml:space="preserve"><value>بيانات هذا الجهاز غير مرتبطة بحسابك.</value></data>
++  <data name="Attach_Title" xml:space="preserve"><value>هل تريد ربط بياناتك بحسابك؟</value></data>
++  <data name="Attach_Summary" xml:space="preserve"><value>يحتوي هذا الجهاز على بيانات أُنشئت دون حساب. اللاعبون: {0} · المباريات: {1}.</value></data>
++  <data name="Attach_Hint" xml:space="preserve"><value>ستُنسخ إلى حسابك وتبقى على هذا الجهاز. لن تتم أي مزامنة قبل ربطها.</value></data>
++  <data name="Attach_Confirm" xml:space="preserve"><value>ربط بياناتي</value></data>
++  <data name="Attach_Later" xml:space="preserve"><value>لاحقًا</value></data>
++  <data name="Attach_Review" xml:space="preserve"><value>عرض</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index 1e121e3..934b046 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -648,4 +648,11 @@
+   <data name="Sync_NeverSynced" xml:space="preserve"><value>Not synced yet.</value></data>
+   <data name="Sync_Conflicts" xml:space="preserve"><value>Conflicts resolved: {0} (the most recent change was kept).</value></data>
+   <data name="Sync_Hint" xml:space="preserve"><value>Your changes go to your account as soon as the network is there, and changes from your other devices arrive. If you change the same thing on two devices, the latest change is kept.</value></data>
++  <data name="Sync_AwaitingAttach" xml:space="preserve"><value>Data on this device is not linked to your account.</value></data>
++  <data name="Attach_Title" xml:space="preserve"><value>Link my data to my account?</value></data>
++  <data name="Attach_Summary" xml:space="preserve"><value>This device has data created without an account. Players: {0} · Matches: {1}.</value></data>
++  <data name="Attach_Hint" xml:space="preserve"><value>It will be copied to your account and stay on this device. Until you link it, nothing is synced.</value></data>
++  <data name="Attach_Confirm" xml:space="preserve"><value>Link my data</value></data>
++  <data name="Attach_Later" xml:space="preserve"><value>Later</value></data>
++  <data name="Attach_Review" xml:space="preserve"><value>Review</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index 74fcde4..d05fe08 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -668,4 +668,11 @@
+   <data name="Sync_NeverSynced" xml:space="preserve"><value>Pas encore synchronisé.</value></data>
+   <data name="Sync_Conflicts" xml:space="preserve"><value>Conflits résolus : {0} (la modification la plus récente a été gardée).</value></data>
+   <data name="Sync_Hint" xml:space="preserve"><value>Tes modifications partent vers ton compte dès que le réseau est là, et celles de tes autres appareils arrivent. Si tu modifies la même chose sur deux appareils, la dernière modification est gardée.</value></data>
++  <data name="Sync_AwaitingAttach" xml:space="preserve"><value>Données de cet appareil non rattachées à ton compte.</value></data>
++  <data name="Attach_Title" xml:space="preserve"><value>Rattacher mes données à mon compte ?</value></data>
++  <data name="Attach_Summary" xml:space="preserve"><value>Cet appareil contient des données créées sans compte. Joueurs : {0} · Matchs : {1}.</value></data>
++  <data name="Attach_Hint" xml:space="preserve"><value>Elles seront copiées dans ton compte et resteront sur cet appareil. Sans rattachement, rien n'est synchronisé.</value></data>
++  <data name="Attach_Confirm" xml:space="preserve"><value>Rattacher</value></data>
++  <data name="Attach_Later" xml:space="preserve"><value>Plus tard</value></data>
++  <data name="Attach_Review" xml:space="preserve"><value>Voir</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/SyncLabels.cs b/src/AlFariq.UI/Resources/SyncLabels.cs
+index 1a1e77b..4a8795c 100644
+--- a/src/AlFariq.UI/Resources/SyncLabels.cs
++++ b/src/AlFariq.UI/Resources/SyncLabels.cs
+@@ -12,6 +12,7 @@ public static class SyncLabels
+     {
+         SyncState.Syncing => "Sync_Syncing",
+         SyncState.Pending => "Sync_Pending",
++        SyncState.AwaitingAttach => "Sync_AwaitingAttach",
+         SyncState.Offline => status.Pending > 0 ? "Sync_OfflinePending" : "Sync_Offline",
+         SyncState.Error => status.Problem switch
+         {
+@@ -28,7 +29,7 @@ public static class SyncLabels
+     public static string Modifier(SyncStatus status) => status.State switch
+     {
+         SyncState.Error => "error",
+-        SyncState.Offline or SyncState.Pending => "pending",
++        SyncState.Offline or SyncState.Pending or SyncState.AwaitingAttach => "pending",
+         SyncState.Syncing => "syncing",
+         _ => "synced",
+     };
+diff --git a/src/AlFariq.UI/wwwroot/css/app.css b/src/AlFariq.UI/wwwroot/css/app.css
+index 7899d87..edc956d 100644
+--- a/src/AlFariq.UI/wwwroot/css/app.css
++++ b/src/AlFariq.UI/wwwroot/css/app.css
+@@ -1142,6 +1142,11 @@ h1:focus {
+   color: var(--color-bg);
+ }
+ 
++.attach-prompt {
++  margin: 0.75rem var(--gutter) 0;
++  margin-top: calc(0.75rem + env(safe-area-inset-top));
++}
++
+ /* ---------- Nouveautés (journal des changements) ---------- */
+ 
+ .release__title {
+diff --git a/tests/AlFariq.Client.Core.Tests/SyncAttachTests.cs b/tests/AlFariq.Client.Core.Tests/SyncAttachTests.cs
+new file mode 100644
+index 0000000..8786698
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/SyncAttachTests.cs
+@@ -0,0 +1,149 @@
++using AlFariq.Application.Sync;
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++using static AlFariq.Client.Core.Tests.SyncHarness;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>US-023 : rattacher au compte les données créées avant la connexion.</summary>
++public sealed class SyncAttachTests
++{
++    private readonly Fixture _fixture = new();
++
++    [Fact]
++    public async Task With_local_data_nothing_is_exchanged_before_the_user_agrees()
++    {
++        // Arrange
++        using var host = new SyncHarness(attached: false);
++        await host.PutAsync(_fixture.Create<Guid>(), T1);
++        await host.PutAsync(_fixture.Create<Guid>(), T1, deletedAt: T2);
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Handler.Requests.Should().BeEmpty();
++        host.Service.Status.State.Should().Be(SyncState.AwaitingAttach);
++        host.Service.Status.Offer.Should().Be(new AttachOffer("user-1", Players: 1, Matches: 0, Postponed: false));
++    }
++
++    [Fact]
++    public async Task A_device_without_data_is_attached_without_asking_even_offline()
++    {
++        // Arrange
++        using var host = new SyncHarness(attached: false);
++        host.Handler.Fail();
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        (await host.State.LoadAsync()).UserId.Should().Be("user-1");
++        host.Service.Status.Offer.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task Agreeing_sends_the_local_data_with_the_same_identifiers()
++    {
++        // Arrange
++        using var host = new SyncHarness(attached: false);
++        var id = _fixture.Create<Guid>();
++        await host.PutAsync(id, T1);
++        await host.Service.SyncNowAsync();
++
++        // Act
++        await host.Service.AttachLocalDataAsync();
++
++        // Assert
++        host.Request().Changes.Should().ContainSingle().Which.Id.Should().Be(id);
++        host.Service.Status.State.Should().Be(SyncState.Synced);
++        host.Service.Status.Offer.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task Agreeing_again_sends_nothing_twice()
++    {
++        // Arrange
++        using var host = new SyncHarness(attached: false);
++        await host.PutAsync(_fixture.Create<Guid>(), T1);
++        await host.Service.SyncNowAsync();
++        await host.Service.AttachLocalDataAsync();
++
++        // Act
++        await host.Service.AttachLocalDataAsync();
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Handler.Requests.SelectMany((_, index) => host.Request(index).Changes).Should().ContainSingle();
++    }
++
++    [Fact]
++    public async Task A_failure_after_the_first_batch_keeps_the_local_data_and_resumes_with_the_rest()
++    {
++        // Arrange
++        using var host = new SyncHarness(attached: false);
++        var ids = _fixture.CreateMany<Guid>(AlFariq.Client.Core.Sync.SyncService.BatchSize + 1).ToList();
++        foreach (var id in ids)
++        {
++            await host.PutAsync(id, T1);
++        }
++
++        await host.Service.SyncNowAsync();
++        host.Respond(request =>
++        {
++            // La connexion tombe après la réponse au premier lot.
++            host.Handler.Fail();
++            return Reply(results: request.Changes
++                .Select(change => new SyncResult(change.Store, change.Id, SyncOutcome.Applied, null))
++                .ToList());
++        });
++
++        // Act
++        await host.Service.AttachLocalDataAsync();
++        var interrupted = host.Service.Status;
++        host.RespondApplied();
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        interrupted.State.Should().Be(SyncState.Offline);
++        interrupted.Pending.Should().Be(1);
++        (await host.Store.GetAllAsync(SyncStores.Players)).Should().HaveCount(ids.Count);
++        host.Request().Changes.Should().ContainSingle();
++        host.Service.Status.State.Should().Be(SyncState.Synced);
++    }
++
++    [Fact]
++    public async Task Later_is_remembered_and_still_sends_nothing()
++    {
++        // Arrange
++        using var host = new SyncHarness(attached: false);
++        await host.PutAsync(_fixture.Create<Guid>(), T1);
++        await host.Service.SyncNowAsync();
++
++        // Act
++        await host.Service.PostponeAttachAsync();
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        host.Handler.Requests.Should().BeEmpty();
++        host.Service.Status.Offer!.Postponed.Should().BeTrue();
++    }
++
++    [Fact]
++    public async Task An_offer_shown_to_one_account_does_not_attach_the_data_to_another()
++    {
++        // Arrange
++        using var host = new SyncHarness(attached: false);
++        await host.PutAsync(_fixture.Create<Guid>(), T1);
++        await host.Service.SyncNowAsync();
++        host.Account.Session = host.Account.Session! with { UserId = _fixture.Create<string>() };
++
++        // Act
++        await host.Service.AttachLocalDataAsync();
++
++        // Assert
++        host.Handler.Requests.Should().BeEmpty();
++        (await host.State.LoadAsync()).UserId.Should().BeNull();
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/SyncServiceTests.cs b/tests/AlFariq.Client.Core.Tests/SyncServiceTests.cs
+index 7c8723d..8a2c332 100644
+--- a/tests/AlFariq.Client.Core.Tests/SyncServiceTests.cs
++++ b/tests/AlFariq.Client.Core.Tests/SyncServiceTests.cs
+@@ -351,10 +351,10 @@ public sealed class SyncServiceTests
+     }
+ 
+     [Fact]
+-    public async Task The_first_synchronization_attaches_the_device_to_the_account()
++    public async Task The_first_synchronization_of_an_empty_device_attaches_it_to_the_account()
+     {
+         // Arrange
+-        using var host = new SyncHarness();
++        using var host = new SyncHarness(attached: false);
+ 
+         // Act
+         await host.Service.SyncNowAsync();
+diff --git a/tests/AlFariq.Client.Core.Tests/SyncTestSupport.cs b/tests/AlFariq.Client.Core.Tests/SyncTestSupport.cs
+index 2575e1e..e03808b 100644
+--- a/tests/AlFariq.Client.Core.Tests/SyncTestSupport.cs
++++ b/tests/AlFariq.Client.Core.Tests/SyncTestSupport.cs
+@@ -62,10 +62,18 @@ internal sealed class SyncHarness : IDisposable
+ 
+     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
+ 
+-    public SyncHarness(string? apiUrl = "https://api.example")
++    /// <param name="apiUrl">Adresse de l'API ; vide pour une installation sans synchronisation.</param>
++    /// <param name="attached">Vrai (par défaut) si l'appareil est déjà rattaché au compte (US-023).</param>
++    public SyncHarness(string? apiUrl = "https://api.example", bool attached = true)
+     {
+         var options = new SyncOptions { ApiUrl = apiUrl };
+         State = new SyncStateStore(Store);
++        if (attached)
++        {
++            // Le stockage en mémoire termine tout de suite : rien à attendre.
++            State.SaveAsync(new SyncSnapshot { UserId = Account.Session!.UserId }).GetAwaiter().GetResult();
++        }
++
+         Service = new SyncService(
+             Store,
+             State,

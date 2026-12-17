@@ -6,6 +6,12 @@ public enum SyncState
     /// <summary>Pas de synchronisation : personne n'est connecté, ou cette installation n'a pas d'API.</summary>
     Disabled,
 
+    /// <summary>
+    /// L'appareil a des données qui ne sont rattachées à aucun compte : rien n'est envoyé ni reçu tant que
+    /// l'utilisateur n'a pas accepté (US-023).
+    /// </summary>
+    AwaitingAttach,
+
     /// <summary>Tout est à jour.</summary>
     Synced,
 
@@ -59,7 +65,17 @@ public sealed record SyncStatus(
     bool HasRemoteChanges)
 {
     public static SyncStatus Disabled { get; } = new(SyncState.Disabled, 0, null, SyncProblem.None, 0, false);
+
+    /// <summary>La proposition de rattachement, quand <see cref="State"/> est <see cref="SyncState.AwaitingAttach"/>.</summary>
+    public AttachOffer? Offer { get; init; }
 }
+
+/// <summary>Les données locales qu'on propose de rattacher au compte connecté (US-023).</summary>
+/// <param name="UserId">Le compte auquel la proposition s'adresse.</param>
+/// <param name="Players">Joueurs du répertoire, hors supprimés.</param>
+/// <param name="Matches">Matchs, hors supprimés.</param>
+/// <param name="Postponed">Vrai si l'utilisateur a répondu « Plus tard » pour ce compte.</param>
+public sealed record AttachOffer(string UserId, int Players, int Matches, bool Postponed);
 
 /// <summary>
 /// La synchronisation (US-022) : les modifications faites sur l'appareil, hors ligne comprises, partent vers le serveur
@@ -77,6 +93,15 @@ public interface ISyncService
 
     /// <summary>Synchronise maintenant (bouton « Relancer », retour du réseau). Sans effet si déjà en cours.</summary>
     Task SyncNowAsync();
+
+    /// <summary>
+    /// Rattache les données de l'appareil au compte connecté, puis synchronise (US-023). Sans proposition en cours,
+    /// sans effet. Peut être relancé sans créer de doublon.
+    /// </summary>
+    Task AttachLocalDataAsync();
+
+    /// <summary>« Plus tard » : la proposition ne s'ouvre plus d'elle-même pour ce compte (US-023).</summary>
+    Task PostponeAttachAsync();
 
     /// <summary>Note que l'utilisateur a vu les changements reçus d'un autre appareil.</summary>
     void AcknowledgeRemoteChanges();

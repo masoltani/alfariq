@@ -648,4 +648,11 @@
   <data name="Sync_NeverSynced" xml:space="preserve"><value>Not synced yet.</value></data>
   <data name="Sync_Conflicts" xml:space="preserve"><value>Conflicts resolved: {0} (the most recent change was kept).</value></data>
   <data name="Sync_Hint" xml:space="preserve"><value>Your changes go to your account as soon as the network is there, and changes from your other devices arrive. If you change the same thing on two devices, the latest change is kept.</value></data>
+  <data name="Sync_AwaitingAttach" xml:space="preserve"><value>Data on this device is not linked to your account.</value></data>
+  <data name="Attach_Title" xml:space="preserve"><value>Link my data to my account?</value></data>
+  <data name="Attach_Summary" xml:space="preserve"><value>This device has data created without an account. Players: {0} · Matches: {1}.</value></data>
+  <data name="Attach_Hint" xml:space="preserve"><value>It will be copied to your account and stay on this device. Until you link it, nothing is synced.</value></data>
+  <data name="Attach_Confirm" xml:space="preserve"><value>Link my data</value></data>
+  <data name="Attach_Later" xml:space="preserve"><value>Later</value></data>
+  <data name="Attach_Review" xml:space="preserve"><value>Review</value></data>
 </root>

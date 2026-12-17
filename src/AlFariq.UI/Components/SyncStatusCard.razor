@@ -5,7 +5,13 @@
 @inject IStringLocalizer<Strings> L
 
 @* US-022 : le détail de la synchronisation, dans la page du compte. *@
-@if (Sync.Status.State != SyncState.Disabled)
+@if (Sync.Status.Offer is { } offer)
+{
+    <div class="card">
+        <AttachDataChoice Offer="offer" ShowPostpone="false" />
+    </div>
+}
+else if (Sync.Status.State != SyncState.Disabled)
 {
     var status = Sync.Status;
     <div class="card">
