@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using AlFariq.Application;
 using AlFariq.Application.Auth;
 using AlFariq.Application.Sync;
 using AlFariq.Client.Core.Storage;
@@ -36,6 +37,7 @@ public sealed class SyncService : ISyncService, IDisposable
     private readonly SyncOptions _options;
     private readonly LocalChanges _changes;
     private readonly TimeProvider _clock;
+    private readonly IProfileMerger? _profiles;
     private readonly SemaphoreSlim _running = new(1, 1);
 
     private ITimer? _debounceTimer;
@@ -51,7 +53,8 @@ public sealed class SyncService : ISyncService, IDisposable
         IAccountService account,
         SyncOptions options,
         LocalChanges changes,
-        TimeProvider clock)
+        TimeProvider clock,
+        IProfileMerger? profiles = null)
     {
         _store = store;
         _state = state;
@@ -60,6 +63,7 @@ public sealed class SyncService : ISyncService, IDisposable
         _options = options;
         _changes = changes;
         _clock = clock;
+        _profiles = profiles;
     }
 
     public SyncStatus Status { get; private set; } = SyncStatus.Disabled;
@@ -234,6 +238,7 @@ public sealed class SyncService : ISyncService, IDisposable
             Set(Status with { State = SyncState.Syncing, Problem = SyncProblem.None, Offer = null });
 
             var remoteChanged = false;
+            var complete = false;
             for (var round = 0; round < MaxRounds; round++)
             {
                 var token = await _account.GetAccessTokenAsync();
@@ -270,13 +275,22 @@ public sealed class SyncService : ISyncService, IDisposable
 
                 if (!response.HasMore && pending.Count < BatchSize)
                 {
+                    complete = true;
                     break;
                 }
             }
 
+            // US-024 : une fois tout reçu, deux profils de la même personne n'en font plus qu'un. La fusion est une
+            // modification locale ordinaire : elle part à la synchronisation suivante.
+            if (complete && _profiles is not null)
+            {
+                remoteChanged |= await _profiles.MergeAsync();
+            }
+
             await FinishAsync(snapshot, null, SyncProblem.None, remoteChanged);
         }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException or JSException)
+        catch (Exception exception) when (
+            exception is JsonException or InvalidOperationException or KeyNotFoundException or JSException)
         {
             Set(Status with { State = SyncState.Error, Problem = SyncProblem.Unexpected, Offer = null });
         }

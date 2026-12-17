@@ -34,7 +34,7 @@
   <data name="Home_ProfileTitle" xml:space="preserve"><value>Create your profile</value></data>
   <data name="Home_ProfileHint" xml:space="preserve"><value>A nickname is enough, no account needed.</value></data>
   <data name="Profile_Title" xml:space="preserve"><value>My profile</value></data>
-  <data name="Profile_Intro" xml:space="preserve"><value>Only the nickname is required. Your profile stays on this device.</value></data>
+  <data name="Profile_Intro" xml:space="preserve"><value>Only the nickname is required. Without an account, your profile stays on this device.</value></data>
   <data name="Profile_Nickname" xml:space="preserve"><value>Name or nickname</value></data>
   <data name="Profile_NicknameRequired" xml:space="preserve"><value>Enter your name or a nickname.</value></data>
   <data name="Profile_Sport" xml:space="preserve"><value>Default sport</value></data>
@@ -655,4 +655,11 @@
   <data name="Attach_Confirm" xml:space="preserve"><value>Link my data</value></data>
   <data name="Attach_Later" xml:space="preserve"><value>Later</value></data>
   <data name="Attach_Review" xml:space="preserve"><value>Review</value></data>
+  <data name="Profile_Bio" xml:space="preserve"><value>About me (optional)</value></data>
+  <data name="Profile_OtherSports" xml:space="preserve"><value>Other sports</value></data>
+  <data name="Profile_Visibility" xml:space="preserve"><value>Profile visibility</value></data>
+  <data name="Profile_Visibility_Private" xml:space="preserve"><value>Private</value></data>
+  <data name="Profile_Visibility_Teams" xml:space="preserve"><value>Visible to my teams</value></data>
+  <data name="Profile_Visibility_Public" xml:space="preserve"><value>Public</value></data>
+  <data name="Profile_VisibilityHint" xml:space="preserve"><value>For now, nobody else can see your profile. This choice will apply when sharing arrives.</value></data>
 </root>

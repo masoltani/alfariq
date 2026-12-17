@@ -1,6 +1,28 @@
 {
   "entries": [
     {
+      "version": "0.30.0",
+      "date": "2026-12-17",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Tu peux ajouter à ton profil une présentation, tes autres sports et choisir sa visibilité (privé par défaut).",
+            "en": "You can add an introduction and your other sports to your profile, and choose its visibility (private by default).",
+            "ar": "يمكنك إضافة نبذة ورياضاتك الأخرى إلى ملفك واختيار ظهوره (خاص افتراضيًا)."
+          }
+        },
+        {
+          "type": "changed",
+          "text": {
+            "fr": "Les profils créés sur plusieurs appareils sont réunis en un seul avec ton compte, sans perdre tes matchs.",
+            "en": "Profiles created on several devices are merged into one with your account, without losing your matches.",
+            "ar": "تُدمج الملفات المنشأة على عدة أجهزة في ملف واحد مع حسابك دون فقدان مبارياتك."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.29.0",
       "date": "2026-12-17",
       "changes": [

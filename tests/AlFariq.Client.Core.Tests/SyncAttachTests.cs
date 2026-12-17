@@ -1,3 +1,4 @@
+using AlFariq.Application;
 using AlFariq.Application.Sync;
 using AlFariq.Domain;
 using AutoFixture;
@@ -10,6 +11,37 @@ namespace AlFariq.Client.Core.Tests;
 public sealed class SyncAttachTests
 {
     private readonly Fixture _fixture = new();
+
+    private sealed class CountingMerger : IProfileMerger
+    {
+        public int Calls { get; private set; }
+
+        public Task<bool> MergeAsync(CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(false);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    public async Task Profiles_are_merged_only_after_a_complete_exchange(bool offline, int expectedCalls)
+    {
+        // Arrange
+        var merger = new CountingMerger();
+        using var host = new SyncHarness(profiles: merger);
+        if (offline)
+        {
+            host.Handler.Fail();
+        }
+
+        // Act
+        await host.Service.SyncNowAsync();
+
+        // Assert
+        merger.Calls.Should().Be(expectedCalls);
+    }
 
     [Fact]
     public async Task With_local_data_nothing_is_exchanged_before_the_user_agrees()

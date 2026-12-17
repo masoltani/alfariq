@@ -555,6 +555,8 @@ Critères d'acceptation :
 - La visibilité du profil est réglable : privé, visible par mes équipes, public.
 - Mon profil local de R0 est fusionné avec mon profil de compte.
 
+**Note (US-024)** : le profil gagne une présentation (280 caractères), d'autres sports et une visibilité (privé par défaut). La visibilité est enregistrée mais n'a pas encore d'effet : aucun profil n'est visible par quelqu'un d'autre avant le partage (US-025 et suivantes), qui devra l'appliquer côté serveur. Le profil ne porte aucun rôle : les rôles seront rattachés à l'appartenance à une équipe (US-025) ou à un match. La fusion (`ProfileMerger`) suit une synchronisation complète. La photo reste à faire.
+
 ### US-025 — Créer et gérer une équipe
 En tant que président d'équipe, je veux créer une équipe, définir ses membres et leurs rôles afin d'organiser plusieurs matchs avec le même groupe.
 Priorité : M — Taille : M — Dépend de : US-021, US-034 (voir § 1.1 pour la numérotation)

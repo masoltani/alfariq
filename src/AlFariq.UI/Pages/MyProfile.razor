@@ -58,6 +58,35 @@
                 </select>
             </div>
 
+            <div class="field">
+                <label for="bio">@L["Profile_Bio"]</label>
+                <textarea id="bio" dir="auto" rows="3" maxlength="@Profile.MaxBioLength"
+                          @bind="_bio" @bind:event="oninput"></textarea>
+            </div>
+
+            <fieldset class="check-list">
+                <legend>@L["Profile_OtherSports"]</legend>
+                @foreach (var sport in SportCatalog.All.Where(sport => sport.Code != _sportCode))
+                {
+                    <label @key="sport.Code">
+                        <input type="checkbox" checked="@_otherSports.Contains(sport.Code)"
+                               @onchange="e => ToggleSport(sport.Code, e.Value is true)" />
+                        @L[SportLabels.SportKey(sport.Code)]
+                    </label>
+                }
+            </fieldset>
+
+            <div class="field">
+                <label for="visibility">@L["Profile_Visibility"]</label>
+                <select id="visibility" @bind="_visibility">
+                    @foreach (var visibility in Enum.GetValues<ProfileVisibility>())
+                    {
+                        <option @key="visibility" value="@visibility">@L[$"Profile_Visibility_{visibility}"]</option>
+                    }
+                </select>
+                <p class="hint">@L["Profile_VisibilityHint"]</p>
+            </div>
+
             <div class="actions">
                 <button type="submit" class="button" disabled="@_saving">
                     @(_exists ? L["Profile_Save"] : L["Profile_Create"])
@@ -97,6 +126,9 @@
     private bool _saved;
     private bool _saveFailed;
     private bool _nicknameMissing;
+    private string _bio = "";
+    private ProfileVisibility _visibility = ProfileVisibility.Private;
+    private readonly HashSet<string> _otherSports = [];
 
     private Sport CurrentSport => SportCatalog.Find(_sportCode) ?? SportCatalog.Default;
 
@@ -112,6 +144,9 @@
                 _sportCode = SportCatalog.Find(profile.SportCode)?.Code ?? SportCatalog.Default.Code;
                 _positionCode = profile.PreferredPositionCode ?? "";
                 ClearForeignPosition();
+                _bio = profile.Bio ?? "";
+                _visibility = profile.Visibility;
+                _otherSports.UnionWith(profile.OtherSportCodes);
             }
 
             _loaded = true;
@@ -130,6 +165,19 @@
         if (!CurrentSport.HasPosition(_positionCode))
         {
             _positionCode = "";
+        }
+    }
+
+    private void ToggleSport(string code, bool selected)
+    {
+        _saved = false;
+        if (selected)
+        {
+            _otherSports.Add(code);
+        }
+        else
+        {
+            _otherSports.Remove(code);
         }
     }
 
@@ -154,7 +202,8 @@
         try
         {
             var position = _positionCode.Length == 0 ? null : _positionCode;
-            var profile = await Profiles.SaveAsync(new ProfileInput(_nickname, _sportCode, position));
+            var profile = await Profiles.SaveAsync(new ProfileInput(
+                _nickname, _sportCode, position, _bio, _otherSports.ToList(), _visibility));
             _nickname = profile.Nickname;
             _exists = true;
             _saved = true;

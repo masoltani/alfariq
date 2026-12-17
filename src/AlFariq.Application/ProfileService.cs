@@ -2,11 +2,17 @@ using AlFariq.Domain;
 
 namespace AlFariq.Application;
 
-/// <summary>Saisie du profil. Seul le pseudo est obligatoire.</summary>
+/// <summary>
+/// Saisie du profil. Seul le pseudo est obligatoire. Pour la présentation, les autres sports et la visibilité, null
+/// garde la valeur enregistrée.
+/// </summary>
 public sealed record ProfileInput(
     string Nickname,
     string SportCode = SportCatalog.FootballCode,
-    string? PreferredPositionCode = null);
+    string? PreferredPositionCode = null,
+    string? Bio = null,
+    IReadOnlyList<string>? OtherSportCodes = null,
+    ProfileVisibility? Visibility = null);
 
 /// <summary>
 /// Création et modification du profil local (US-004). La personne du profil figure aussi dans le répertoire
@@ -55,6 +61,23 @@ public sealed class ProfileService
                 $"Le poste « {input.PreferredPositionCode} » n'existe pas dans ce sport.", nameof(input));
         }
 
+        var bio = input.Bio?.Trim();
+        if (bio?.Length > Profile.MaxBioLength)
+        {
+            throw new ArgumentException(
+                $"La présentation ne doit pas dépasser {Profile.MaxBioLength} caractères.", nameof(input));
+        }
+
+        if (input.OtherSportCodes?.FirstOrDefault(code => SportCatalog.Find(code) is null) is { } unknown)
+        {
+            throw new ArgumentException($"Sport inconnu : « {unknown} ».", nameof(input));
+        }
+
+        if (input.Visibility is { } visibility && !Enum.IsDefined(visibility))
+        {
+            throw new ArgumentException("Visibilité inconnue.", nameof(input));
+        }
+
         await _saveGate.WaitAsync(cancellationToken);
         try
         {
@@ -63,6 +86,12 @@ public sealed class ProfileService
             profile.Nickname = nickname;
             profile.SportCode = sport.Code;
             profile.PreferredPositionCode = input.PreferredPositionCode;
+            profile.Bio = bio is null ? profile.Bio : bio.Length == 0 ? null : bio;
+            profile.OtherSportCodes = (input.OtherSportCodes ?? profile.OtherSportCodes)
+                .Where(code => code != sport.Code)
+                .Distinct()
+                .ToList();
+            profile.Visibility = input.Visibility ?? profile.Visibility;
 
             profile = existing is null
                 ? await _profiles.AddAsync(profile, cancellationToken)

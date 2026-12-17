@@ -1,0 +1,909 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 483485a..14d5a8a 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.29.0</Version>
++    <Version>0.30.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/sync.md b/docs/sync.md
+index 629fb92..9180c40 100644
+--- a/docs/sync.md
++++ b/docs/sync.md
+@@ -41,7 +41,7 @@ Une barre en haut de l'appli (et une carte dans la page Compte) :
+ 
+ - **Premier compte (US-023)** : si l'appareil contient des données, l'appli propose de les rattacher au compte. Tant que l'utilisateur n'a pas accepté, rien ne part ni n'arrive ; « Plus tard » laisse la proposition dans la page Compte. Un appareil sans données est rattaché d'office. Les identifiants sont conservés et les données locales ne sont pas effacées : un envoi interrompu reprend là où il s'est arrêté, sans doublon.
+ - **Un seul compte par appareil** : un appareil rattaché refuse de se synchroniser avec un autre compte (erreur « données d'un autre compte ») : se reconnecter avec le premier.
+-- **Profils créés séparément** : deux appareils qui avaient chacun leur profil avant le compte en envoient deux, et deux fiches « moi » apparaissent dans le répertoire. La fusion des profils relève de l'US-024.
++- **Profils créés séparément (US-024)** : une fois tout reçu, ils sont fusionnés en un seul, avec une seule fiche « moi » ; les inscriptions et les événements de match suivent. Le profil le plus ancien est gardé, la modification la plus récente l'emporte champ par champ, et la visibilité la plus restrictive est conservée.
+ - **Restauration d'une sauvegarde** (US-015) : les entités restaurées partent vers le compte comme toute modification, mais une version plus ancienne que celle du compte est écartée (la plus récente gagne). Les entités absentes du fichier restauré ne sont pas supprimées du compte.
+ - **Mise à jour des autres appareils** : par interrogation (toutes les 3 minutes, au retour du réseau, à la demande), pas en temps réel. Les notifications poussées viendront avec les versions mobiles.
+ - **Serveur gratuit** : Render endort l'API après inactivité ; le premier échange peut prendre une minute (délai d'attente de 90 secondes).
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index df4470f..c00f64b 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -555,6 +555,8 @@ Critères d'acceptation :
+ - La visibilité du profil est réglable : privé, visible par mes équipes, public.
+ - Mon profil local de R0 est fusionné avec mon profil de compte.
+ 
++**Note (US-024)** : le profil gagne une présentation (280 caractères), d'autres sports et une visibilité (privé par défaut). La visibilité est enregistrée mais n'a pas encore d'effet : aucun profil n'est visible par quelqu'un d'autre avant le partage (US-025 et suivantes), qui devra l'appliquer côté serveur. Le profil ne porte aucun rôle : les rôles seront rattachés à l'appartenance à une équipe (US-025) ou à un match. La fusion (`ProfileMerger`) suit une synchronisation complète. La photo reste à faire.
++
+ ### US-025 — Créer et gérer une équipe
+ En tant que président d'équipe, je veux créer une équipe, définir ses membres et leurs rôles afin d'organiser plusieurs matchs avec le même groupe.
+ Priorité : M — Taille : M — Dépend de : US-021, US-034 (voir § 1.1 pour la numérotation)
+diff --git a/src/AlFariq.Application/BackupCodec.cs b/src/AlFariq.Application/BackupCodec.cs
+index 9df25f4..60e4ff9 100644
+--- a/src/AlFariq.Application/BackupCodec.cs
++++ b/src/AlFariq.Application/BackupCodec.cs
+@@ -182,7 +182,9 @@ public static class BackupCodec
+     // Ce que l'application garantit à l'écriture, et dont ses écrans dépendent. Rien de plus : refuser à tort une
+     // vraie sauvegarde ferait perdre des données.
+     private static bool IsValid(Profile profile) =>
+-        !string.IsNullOrWhiteSpace(profile.Nickname) && profile.SportCode is not null;
++        !string.IsNullOrWhiteSpace(profile.Nickname) && profile.SportCode is not null
++        && profile.Bio is null or { Length: <= Profile.MaxBioLength }
++        && Enum.IsDefined(profile.Visibility);
+ 
+     private static bool IsValid(Player player) =>
+         !string.IsNullOrWhiteSpace(player.Name)
+diff --git a/src/AlFariq.Application/DependencyInjection.cs b/src/AlFariq.Application/DependencyInjection.cs
+index 9b656ed..76c93a8 100644
+--- a/src/AlFariq.Application/DependencyInjection.cs
++++ b/src/AlFariq.Application/DependencyInjection.cs
+@@ -12,6 +12,7 @@ public static class DependencyInjection
+         services.TryAddSingleton<IUpcomingMatchQuery, UpcomingMatchQuery>();
+         services.TryAddSingleton<MatchService>();
+         services.TryAddSingleton<ProfileService>();
++        services.TryAddSingleton<IProfileMerger, ProfileMerger>();
+         services.TryAddSingleton<PlayerService>();
+         services.TryAddSingleton<SquadService>();
+         services.TryAddSingleton<LineupService>();
+diff --git a/src/AlFariq.Application/IProfileMerger.cs b/src/AlFariq.Application/IProfileMerger.cs
+new file mode 100644
+index 0000000..94ccc03
+--- /dev/null
++++ b/src/AlFariq.Application/IProfileMerger.cs
+@@ -0,0 +1,11 @@
++namespace AlFariq.Application;
++
++/// <summary>Réunit les profils d'une même personne créés sur des appareils différents (US-024).</summary>
++public interface IProfileMerger
++{
++    /// <summary>
++    /// Garde un seul profil et une seule fiche « moi ». Sans doublon, ne fait rien. Peut être relancé après une
++    /// interruption. Renvoie vrai si des données ont changé.
++    /// </summary>
++    Task<bool> MergeAsync(CancellationToken cancellationToken = default);
++}
+diff --git a/src/AlFariq.Application/ProfileMerger.cs b/src/AlFariq.Application/ProfileMerger.cs
+new file mode 100644
+index 0000000..8df84f3
+--- /dev/null
++++ b/src/AlFariq.Application/ProfileMerger.cs
+@@ -0,0 +1,160 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Application;
++
++/// <summary>
++/// La fusion des profils (US-024). Un appareil qui avait son profil avant le compte en apporte un second.
++/// </summary>
++/// <remarks>
++/// Le profil et la fiche gardés sont les plus anciens : tous les appareils font donc le même choix. Pour chaque
++/// information, la modification la plus récente l'emporte et une valeur vide ne remplace rien ; la visibilité la plus
++/// restrictive est gardée. L'ordre des écritures permet de relancer après une interruption : les doublons ne sont
++/// supprimés qu'une fois leur contenu reporté.
++/// </remarks>
++public sealed class ProfileMerger : IProfileMerger
++{
++    private readonly IRepository<Profile> _profiles;
++    private readonly IRepository<Player> _players;
++    private readonly IRepository<MatchParticipant> _participants;
++    private readonly IRepository<MatchEvent> _events;
++
++    public ProfileMerger(
++        IRepository<Profile> profiles,
++        IRepository<Player> players,
++        IRepository<MatchParticipant> participants,
++        IRepository<MatchEvent> events)
++    {
++        _profiles = profiles;
++        _players = players;
++        _participants = participants;
++        _events = events;
++    }
++
++    public async Task<bool> MergeAsync(CancellationToken cancellationToken = default)
++    {
++        // Du plus ancien au plus récent (ordre du dépôt) : le premier est le profil gardé.
++        var profiles = await _profiles.ListAsync(cancellationToken: cancellationToken);
++        if (profiles.Count < 2)
++        {
++            return false;
++        }
++
++        var kept = profiles[0];
++        var newestFirst = profiles.OrderByDescending(p => p.UpdatedAt).ThenBy(p => p.Id).ToList();
++
++        kept.Nickname = newestFirst[0].Nickname;
++        kept.SportCode = newestFirst[0].SportCode;
++        kept.PreferredPositionCode = newestFirst
++            .Where(p => p.SportCode == kept.SportCode)
++            .Select(p => p.PreferredPositionCode)
++            .FirstOrDefault(code => code is not null);
++        kept.Bio = newestFirst.Select(p => p.Bio).FirstOrDefault(bio => !string.IsNullOrEmpty(bio));
++        kept.OtherSportCodes = newestFirst
++            .SelectMany(p => p.OtherSportCodes.Prepend(p.SportCode))
++            .Where(code => code != kept.SportCode)
++            .Distinct()
++            .ToList();
++        kept.Visibility = profiles.Min(p => p.Visibility);
++
++        await MergePlayersAsync(kept, profiles, cancellationToken);
++
++        await _profiles.UpdateAsync(kept, cancellationToken);
++        foreach (var duplicate in profiles.Skip(1))
++        {
++            await _profiles.DeleteAsync(duplicate.Id, cancellationToken);
++        }
++
++        return true;
++    }
++
++    private async Task MergePlayersAsync(
++        Profile kept, IReadOnlyList<Profile> profiles, CancellationToken cancellationToken)
++    {
++        var profileIds = profiles.Select(p => p.Id).ToHashSet();
++        var own = (await _players.ListAsync(cancellationToken: cancellationToken))
++            .Where(p => p.ProfileId is { } id && profileIds.Contains(id))
++            .ToList();
++        if (own.Count == 0)
++        {
++            return;
++        }
++
++        var me = own.FirstOrDefault(p => p.ProfileId == kept.Id) ?? own[0];
++        var newestFirst = own.OrderByDescending(p => p.UpdatedAt).ThenBy(p => p.Id).ToList();
++        var positions = newestFirst
++            .SelectMany(p => p.GetRatedPositions())
++            .DistinctBy(position => position.Code)
++            .Take(Player.MaxPositions)
++            .ToList();
++
++        me.ProfileId = kept.Id;
++        me.Name = kept.Nickname;
++        me.Level = newestFirst.Select(p => p.Level).FirstOrDefault(level => level is not null);
++        me.IsArchived = false;
++        me.SetPositions(positions);
++        me.MakeMainPosition(kept.PreferredPositionCode);
++        await _players.UpdateAsync(me, cancellationToken);
++
++        var duplicates = own.Where(p => p.Id != me.Id).Select(p => p.Id).ToHashSet();
++        await MoveParticipantsAsync(me.Id, duplicates, cancellationToken);
++        await MoveEventsAsync(me.Id, duplicates, cancellationToken);
++        foreach (var id in duplicates)
++        {
++            await _players.DeleteAsync(id, cancellationToken);
++        }
++    }
++
++    // Les inscriptions aux matchs passent à la fiche gardée, sans l'inscrire deux fois au même match.
++    private async Task MoveParticipantsAsync(Guid me, HashSet<Guid> duplicates, CancellationToken cancellationToken)
++    {
++        var all = await _participants.ListAsync(cancellationToken: cancellationToken);
++        var mine = all.Where(p => p.PlayerId == me).GroupBy(p => p.MatchId).ToDictionary(g => g.Key, g => g.First());
++
++        foreach (var participant in all.Where(p => duplicates.Contains(p.PlayerId)))
++        {
++            if (!mine.TryGetValue(participant.MatchId, out var existing))
++            {
++                participant.PlayerId = me;
++                await _participants.UpdateAsync(participant, cancellationToken);
++                mine[participant.MatchId] = participant;
++                continue;
++            }
++
++            if (existing.Side is null && participant.Side is not null)
++            {
++                existing.Side = participant.Side;
++                existing.Slot = participant.Slot;
++                existing.PositionCode = participant.PositionCode;
++                await _participants.UpdateAsync(existing, cancellationToken);
++            }
++
++            await _participants.DeleteAsync(participant.Id, cancellationToken);
++        }
++    }
++
++    private async Task MoveEventsAsync(Guid me, HashSet<Guid> duplicates, CancellationToken cancellationToken)
++    {
++        foreach (var item in await _events.ListAsync(cancellationToken: cancellationToken))
++        {
++            var player = duplicates.Contains(item.PlayerId) ? me : item.PlayerId;
++            var replacement = item.ReplacementPlayerId is { } id && duplicates.Contains(id)
++                ? me
++                : item.ReplacementPlayerId;
++            if (player == item.PlayerId && replacement == item.ReplacementPlayerId)
++            {
++                continue;
++            }
++
++            if (player == replacement)
++            {
++                // Un remplacement de soi par soi-même n'a plus de sens.
++                await _events.DeleteAsync(item.Id, cancellationToken);
++                continue;
++            }
++
++            item.PlayerId = player;
++            item.ReplacementPlayerId = replacement;
++            await _events.UpdateAsync(item, cancellationToken);
++        }
++    }
++}
+diff --git a/src/AlFariq.Application/ProfileService.cs b/src/AlFariq.Application/ProfileService.cs
+index 34ef0d9..11de5a5 100644
+--- a/src/AlFariq.Application/ProfileService.cs
++++ b/src/AlFariq.Application/ProfileService.cs
+@@ -2,11 +2,17 @@ using AlFariq.Domain;
+ 
+ namespace AlFariq.Application;
+ 
+-/// <summary>Saisie du profil. Seul le pseudo est obligatoire.</summary>
++/// <summary>
++/// Saisie du profil. Seul le pseudo est obligatoire. Pour la présentation, les autres sports et la visibilité, null
++/// garde la valeur enregistrée.
++/// </summary>
+ public sealed record ProfileInput(
+     string Nickname,
+     string SportCode = SportCatalog.FootballCode,
+-    string? PreferredPositionCode = null);
++    string? PreferredPositionCode = null,
++    string? Bio = null,
++    IReadOnlyList<string>? OtherSportCodes = null,
++    ProfileVisibility? Visibility = null);
+ 
+ /// <summary>
+ /// Création et modification du profil local (US-004). La personne du profil figure aussi dans le répertoire
+@@ -55,6 +61,23 @@ public sealed class ProfileService
+                 $"Le poste « {input.PreferredPositionCode} » n'existe pas dans ce sport.", nameof(input));
+         }
+ 
++        var bio = input.Bio?.Trim();
++        if (bio?.Length > Profile.MaxBioLength)
++        {
++            throw new ArgumentException(
++                $"La présentation ne doit pas dépasser {Profile.MaxBioLength} caractères.", nameof(input));
++        }
++
++        if (input.OtherSportCodes?.FirstOrDefault(code => SportCatalog.Find(code) is null) is { } unknown)
++        {
++            throw new ArgumentException($"Sport inconnu : « {unknown} ».", nameof(input));
++        }
++
++        if (input.Visibility is { } visibility && !Enum.IsDefined(visibility))
++        {
++            throw new ArgumentException("Visibilité inconnue.", nameof(input));
++        }
++
+         await _saveGate.WaitAsync(cancellationToken);
+         try
+         {
+@@ -63,6 +86,12 @@ public sealed class ProfileService
+             profile.Nickname = nickname;
+             profile.SportCode = sport.Code;
+             profile.PreferredPositionCode = input.PreferredPositionCode;
++            profile.Bio = bio is null ? profile.Bio : bio.Length == 0 ? null : bio;
++            profile.OtherSportCodes = (input.OtherSportCodes ?? profile.OtherSportCodes)
++                .Where(code => code != sport.Code)
++                .Distinct()
++                .ToList();
++            profile.Visibility = input.Visibility ?? profile.Visibility;
+ 
+             profile = existing is null
+                 ? await _profiles.AddAsync(profile, cancellationToken)
+diff --git a/src/AlFariq.Client.Core/Sync/SyncService.cs b/src/AlFariq.Client.Core/Sync/SyncService.cs
+index 8f27edc..9233d72 100644
+--- a/src/AlFariq.Client.Core/Sync/SyncService.cs
++++ b/src/AlFariq.Client.Core/Sync/SyncService.cs
+@@ -1,5 +1,6 @@
+ using System.Text.Json;
+ using System.Text.Json.Nodes;
++using AlFariq.Application;
+ using AlFariq.Application.Auth;
+ using AlFariq.Application.Sync;
+ using AlFariq.Client.Core.Storage;
+@@ -36,6 +37,7 @@ public sealed class SyncService : ISyncService, IDisposable
+     private readonly SyncOptions _options;
+     private readonly LocalChanges _changes;
+     private readonly TimeProvider _clock;
++    private readonly IProfileMerger? _profiles;
+     private readonly SemaphoreSlim _running = new(1, 1);
+ 
+     private ITimer? _debounceTimer;
+@@ -51,7 +53,8 @@ public sealed class SyncService : ISyncService, IDisposable
+         IAccountService account,
+         SyncOptions options,
+         LocalChanges changes,
+-        TimeProvider clock)
++        TimeProvider clock,
++        IProfileMerger? profiles = null)
+     {
+         _store = store;
+         _state = state;
+@@ -60,6 +63,7 @@ public sealed class SyncService : ISyncService, IDisposable
+         _options = options;
+         _changes = changes;
+         _clock = clock;
++        _profiles = profiles;
+     }
+ 
+     public SyncStatus Status { get; private set; } = SyncStatus.Disabled;
+@@ -234,6 +238,7 @@ public sealed class SyncService : ISyncService, IDisposable
+             Set(Status with { State = SyncState.Syncing, Problem = SyncProblem.None, Offer = null });
+ 
+             var remoteChanged = false;
++            var complete = false;
+             for (var round = 0; round < MaxRounds; round++)
+             {
+                 var token = await _account.GetAccessTokenAsync();
+@@ -270,13 +275,22 @@ public sealed class SyncService : ISyncService, IDisposable
+ 
+                 if (!response.HasMore && pending.Count < BatchSize)
+                 {
++                    complete = true;
+                     break;
+                 }
+             }
+ 
++            // US-024 : une fois tout reçu, deux profils de la même personne n'en font plus qu'un. La fusion est une
++            // modification locale ordinaire : elle part à la synchronisation suivante.
++            if (complete && _profiles is not null)
++            {
++                remoteChanged |= await _profiles.MergeAsync();
++            }
++
+             await FinishAsync(snapshot, null, SyncProblem.None, remoteChanged);
+         }
+-        catch (Exception exception) when (exception is JsonException or InvalidOperationException or JSException)
++        catch (Exception exception) when (
++            exception is JsonException or InvalidOperationException or KeyNotFoundException or JSException)
+         {
+             Set(Status with { State = SyncState.Error, Problem = SyncProblem.Unexpected, Offer = null });
+         }
+diff --git a/src/AlFariq.Domain/Profiles/Profile.cs b/src/AlFariq.Domain/Profiles/Profile.cs
+index 505ff96..6be4d8b 100644
+--- a/src/AlFariq.Domain/Profiles/Profile.cs
++++ b/src/AlFariq.Domain/Profiles/Profile.cs
+@@ -1,10 +1,25 @@
++using System.Text.Json.Serialization;
++
+ namespace AlFariq.Domain;
+ 
++/// <summary>Qui pourra voir le profil (US-024), du plus restrictif au plus ouvert.</summary>
++[JsonConverter(typeof(JsonStringEnumConverter<ProfileVisibility>))]
++public enum ProfileVisibility
++{
++    Private,
++    Teams,
++    Public,
++}
++
+ /// <summary>Profil local de la personne qui utilise l'appareil (US-004). Il n'y en a qu'un.</summary>
+ public sealed class Profile : Entity
+ {
+     public const int MaxNicknameLength = 40;
+ 
++    public const int MaxBioLength = 280;
++
++    private List<string> _otherSportCodes = [];
++
+     /// <summary>Nom ou pseudo (obligatoire, pas forcément unique).</summary>
+     public string Nickname { get; set; } = "";
+ 
+@@ -13,4 +28,17 @@ public sealed class Profile : Entity
+ 
+     /// <summary>Poste préféré dans ce sport ; null si aucune préférence.</summary>
+     public string? PreferredPositionCode { get; set; }
++
++    /// <summary>Présentation libre (US-024) ; null si vide.</summary>
++    public string? Bio { get; set; }
++
++    /// <summary>Autres sports pratiqués, en plus de <see cref="SportCode"/>.</summary>
++    public List<string> OtherSportCodes
++    {
++        get => _otherSportCodes;
++        set => _otherSportCodes = value ?? [];
++    }
++
++    /// <summary>Privé tant que la personne n'en décide pas autrement. Les rôles, eux, ne sont pas sur le profil.</summary>
++    public ProfileVisibility Visibility { get; set; } = ProfileVisibility.Private;
+ }
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index 33edc85..3e6b43e 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,27 @@
+ {
+   "entries": [
++    {
++      "version": "0.30.0",
++      "date": "2026-12-17",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Tu peux ajouter à ton profil une présentation, tes autres sports et choisir sa visibilité (privé par défaut).",
++            "en": "You can add an introduction and your other sports to your profile, and choose its visibility (private by default).",
++            "ar": "يمكنك إضافة نبذة ورياضاتك الأخرى إلى ملفك واختيار ظهوره (خاص افتراضيًا)."
++          }
++        },
++        {
++          "type": "changed",
++          "text": {
++            "fr": "Les profils créés sur plusieurs appareils sont réunis en un seul avec ton compte, sans perdre tes matchs.",
++            "en": "Profiles created on several devices are merged into one with your account, without losing your matches.",
++            "ar": "تُدمج الملفات المنشأة على عدة أجهزة في ملف واحد مع حسابك دون فقدان مبارياتك."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.29.0",
+       "date": "2026-12-17",
+diff --git a/src/AlFariq.UI/Pages/MyProfile.razor b/src/AlFariq.UI/Pages/MyProfile.razor
+index c8f3580..c83945b 100644
+--- a/src/AlFariq.UI/Pages/MyProfile.razor
++++ b/src/AlFariq.UI/Pages/MyProfile.razor
+@@ -58,6 +58,35 @@
+                 </select>
+             </div>
+ 
++            <div class="field">
++                <label for="bio">@L["Profile_Bio"]</label>
++                <textarea id="bio" dir="auto" rows="3" maxlength="@Profile.MaxBioLength"
++                          @bind="_bio" @bind:event="oninput"></textarea>
++            </div>
++
++            <fieldset class="check-list">
++                <legend>@L["Profile_OtherSports"]</legend>
++                @foreach (var sport in SportCatalog.All.Where(sport => sport.Code != _sportCode))
++                {
++                    <label @key="sport.Code">
++                        <input type="checkbox" checked="@_otherSports.Contains(sport.Code)"
++                               @onchange="e => ToggleSport(sport.Code, e.Value is true)" />
++                        @L[SportLabels.SportKey(sport.Code)]
++                    </label>
++                }
++            </fieldset>
++
++            <div class="field">
++                <label for="visibility">@L["Profile_Visibility"]</label>
++                <select id="visibility" @bind="_visibility">
++                    @foreach (var visibility in Enum.GetValues<ProfileVisibility>())
++                    {
++                        <option @key="visibility" value="@visibility">@L[$"Profile_Visibility_{visibility}"]</option>
++                    }
++                </select>
++                <p class="hint">@L["Profile_VisibilityHint"]</p>
++            </div>
++
+             <div class="actions">
+                 <button type="submit" class="button" disabled="@_saving">
+                     @(_exists ? L["Profile_Save"] : L["Profile_Create"])
+@@ -97,6 +126,9 @@
+     private bool _saved;
+     private bool _saveFailed;
+     private bool _nicknameMissing;
++    private string _bio = "";
++    private ProfileVisibility _visibility = ProfileVisibility.Private;
++    private readonly HashSet<string> _otherSports = [];
+ 
+     private Sport CurrentSport => SportCatalog.Find(_sportCode) ?? SportCatalog.Default;
+ 
+@@ -112,6 +144,9 @@
+                 _sportCode = SportCatalog.Find(profile.SportCode)?.Code ?? SportCatalog.Default.Code;
+                 _positionCode = profile.PreferredPositionCode ?? "";
+                 ClearForeignPosition();
++                _bio = profile.Bio ?? "";
++                _visibility = profile.Visibility;
++                _otherSports.UnionWith(profile.OtherSportCodes);
+             }
+ 
+             _loaded = true;
+@@ -133,6 +168,19 @@
+         }
+     }
+ 
++    private void ToggleSport(string code, bool selected)
++    {
++        _saved = false;
++        if (selected)
++        {
++            _otherSports.Add(code);
++        }
++        else
++        {
++            _otherSports.Remove(code);
++        }
++    }
++
+     private void HideSavedMessage() => _saved = false;
+ 
+     private async Task SaveAsync()
+@@ -154,7 +202,8 @@
+         try
+         {
+             var position = _positionCode.Length == 0 ? null : _positionCode;
+-            var profile = await Profiles.SaveAsync(new ProfileInput(_nickname, _sportCode, position));
++            var profile = await Profiles.SaveAsync(new ProfileInput(
++                _nickname, _sportCode, position, _bio, _otherSports.ToList(), _visibility));
+             _nickname = profile.Nickname;
+             _exists = true;
+             _saved = true;
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index a503bf0..666bfb9 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -34,7 +34,7 @@
+   <data name="Home_ProfileTitle" xml:space="preserve"><value>أنشئ ملفك الشخصي</value></data>
+   <data name="Home_ProfileHint" xml:space="preserve"><value>يكفي اسم مستعار، بدون حساب.</value></data>
+   <data name="Profile_Title" xml:space="preserve"><value>ملفي الشخصي</value></data>
+-  <data name="Profile_Intro" xml:space="preserve"><value>الاسم المستعار وحده مطلوب. يبقى ملفك على هذا الجهاز.</value></data>
++  <data name="Profile_Intro" xml:space="preserve"><value>اللقب وحده مطلوب. دون حساب، يبقى ملفك على هذا الجهاز.</value></data>
+   <data name="Profile_Nickname" xml:space="preserve"><value>الاسم أو اللقب</value></data>
+   <data name="Profile_NicknameRequired" xml:space="preserve"><value>أدخل اسمك أو لقبًا.</value></data>
+   <data name="Profile_Sport" xml:space="preserve"><value>الرياضة الافتراضية</value></data>
+@@ -655,4 +655,11 @@
+   <data name="Attach_Confirm" xml:space="preserve"><value>ربط بياناتي</value></data>
+   <data name="Attach_Later" xml:space="preserve"><value>لاحقًا</value></data>
+   <data name="Attach_Review" xml:space="preserve"><value>عرض</value></data>
++  <data name="Profile_Bio" xml:space="preserve"><value>نبذة عني (اختيارية)</value></data>
++  <data name="Profile_OtherSports" xml:space="preserve"><value>رياضات أخرى</value></data>
++  <data name="Profile_Visibility" xml:space="preserve"><value>ظهور الملف الشخصي</value></data>
++  <data name="Profile_Visibility_Private" xml:space="preserve"><value>خاص</value></data>
++  <data name="Profile_Visibility_Teams" xml:space="preserve"><value>ظاهر لفرقي</value></data>
++  <data name="Profile_Visibility_Public" xml:space="preserve"><value>عام</value></data>
++  <data name="Profile_VisibilityHint" xml:space="preserve"><value>لا أحد غيرك يرى ملفك حاليًا. سيُطبّق هذا الاختيار عند توفر المشاركة.</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index 934b046..f0048da 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -34,7 +34,7 @@
+   <data name="Home_ProfileTitle" xml:space="preserve"><value>Create your profile</value></data>
+   <data name="Home_ProfileHint" xml:space="preserve"><value>A nickname is enough, no account needed.</value></data>
+   <data name="Profile_Title" xml:space="preserve"><value>My profile</value></data>
+-  <data name="Profile_Intro" xml:space="preserve"><value>Only the nickname is required. Your profile stays on this device.</value></data>
++  <data name="Profile_Intro" xml:space="preserve"><value>Only the nickname is required. Without an account, your profile stays on this device.</value></data>
+   <data name="Profile_Nickname" xml:space="preserve"><value>Name or nickname</value></data>
+   <data name="Profile_NicknameRequired" xml:space="preserve"><value>Enter your name or a nickname.</value></data>
+   <data name="Profile_Sport" xml:space="preserve"><value>Default sport</value></data>
+@@ -655,4 +655,11 @@
+   <data name="Attach_Confirm" xml:space="preserve"><value>Link my data</value></data>
+   <data name="Attach_Later" xml:space="preserve"><value>Later</value></data>
+   <data name="Attach_Review" xml:space="preserve"><value>Review</value></data>
++  <data name="Profile_Bio" xml:space="preserve"><value>About me (optional)</value></data>
++  <data name="Profile_OtherSports" xml:space="preserve"><value>Other sports</value></data>
++  <data name="Profile_Visibility" xml:space="preserve"><value>Profile visibility</value></data>
++  <data name="Profile_Visibility_Private" xml:space="preserve"><value>Private</value></data>
++  <data name="Profile_Visibility_Teams" xml:space="preserve"><value>Visible to my teams</value></data>
++  <data name="Profile_Visibility_Public" xml:space="preserve"><value>Public</value></data>
++  <data name="Profile_VisibilityHint" xml:space="preserve"><value>For now, nobody else can see your profile. This choice will apply when sharing arrives.</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index d05fe08..42ba1ea 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -39,7 +39,7 @@
+   <data name="Home_ProfileHint" xml:space="preserve"><value>Un pseudo suffit, sans compte.</value></data>
+ 
+   <data name="Profile_Title" xml:space="preserve"><value>Mon profil</value></data>
+-  <data name="Profile_Intro" xml:space="preserve"><value>Seul le pseudo est obligatoire. Ton profil reste sur cet appareil.</value></data>
++  <data name="Profile_Intro" xml:space="preserve"><value>Seul le pseudo est obligatoire. Sans compte, ton profil reste sur cet appareil.</value></data>
+   <data name="Profile_Nickname" xml:space="preserve"><value>Nom ou pseudo</value></data>
+   <data name="Profile_NicknameRequired" xml:space="preserve"><value>Indique ton nom ou un pseudo.</value></data>
+   <data name="Profile_Sport" xml:space="preserve"><value>Sport par défaut</value></data>
+@@ -675,4 +675,11 @@
+   <data name="Attach_Confirm" xml:space="preserve"><value>Rattacher</value></data>
+   <data name="Attach_Later" xml:space="preserve"><value>Plus tard</value></data>
+   <data name="Attach_Review" xml:space="preserve"><value>Voir</value></data>
++  <data name="Profile_Bio" xml:space="preserve"><value>Présentation (facultative)</value></data>
++  <data name="Profile_OtherSports" xml:space="preserve"><value>Autres sports</value></data>
++  <data name="Profile_Visibility" xml:space="preserve"><value>Visibilité du profil</value></data>
++  <data name="Profile_Visibility_Private" xml:space="preserve"><value>Privé</value></data>
++  <data name="Profile_Visibility_Teams" xml:space="preserve"><value>Visible par mes équipes</value></data>
++  <data name="Profile_Visibility_Public" xml:space="preserve"><value>Public</value></data>
++  <data name="Profile_VisibilityHint" xml:space="preserve"><value>Pour l'instant, personne d'autre ne voit ton profil. Ce choix s'appliquera quand le partage arrivera.</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/wwwroot/css/app.css b/src/AlFariq.UI/wwwroot/css/app.css
+index edc956d..70e4127 100644
+--- a/src/AlFariq.UI/wwwroot/css/app.css
++++ b/src/AlFariq.UI/wwwroot/css/app.css
+@@ -1084,6 +1084,19 @@ h1:focus {
+   font-weight: 600;
+ }
+ 
++.check-list {
++  border: 0;
++  margin: 0 0 1rem;
++  padding: 0;
++}
++
++.check-list label {
++  display: flex;
++  align-items: center;
++  gap: 0.5rem;
++  min-height: 44px;
++}
++
+ /* ---------- Bandeaux ---------- */
+ 
+ .banner {
+diff --git a/tests/AlFariq.Client.Core.Tests/ProfileDetailsTests.cs b/tests/AlFariq.Client.Core.Tests/ProfileDetailsTests.cs
+new file mode 100644
+index 0000000..027fcd0
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/ProfileDetailsTests.cs
+@@ -0,0 +1,51 @@
++using AlFariq.Application;
++using AlFariq.Client.Core.Storage;
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++using Microsoft.Extensions.DependencyInjection;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>US-024 : présentation, autres sports et visibilité du profil.</summary>
++public sealed class ProfileDetailsTests
++{
++    private readonly Fixture _fixture = new();
++    private readonly ProfileService _profiles;
++
++    public ProfileDetailsTests()
++    {
++        var services = new ServiceCollection();
++        services.AddSingleton<IDocumentStore>(new InMemoryDocumentStore());
++        services.AddSingleton<TimeProvider>(new FakeClock());
++        services.AddAlFariqApplication();
++        services.AddLocalRepository<Profile>(LocalSchema.ProfilesStore);
++        services.AddLocalRepository<Player>(LocalSchema.PlayersStore);
++        _profiles = services.BuildServiceProvider().GetRequiredService<ProfileService>();
++    }
++
++    [Fact]
++    public async Task A_new_profile_is_private()
++    {
++        // Act
++        var profile = await _profiles.SaveAsync(new ProfileInput("Sami"));
++
++        // Assert
++        profile.Visibility.Should().Be(ProfileVisibility.Private);
++    }
++
++    [Fact]
++    public async Task Details_left_out_of_a_later_save_are_kept()
++    {
++        // Arrange
++        var bio = _fixture.Create<string>();
++        await _profiles.SaveAsync(new ProfileInput("Sami", Bio: bio, Visibility: ProfileVisibility.Teams));
++
++        // Act
++        var profile = await _profiles.SaveAsync(new ProfileInput("Karim"));
++
++        // Assert
++        profile.Bio.Should().Be(bio);
++        profile.Visibility.Should().Be(ProfileVisibility.Teams);
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/ProfileMergerTests.cs b/tests/AlFariq.Client.Core.Tests/ProfileMergerTests.cs
+new file mode 100644
+index 0000000..74f60df
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/ProfileMergerTests.cs
+@@ -0,0 +1,121 @@
++using AlFariq.Application;
++using AlFariq.Client.Core.Storage;
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++using Microsoft.Extensions.DependencyInjection;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>US-024 : réunir les profils créés sur deux appareils.</summary>
++public sealed class ProfileMergerTests
++{
++    private readonly Fixture _fixture = new();
++    private readonly FakeClock _clock = new();
++    private readonly ServiceProvider _app;
++
++    public ProfileMergerTests()
++    {
++        var services = new ServiceCollection();
++        services.AddSingleton<IDocumentStore>(new InMemoryDocumentStore());
++        services.AddSingleton<TimeProvider>(_clock);
++        services.AddAlFariqApplication();
++        services.AddLocalRepository<Profile>(LocalSchema.ProfilesStore);
++        services.AddLocalRepository<Player>(LocalSchema.PlayersStore);
++        services.AddLocalRepository<MatchParticipant>(LocalSchema.MatchParticipantsStore);
++        services.AddLocalRepository<MatchEvent>(LocalSchema.MatchEventsStore);
++        _app = services.BuildServiceProvider();
++    }
++
++    private IRepository<T> Repository<T>() where T : Entity => _app.GetRequiredService<IRepository<T>>();
++
++    private Task<bool> MergeAsync() => _app.GetRequiredService<IProfileMerger>().MergeAsync();
++
++    // Un profil et sa fiche « moi », comme les crée un appareil ; l'horloge avance entre deux appareils.
++    private async Task<(Profile Profile, Player Me)> DeviceAsync(
++        string nickname, ProfileVisibility visibility, string? bio = null)
++    {
++        _clock.Advance(TimeSpan.FromHours(1));
++        var profile = await Repository<Profile>().AddAsync(
++            new Profile { Nickname = nickname, Visibility = visibility, Bio = bio });
++        var me = await Repository<Player>().AddAsync(new Player { Name = nickname, ProfileId = profile.Id });
++        return (profile, me);
++    }
++
++    [Fact]
++    public async Task The_oldest_profile_is_kept_and_completed_by_the_most_recent_values()
++    {
++        // Arrange
++        var bio = _fixture.Create<string>();
++        var (first, me) = await DeviceAsync("Sami", ProfileVisibility.Private, bio);
++        var nickname = _fixture.Create<string>();
++        await DeviceAsync(nickname, ProfileVisibility.Public);
++
++        // Act
++        var changed = await MergeAsync();
++
++        // Assert
++        changed.Should().BeTrue();
++        var profile = (await Repository<Profile>().ListAsync()).Should().ContainSingle().Subject;
++        profile.Id.Should().Be(first.Id);
++        profile.Nickname.Should().Be(nickname);
++        profile.Bio.Should().Be(bio);
++        profile.Visibility.Should().Be(ProfileVisibility.Private);
++        (await Repository<Player>().ListAsync()).Should().ContainSingle().Which.Id.Should().Be(me.Id);
++    }
++
++    [Fact]
++    public async Task Matches_and_events_of_the_duplicate_player_move_to_the_kept_one()
++    {
++        // Arrange
++        var (_, me) = await DeviceAsync("Sami", ProfileVisibility.Private);
++        var (_, duplicate) = await DeviceAsync("Sami", ProfileVisibility.Private);
++        var matchId = _fixture.Create<Guid>();
++        await Repository<MatchParticipant>().AddAsync(
++            new MatchParticipant { MatchId = matchId, PlayerId = duplicate.Id });
++        await Repository<MatchEvent>().AddAsync(
++            new MatchEvent { MatchId = matchId, PlayerId = duplicate.Id, Type = MatchEventType.Goal });
++
++        // Act
++        await MergeAsync();
++
++        // Assert
++        (await Repository<MatchParticipant>().ListAsync()).Should().ContainSingle()
++            .Which.PlayerId.Should().Be(me.Id);
++        (await Repository<MatchEvent>().ListAsync()).Should().ContainSingle().Which.PlayerId.Should().Be(me.Id);
++    }
++
++    [Fact]
++    public async Task Both_players_in_the_same_match_leave_a_single_entry_with_its_team()
++    {
++        // Arrange
++        var (_, me) = await DeviceAsync("Sami", ProfileVisibility.Private);
++        var (_, duplicate) = await DeviceAsync("Sami", ProfileVisibility.Private);
++        var matchId = _fixture.Create<Guid>();
++        await Repository<MatchParticipant>().AddAsync(new MatchParticipant { MatchId = matchId, PlayerId = me.Id });
++        await Repository<MatchParticipant>().AddAsync(
++            new MatchParticipant { MatchId = matchId, PlayerId = duplicate.Id, Side = TeamSide.B });
++
++        // Act
++        await MergeAsync();
++
++        // Assert
++        var entry = (await Repository<MatchParticipant>().ListAsync()).Should().ContainSingle().Subject;
++        entry.PlayerId.Should().Be(me.Id);
++        entry.Side.Should().Be(TeamSide.B);
++    }
++
++    [Fact]
++    public async Task With_a_single_profile_nothing_changes()
++    {
++        // Arrange
++        await DeviceAsync("Sami", ProfileVisibility.Teams);
++        await MergeAsync();
++
++        // Act
++        var changed = await MergeAsync();
++
++        // Assert
++        changed.Should().BeFalse();
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/SyncAttachTests.cs b/tests/AlFariq.Client.Core.Tests/SyncAttachTests.cs
+index 8786698..01adcb0 100644
+--- a/tests/AlFariq.Client.Core.Tests/SyncAttachTests.cs
++++ b/tests/AlFariq.Client.Core.Tests/SyncAttachTests.cs
+@@ -1,3 +1,4 @@
++using AlFariq.Application;
+ using AlFariq.Application.Sync;
+ using AlFariq.Domain;
+ using AutoFixture;
+@@ -11,6 +12,37 @@ public sealed class SyncAttachTests
+ {
+     private readonly Fixture _fixture = new();
+ 
++    private sealed class CountingMerger : IProfileMerger
++    {
++        public int Calls { get; private set; }
++
++        public Task<bool> MergeAsync(CancellationToken cancellationToken = default)
++        {
++            Calls++;
++            return Task.FromResult(false);
++        }
++    }
++
++    [Theory]
++    [InlineData(false, 1)]
++    [InlineData(true, 0)]
++    public async Task Profiles_are_merged_only_after_a_complete_exchange(bool offline, int expectedCalls)
++    {
++        // Arrange
++        var merger = new CountingMerger();
++        using var host = new SyncHarness(profiles: merger);
++        if (offline)
++        {
++            host.Handler.Fail();
++        }
++
++        // Act
++        await host.Service.SyncNowAsync();
++
++        // Assert
++        merger.Calls.Should().Be(expectedCalls);
++    }
++
+     [Fact]
+     public async Task With_local_data_nothing_is_exchanged_before_the_user_agrees()
+     {
+diff --git a/tests/AlFariq.Client.Core.Tests/SyncTestSupport.cs b/tests/AlFariq.Client.Core.Tests/SyncTestSupport.cs
+index e03808b..1f46376 100644
+--- a/tests/AlFariq.Client.Core.Tests/SyncTestSupport.cs
++++ b/tests/AlFariq.Client.Core.Tests/SyncTestSupport.cs
+@@ -1,5 +1,6 @@
+ using System.Net;
+ using System.Text.Json;
++using AlFariq.Application;
+ using AlFariq.Application.Auth;
+ using AlFariq.Application.Sync;
+ using AlFariq.Client.Core.Storage;
+@@ -64,7 +65,7 @@ internal sealed class SyncHarness : IDisposable
+ 
+     /// <param name="apiUrl">Adresse de l'API ; vide pour une installation sans synchronisation.</param>
+     /// <param name="attached">Vrai (par défaut) si l'appareil est déjà rattaché au compte (US-023).</param>
+-    public SyncHarness(string? apiUrl = "https://api.example", bool attached = true)
++    public SyncHarness(string? apiUrl = "https://api.example", bool attached = true, IProfileMerger? profiles = null)
+     {
+         var options = new SyncOptions { ApiUrl = apiUrl };
+         State = new SyncStateStore(Store);
+@@ -81,7 +82,8 @@ internal sealed class SyncHarness : IDisposable
+             Account,
+             options,
+             new LocalChanges(),
+-            Clock);
++            Clock,
++            profiles);
+         RespondApplied();
+     }
+ 

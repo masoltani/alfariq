@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using AlFariq.Application;
 using AlFariq.Application.Auth;
 using AlFariq.Application.Sync;
 using AlFariq.Client.Core.Storage;
@@ -64,7 +65,7 @@ internal sealed class SyncHarness : IDisposable
 
     /// <param name="apiUrl">Adresse de l'API ; vide pour une installation sans synchronisation.</param>
     /// <param name="attached">Vrai (par défaut) si l'appareil est déjà rattaché au compte (US-023).</param>
-    public SyncHarness(string? apiUrl = "https://api.example", bool attached = true)
+    public SyncHarness(string? apiUrl = "https://api.example", bool attached = true, IProfileMerger? profiles = null)
     {
         var options = new SyncOptions { ApiUrl = apiUrl };
         State = new SyncStateStore(Store);
@@ -81,7 +82,8 @@ internal sealed class SyncHarness : IDisposable
             Account,
             options,
             new LocalChanges(),
-            Clock);
+            Clock,
+            profiles);
         RespondApplied();
     }
 

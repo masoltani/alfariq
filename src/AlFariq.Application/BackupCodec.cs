@@ -182,7 +182,9 @@ public static class BackupCodec
     // Ce que l'application garantit à l'écriture, et dont ses écrans dépendent. Rien de plus : refuser à tort une
     // vraie sauvegarde ferait perdre des données.
     private static bool IsValid(Profile profile) =>
-        !string.IsNullOrWhiteSpace(profile.Nickname) && profile.SportCode is not null;
+        !string.IsNullOrWhiteSpace(profile.Nickname) && profile.SportCode is not null
+        && profile.Bio is null or { Length: <= Profile.MaxBioLength }
+        && Enum.IsDefined(profile.Visibility);
 
     private static bool IsValid(Player player) =>
         !string.IsNullOrWhiteSpace(player.Name)

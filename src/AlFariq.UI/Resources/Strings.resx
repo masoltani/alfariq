@@ -39,7 +39,7 @@
   <data name="Home_ProfileHint" xml:space="preserve"><value>Un pseudo suffit, sans compte.</value></data>
 
   <data name="Profile_Title" xml:space="preserve"><value>Mon profil</value></data>
-  <data name="Profile_Intro" xml:space="preserve"><value>Seul le pseudo est obligatoire. Ton profil reste sur cet appareil.</value></data>
+  <data name="Profile_Intro" xml:space="preserve"><value>Seul le pseudo est obligatoire. Sans compte, ton profil reste sur cet appareil.</value></data>
   <data name="Profile_Nickname" xml:space="preserve"><value>Nom ou pseudo</value></data>
   <data name="Profile_NicknameRequired" xml:space="preserve"><value>Indique ton nom ou un pseudo.</value></data>
   <data name="Profile_Sport" xml:space="preserve"><value>Sport par défaut</value></data>
@@ -675,4 +675,11 @@
   <data name="Attach_Confirm" xml:space="preserve"><value>Rattacher</value></data>
   <data name="Attach_Later" xml:space="preserve"><value>Plus tard</value></data>
   <data name="Attach_Review" xml:space="preserve"><value>Voir</value></data>
+  <data name="Profile_Bio" xml:space="preserve"><value>Présentation (facultative)</value></data>
+  <data name="Profile_OtherSports" xml:space="preserve"><value>Autres sports</value></data>
+  <data name="Profile_Visibility" xml:space="preserve"><value>Visibilité du profil</value></data>
+  <data name="Profile_Visibility_Private" xml:space="preserve"><value>Privé</value></data>
+  <data name="Profile_Visibility_Teams" xml:space="preserve"><value>Visible par mes équipes</value></data>
+  <data name="Profile_Visibility_Public" xml:space="preserve"><value>Public</value></data>
+  <data name="Profile_VisibilityHint" xml:space="preserve"><value>Pour l'instant, personne d'autre ne voit ton profil. Ce choix s'appliquera quand le partage arrivera.</value></data>
 </root>
