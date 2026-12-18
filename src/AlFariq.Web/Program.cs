@@ -37,6 +37,8 @@ builder.Services
     .AddLocalRepository<MatchParticipant>(LocalSchema.MatchParticipantsStore)
     .AddLocalRepository<MatchSide>(LocalSchema.MatchSidesStore)
     .AddLocalRepository<MatchEvent>(LocalSchema.MatchEventsStore)
+    .AddLocalRepository<Team>(LocalSchema.TeamsStore)
+    .AddLocalRepository<TeamMember>(LocalSchema.TeamMembersStore)
     .AddAlFariqUi();
 
 var host = builder.Build();

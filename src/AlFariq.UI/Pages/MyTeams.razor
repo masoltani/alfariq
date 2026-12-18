@@ -1,0 +1,97 @@
+@page "/equipes"
+@using AlFariq.Application
+@inject IStringLocalizer<Strings> L
+@inject TeamService Service
+
+<PageTitle>@L["MyTeams_Title"] · @L["App_Name"]</PageTitle>
+
+<section class="page">
+    <h1>@L["MyTeams_Title"]</h1>
+
+    @if (_loadFailed)
+    {
+        <div class="card" role="alert">
+            <p>@L["Storage_Unavailable"]</p>
+        </div>
+    }
+    else if (_teams is not null)
+    {
+        <div class="actions">
+            <a class="button" href="equipes/nouvelle">@L["MyTeams_Add"]</a>
+        </div>
+
+        if (_teams.Count == 0)
+        {
+            <div class="card card--empty">
+                <p>@L["MyTeams_Empty"]</p>
+            </div>
+        }
+        else
+        {
+            var archivedCount = _teams.Count(team => team.IsArchived);
+            var visible = _teams.Where(team => team.IsArchived == _showArchived).ToList();
+
+            <fieldset class="segmented players-filter">
+                <legend class="sr-only">@L["MyTeams_Filter"]</legend>
+                <label class="segmented__option">
+                    <input type="radio" name="teams-status" checked="@(!_showArchived)" @onchange="() => _showArchived = false" />
+                    <span>@L["MyTeams_Active", _teams.Count - archivedCount]</span>
+                </label>
+                <label class="segmented__option">
+                    <input type="radio" name="teams-status" checked="@_showArchived" @onchange="() => _showArchived = true" />
+                    <span>@L["MyTeams_Archived", archivedCount]</span>
+                </label>
+            </fieldset>
+
+            if (visible.Count == 0)
+            {
+                <p class="hint" role="status">@L["MyTeams_NoneInList"]</p>
+            }
+            else
+            {
+                <ul class="card player-list">
+                    @foreach (var team in visible)
+                    {
+                        <li @key="team.Id">
+                            <a class="player-list__link" href="equipes/@team.Id">
+                                <span class="swatch team-color--@team.ColorCode" aria-hidden="true">
+                                    <span class="swatch__dot"></span>
+                                </span>
+                                <span class="player-list__name" dir="auto">@team.Name</span>
+                                @if (team.IsMain)
+                                {
+                                    <span class="badge">@L["MyTeams_Main"]</span>
+                                }
+                                <span class="player-list__details">
+                                    <span>@L["MyTeams_Summary", L[SportLabels.SportKey(team.SportCode)].Value, team.PlayersPerSide]</span>
+                                    <span>@L["MyTeams_MemberCount", _counts.GetValueOrDefault(team.Id)]</span>
+                                </span>
+                            </a>
+                        </li>
+                    }
+                </ul>
+            }
+        }
+    }
+</section>
+
+@code {
+    private IReadOnlyList<Domain.Team>? _teams;
+    private IReadOnlyDictionary<Guid, int> _counts = new Dictionary<Guid, int>();
+    private bool _showArchived;
+    private bool _loadFailed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _teams = await Service.ListAsync();
+            _counts = await Service.CountMembersAsync();
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+            _loadFailed = true;
+        }
+    }
+}

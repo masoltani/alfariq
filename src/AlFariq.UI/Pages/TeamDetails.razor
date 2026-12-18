@@ -1,0 +1,310 @@
+@page "/equipes/{Id:guid}"
+@using AlFariq.Application
+@inject IStringLocalizer<Strings> L
+@inject TeamService Service
+@inject PlayerService Directory
+@inject TimeProvider Clock
+@inject IStoragePersistence StoragePersistence
+
+<PageTitle>@(_detail?.Team.Name ?? L["MyTeams_Title"]) · @L["App_Name"]</PageTitle>
+
+<section class="page">
+    @if (_loadFailed)
+    {
+        <h1>@L["MyTeams_Title"]</h1>
+        <div class="card" role="alert">
+            <p>@L["Storage_Unavailable"]</p>
+        </div>
+    }
+    else if (_loaded && _detail is null)
+    {
+        <h1>@L["MyTeams_Title"]</h1>
+        <div class="card card--empty">
+            <p>@L["MyTeams_NotFound"]</p>
+        </div>
+    }
+    else if (_detail is { } sheet)
+    {
+        var team = sheet.Team;
+        <h1 dir="auto">@team.Name</h1>
+
+        <div class="card">
+            <p>
+                <span class="swatch team-color--@team.ColorCode" aria-hidden="true"><span class="swatch__dot"></span></span>
+                @L[TeamLabels.ColorKey(team.ColorCode)] ·
+                @L["MyTeams_Summary", L[SportLabels.SportKey(team.SportCode)].Value, team.PlayersPerSide]
+            </p>
+            <p>
+                @if (team.IsMain)
+                {
+                    <span class="badge">@L["MyTeams_Main"]</span>
+                }
+                @if (team.IsArchived)
+                {
+                    <span class="badge">@L["MyTeams_ArchivedBadge"]</span>
+                }
+            </p>
+            <div class="actions">
+                <a class="button button--small" href="equipes/@team.Id/modifier">@L["MyTeams_Edit"]</a>
+                @if (!team.IsArchived && !team.IsMain)
+                {
+                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                            @onclick="() => RunAsync(() => Service.SetMainAsync(team.Id))">@L["MyTeams_MakeMain"]</button>
+                }
+                @if (team.IsArchived)
+                {
+                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                            @onclick="() => RunAsync(() => Service.RestoreAsync(team.Id))">@L["MyTeams_Restore"]</button>
+                }
+                else
+                {
+                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                            @onclick="() => RunAsync(() => Service.ArchiveAsync(team.Id))">@L["MyTeams_Archive"]</button>
+                }
+                @if (_confirmDelete)
+                {
+                    <button type="button" class="button button--small" disabled="@_busy" @onclick="DeleteAsync">
+                        @L["MyTeams_ConfirmDelete"]
+                    </button>
+                }
+                else
+                {
+                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                            @onclick="() => _confirmDelete = true">@L["MyTeams_Delete"]</button>
+                }
+            </div>
+            @if (_error is not null)
+            {
+                <p class="field__error" role="alert">@L[_error]</p>
+            }
+        </div>
+
+        <div class="card">
+            <h2>@L["MyTeams_Roster"]</h2>
+            @if (_picking)
+            {
+                <div class="field">
+                    <label for="roster-search">@L["MyTeams_RosterSearch"]</label>
+                    <input id="roster-search" type="search" dir="auto" autocomplete="off" enterkeyhint="search"
+                           @bind="_query" @bind:event="oninput" />
+                </div>
+                <fieldset class="check-list">
+                    <legend class="sr-only">@L["MyTeams_Roster"]</legend>
+                    @foreach (var player in Candidates)
+                    {
+                        <label @key="player.Id">
+                            <input type="checkbox" checked="@_selected.Contains(player.Id)"
+                                   @onchange="e => Toggle(player.Id, e.Value is true)" />
+                            <span dir="auto">@player.Name</span>
+                            <span class="player-list__details"><PositionSummary Player="player" /></span>
+                        </label>
+                    }
+                </fieldset>
+                <p class="hint" role="status">@L["MyTeams_RosterCount", _selected.Count]</p>
+                <div class="actions">
+                    <button type="button" class="button" disabled="@_busy" @onclick="SaveRosterAsync">
+                        @L["MyTeams_RosterSave"]
+                    </button>
+                    <button type="button" class="button button--ghost" disabled="@_busy" @onclick="() => _picking = false">
+                        @L["Match_Cancel"]
+                    </button>
+                </div>
+            }
+            else
+            {
+                @if (sheet.Members.Count == 0)
+                {
+                    <p class="hint">@L["MyTeams_RosterEmpty"]</p>
+                }
+                else
+                {
+                    <ul class="player-list">
+                        @foreach (var player in sheet.Members)
+                        {
+                            <li @key="player.Id">
+                                <a class="player-list__link" href="joueurs/@player.Id">
+                                    <span class="player-list__name" dir="auto">@player.Name</span>
+                                    <span class="player-list__details"><PositionSummary Player="player" /></span>
+                                </a>
+                            </li>
+                        }
+                    </ul>
+                }
+
+                <div class="actions">
+                    <button type="button" class="button button--small" @onclick="StartPicking">@L["MyTeams_EditRoster"]</button>
+                </div>
+
+                <form @onsubmit="AddPlayerAsync" @onsubmit:preventDefault>
+                    <div class="field">
+                        <label for="roster-new">@L["MyTeams_NewPlayer"]</label>
+                        <input id="roster-new" type="text" dir="auto" autocomplete="off" enterkeyhint="done"
+                               maxlength="@Player.MaxNameLength" @bind="_newPlayer" @bind:event="oninput" />
+                    </div>
+                    <div class="actions">
+                        <button type="submit" class="button button--small button--ghost" disabled="@_busy">
+                            @L["MyTeams_AddPlayer"]
+                        </button>
+                    </div>
+                </form>
+            }
+            <div role="status">
+                @if (_rosterSaved)
+                {
+                    <p class="form-success">@L["MyTeams_RosterSaved"]</p>
+                }
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>@L["MyTeams_Matches"]</h2>
+            @if (sheet.Matches.Count == 0)
+            {
+                <p class="hint">@L["MyTeams_NoMatches"]</p>
+            }
+            else
+            {
+                <ul class="player-list">
+                    @foreach (var match in sheet.Matches)
+                    {
+                        var local = MatchSchedule.ToLocal(match.StartsAt, Clock.LocalTimeZone);
+                        <li @key="match.Id">
+                            <a class="player-list__link" href="matchs/@match.Id">
+                                <span class="player-list__name">@MatchLabels.LongDate(local) · @MatchLabels.Time(local)</span>
+                            </a>
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+    }
+
+    <div class="actions">
+        <a class="button button--ghost" href="equipes">@L["MyTeams_Back"]</a>
+    </div>
+</section>
+
+@code {
+    private TeamDetail? _detail;
+    private IReadOnlyList<Player> _directory = [];
+    private readonly HashSet<Guid> _selected = [];
+    private string _query = "";
+    private string _newPlayer = "";
+    private string? _error;
+    private bool _loaded;
+    private bool _loadFailed;
+    private bool _busy;
+    private bool _picking;
+    private bool _confirmDelete;
+    private bool _rosterSaved;
+
+    [Parameter] public Guid Id { get; set; }
+
+    // Les joueurs à cocher : le répertoire non archivé, plus ceux déjà dans l'effectif.
+    private IReadOnlyList<Player> Candidates => PlayerDirectory.Search(
+        _directory.Where(player => !player.IsArchived || _selected.Contains(player.Id)), _query);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _picking = _confirmDelete = _rosterSaved = false;
+        _error = null;
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        try
+        {
+            _detail = await Service.GetDetailAsync(Id);
+            _loaded = true;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+            _loadFailed = true;
+        }
+    }
+
+    private async Task StartPicking()
+    {
+        _rosterSaved = false;
+        _directory = await Directory.ListAsync();
+        _selected.Clear();
+        _selected.UnionWith(_detail!.Members.Select(player => player.Id));
+        _query = "";
+        _picking = true;
+    }
+
+    private void Toggle(Guid playerId, bool selected)
+    {
+        if (selected)
+        {
+            _selected.Add(playerId);
+        }
+        else
+        {
+            _selected.Remove(playerId);
+        }
+    }
+
+    private async Task SaveRosterAsync()
+    {
+        if (await RunAsync(() => Service.SetMembersAsync(Id, _selected)))
+        {
+            _picking = false;
+            _rosterSaved = true;
+        }
+    }
+
+    private async Task AddPlayerAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newPlayer))
+        {
+            return;
+        }
+
+        if (await RunAsync(() => Service.AddNewPlayerAsync(Id, new PlayerInput(_newPlayer))))
+        {
+            _newPlayer = "";
+            _rosterSaved = true;
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        _error = null;
+        if (await RunAsync(() => Service.DeleteAsync(Id), "MyTeams_DeleteBlocked", forDelete: true))
+        {
+            _detail = null;
+        }
+    }
+
+    private async Task<bool> RunAsync(Func<Task> action, string failure = "MyTeams_ActionFailed", bool forDelete = false)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            await action();
+            await StoragePersistence.RequestAsync();
+            await ReloadAsync();
+            return true;
+        }
+        catch (InvalidOperationException) when (forDelete)
+        {
+            _confirmDelete = false;
+            _error = failure;
+            return false;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+            _error = "MyTeams_ActionFailed";
+            return false;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

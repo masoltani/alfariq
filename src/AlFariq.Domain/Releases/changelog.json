@@ -1,6 +1,28 @@
 {
   "entries": [
     {
+      "version": "0.31.0",
+      "date": "2026-12-18",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Tu peux créer tes équipes (nom, sport, couleur, format) et choisir leur effectif dans ton répertoire. Une équipe principale est présélectionnée quand tu crées un match, et le match garde le nom et la couleur de l'équipe tels qu'ils étaient.",
+            "en": "You can create your teams (name, sport, colour, format) and choose their squad from your directory. A main team is preselected when you create a match, and the match keeps the team's name and colour as they were.",
+            "ar": "يمكنك إنشاء فرقك (الاسم والرياضة واللون والصيغة) واختيار تشكيلتها من دليل لاعبيك. يُحدَّد الفريق الرئيسي مسبقًا عند إنشاء مباراة، وتحتفظ المباراة باسم الفريق ولونه كما كانا."
+          }
+        },
+        {
+          "type": "changed",
+          "text": {
+            "fr": "La sauvegarde contient maintenant tes équipes et leurs effectifs. Les anciens fichiers restent importables.",
+            "en": "The backup now contains your teams and their squads. Older files can still be imported.",
+            "ar": "تتضمن النسخة الاحتياطية الآن فرقك وتشكيلاتها. تبقى الملفات القديمة قابلة للاستيراد."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.30.0",
       "date": "2026-12-17",
       "changes": [

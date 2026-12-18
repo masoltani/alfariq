@@ -13,8 +13,11 @@ public static class SyncStores
     public const string MatchSides = "match_sides";
     public const string MatchEvents = "match_events";
 
+    public const string Teams = "teams";
+    public const string TeamMembers = "team_members";
+
     public static IReadOnlyList<string> All { get; } =
-        [Profiles, Players, Matches, MatchParticipants, MatchSides, MatchEvents];
+        [Profiles, Players, Matches, MatchParticipants, MatchSides, MatchEvents, Teams, TeamMembers];
 
     public static bool IsKnown(string? store) => store is not null && All.Contains(store);
 }

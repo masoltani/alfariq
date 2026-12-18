@@ -662,4 +662,53 @@
   <data name="Profile_Visibility_Teams" xml:space="preserve"><value>ظاهر لفرقي</value></data>
   <data name="Profile_Visibility_Public" xml:space="preserve"><value>عام</value></data>
   <data name="Profile_VisibilityHint" xml:space="preserve"><value>لا أحد غيرك يرى ملفك حاليًا. سيُطبّق هذا الاختيار عند توفر المشاركة.</value></data>
+  <data name="MyTeams_Title" xml:space="preserve"><value>فرقي</value></data>
+  <data name="MyTeams_MoreHint" xml:space="preserve"><value>أنشئ فرقك وأعد جمع المجموعة نفسها من مباراة إلى أخرى.</value></data>
+  <data name="MyTeams_Open" xml:space="preserve"><value>فتح فرقي</value></data>
+  <data name="MyTeams_Empty" xml:space="preserve"><value>ليس لديك فريق بعد. أنشئ فريقًا لتجد المجموعة نفسها من مباراة إلى أخرى.</value></data>
+  <data name="MyTeams_Add" xml:space="preserve"><value>إنشاء فريق</value></data>
+  <data name="MyTeams_Active" xml:space="preserve"><value>النشطة ({0})</value></data>
+  <data name="MyTeams_Archived" xml:space="preserve"><value>المؤرشفة ({0})</value></data>
+  <data name="MyTeams_Filter" xml:space="preserve"><value>الفرق المعروضة</value></data>
+  <data name="MyTeams_NoneInList" xml:space="preserve"><value>لا فريق في هذه القائمة.</value></data>
+  <data name="MyTeams_Main" xml:space="preserve"><value>الرئيسي</value></data>
+  <data name="MyTeams_ArchivedBadge" xml:space="preserve"><value>مؤرشف</value></data>
+  <data name="MyTeams_Summary" xml:space="preserve"><value>{0} · {1} لاعبين في الفريق</value></data>
+  <data name="MyTeams_MemberCount" xml:space="preserve"><value>التشكيلة: {0}</value></data>
+  <data name="MyTeams_NewTitle" xml:space="preserve"><value>فريق جديد</value></data>
+  <data name="MyTeams_EditTitle" xml:space="preserve"><value>تعديل الفريق</value></data>
+  <data name="MyTeams_Name" xml:space="preserve"><value>اسم الفريق</value></data>
+  <data name="MyTeams_NameRequired" xml:space="preserve"><value>أدخل اسم الفريق.</value></data>
+  <data name="MyTeams_SameName" xml:space="preserve"><value>فريق نشط آخر يحمل هذا الاسم. يمكنك الإبقاء عليه.</value></data>
+  <data name="MyTeams_Sport" xml:space="preserve"><value>الرياضة</value></data>
+  <data name="MyTeams_Format" xml:space="preserve"><value>اللاعبون في الفريق (الصيغة المعتادة)</value></data>
+  <data name="MyTeams_FormatInvalid" xml:space="preserve"><value>تتراوح الصيغة من {0} إلى {1} لاعبًا في الفريق.</value></data>
+  <data name="MyTeams_Color" xml:space="preserve"><value>اللون ({0})</value></data>
+  <data name="MyTeams_Create" xml:space="preserve"><value>إنشاء الفريق</value></data>
+  <data name="MyTeams_SaveFailed" xml:space="preserve"><value>تعذّر حفظ الفريق. أعد المحاولة.</value></data>
+  <data name="MyTeams_NotFound" xml:space="preserve"><value>هذا الفريق غير موجود.</value></data>
+  <data name="MyTeams_Edit" xml:space="preserve"><value>تعديل</value></data>
+  <data name="MyTeams_MakeMain" xml:space="preserve"><value>جعله الفريق الرئيسي</value></data>
+  <data name="MyTeams_Archive" xml:space="preserve"><value>أرشفة</value></data>
+  <data name="MyTeams_Restore" xml:space="preserve"><value>استعادة</value></data>
+  <data name="MyTeams_Delete" xml:space="preserve"><value>حذف</value></data>
+  <data name="MyTeams_ConfirmDelete" xml:space="preserve"><value>تأكيد الحذف</value></data>
+  <data name="MyTeams_DeleteBlocked" xml:space="preserve"><value>لهذا الفريق مباريات: أرشفه بدل حذفه.</value></data>
+  <data name="MyTeams_ActionFailed" xml:space="preserve"><value>لم تتم العملية. أعد المحاولة.</value></data>
+  <data name="MyTeams_Roster" xml:space="preserve"><value>التشكيلة</value></data>
+  <data name="MyTeams_RosterEmpty" xml:space="preserve"><value>لا لاعبين في التشكيلة.</value></data>
+  <data name="MyTeams_EditRoster" xml:space="preserve"><value>اختيار التشكيلة</value></data>
+  <data name="MyTeams_RosterSearch" xml:space="preserve"><value>البحث في الدليل</value></data>
+  <data name="MyTeams_RosterSave" xml:space="preserve"><value>حفظ التشكيلة</value></data>
+  <data name="MyTeams_RosterSaved" xml:space="preserve"><value>تم حفظ التشكيلة.</value></data>
+  <data name="MyTeams_RosterCount" xml:space="preserve"><value>{0} لاعبين في التشكيلة</value></data>
+  <data name="MyTeams_NewPlayer" xml:space="preserve"><value>لاعب جديد (يُضاف إلى الدليل وإلى الفريق)</value></data>
+  <data name="MyTeams_AddPlayer" xml:space="preserve"><value>إضافة</value></data>
+  <data name="MyTeams_Matches" xml:space="preserve"><value>المباريات</value></data>
+  <data name="MyTeams_NoMatches" xml:space="preserve"><value>لا مباريات لهذا الفريق.</value></data>
+  <data name="MyTeams_Back" xml:space="preserve"><value>فرقي</value></data>
+  <data name="Match_Team" xml:space="preserve"><value>فريقي</value></data>
+  <data name="Match_NoTeam" xml:space="preserve"><value>بلا فريق</value></data>
+  <data name="Backup_SectionTeams" xml:space="preserve"><value>فرقي</value></data>
+  <data name="Backup_SectionTeamMembers" xml:space="preserve"><value>التشكيلات</value></data>
 </root>

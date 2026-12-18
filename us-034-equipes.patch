@@ -1,0 +1,2085 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 14d5a8a..c1a89a0 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.30.0</Version>
++    <Version>0.31.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index c00f64b..d3692ac 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -352,6 +352,8 @@ Critères d'acceptation :
+ - Les équipes font partie de la sauvegarde (US-015) : le format passe à la version 3, les versions 1 et 2 restent importables, et la fusion se fait par identifiant, la modification la plus récente l'emportant.
+ - Tous les textes existent en trois langues ; l'écran est utilisable sur 320 px, avec des cibles d'au moins 44 px, et en écriture de droite à gauche.
+ 
++**Note (US-034)** : `Team` (nom, sport, couleur, format, archivée, principale) et `TeamMember` (équipe, joueur du répertoire) sont de nouvelles entités avec les champs communs ; l'effectif est une entité séparée, comme les inscriptions aux matchs, pour limiter les conflits de synchronisation. `Match.TeamId` rattache un match à une équipe ; le côté A reprend alors le nom et la couleur de l'équipe dans son `MatchSide` à la création (`TeamService.ApplyToMatchAsync`), donc une équipe renommée ensuite ne change pas ses matchs passés. À la création, la liste « Mon équipe » propose les équipes non archivées, la principale est présélectionnée (sauf à la duplication), et le mode « Mon équipe contre un adversaire » est choisi d'office quand le réglage de l'appareil le permet. Une seule équipe active est principale ; archiver une équipe lui retire ce rang. Supprimer est refusé tant qu'un match lui est associé (le message propose d'archiver). La sauvegarde passe à la version 3 (`teams` et `members`) ; les versions 1 et 2 s'importent sans équipes. La fusion à l'import garde la dernière modification de chaque équipe et de chaque ligne d'effectif, sans rapport de conflit. Deux nouveaux magasins locaux (migration 6) sont synchronisés comme les autres (`SyncStores`). La fusion des profils de l'US-024 reporte les lignes d'effectif du joueur « moi » en double. Écrans : `equipes` (liste), `equipes/nouvelle`, `equipes/{id}` (fiche : effectif, matchs) et `equipes/{id}/modifier`, depuis « Plus ». Restent à faire : le lien vers les statistiques de l'équipe (US-037) et la modification de l'équipe d'un match existant.
++
+ ### US-035 — Convoquer les joueurs d'un match et reprendre la convocation
+ En tant qu'entraîneur, je veux convoquer des joueurs de mon équipe pour un match, garder l'historique de mes convocations et reprendre au besoin la même convocation et la même composition pour le match suivant afin de gagner du temps.
+ Priorité : M — Taille : M — Dépend de : US-034, US-033
+diff --git a/src/AlFariq.Application/BackupCodec.cs b/src/AlFariq.Application/BackupCodec.cs
+index 60e4ff9..1bd89b5 100644
+--- a/src/AlFariq.Application/BackupCodec.cs
++++ b/src/AlFariq.Application/BackupCodec.cs
+@@ -25,6 +25,8 @@ public enum BackupSection
+     Participants,
+     Sides,
+     Events,
++    Teams,
++    TeamMembers,
+ }
+ 
+ /// <summary>Le contenu d'une sauvegarde lue et vérifiée.</summary>
+@@ -48,8 +50,10 @@ public sealed record BackupReadResult(
+ /// </remarks>
+ public static class BackupCodec
+ {
+-    /// <summary>Version 2 (US-019) : cartons, buts contre son camp et minutes. La version 1 reste lisible.</summary>
+-    public const int FormatVersion = 2;
++    /// <summary>
++    /// Version 3 (US-034) : mes équipes et leurs effectifs. Les versions 1 et 2, sans équipes, restent lisibles.
++    /// </summary>
++    public const int FormatVersion = 3;
+ 
+     public const int MaxFileBytes = 50 * 1024 * 1024;
+ 
+@@ -119,7 +123,15 @@ public static class BackupCodec
+                     Items<MatchParticipant>(
+                         data, BackupSection.Participants, "participants", IsValid, "matchId", "playerId"),
+                     Items<MatchSide>(data, BackupSection.Sides, "sides", IsValid, "matchId", "side"),
+-                    Items<MatchEvent>(data, BackupSection.Events, "events", IsValid, "matchId", "playerId", "type"));
++                    Items<MatchEvent>(data, BackupSection.Events, "events", IsValid, "matchId", "playerId", "type"),
++                    format < 3
++                        ? []
++                        : Items<Team>(
++                            data, BackupSection.Teams, "teams", IsValid,
++                            "name", "sportCode", "colorCode", "playersPerSide"),
++                    format < 3
++                        ? []
++                        : Items<TeamMember>(data, BackupSection.TeamMembers, "members", IsValid, "teamId", "playerId"));
+ 
+                 return new BackupReadResult(new BackupContent(snapshot, exportedAt));
+             }
+@@ -190,6 +202,14 @@ public static class BackupCodec
+         !string.IsNullOrWhiteSpace(player.Name)
+         && player.Level is null or (>= Player.MinLevel and <= Player.MaxLevel);
+ 
++    private static bool IsValid(Team team) =>
++        !string.IsNullOrWhiteSpace(team.Name)
++        && team.SportCode is not null
++        && team.ColorCode is not null
++        && team.PlayersPerSide is >= Match.MinPlayersPerSide and <= Match.MaxPlayersPerSide;
++
++    private static bool IsValid(TeamMember member) => member.TeamId != Guid.Empty && member.PlayerId != Guid.Empty;
++
+     private static bool IsValid(Match match) =>
+         match.SportCode is not null
+         && Enum.IsDefined(match.Status)
+diff --git a/src/AlFariq.Application/DependencyInjection.cs b/src/AlFariq.Application/DependencyInjection.cs
+index 76c93a8..9147d26 100644
+--- a/src/AlFariq.Application/DependencyInjection.cs
++++ b/src/AlFariq.Application/DependencyInjection.cs
+@@ -12,6 +12,7 @@ public static class DependencyInjection
+         services.TryAddSingleton<IUpcomingMatchQuery, UpcomingMatchQuery>();
+         services.TryAddSingleton<MatchService>();
+         services.TryAddSingleton<ProfileService>();
++        services.TryAddSingleton<TeamService>();
+         services.TryAddSingleton<IProfileMerger, ProfileMerger>();
+         services.TryAddSingleton<PlayerService>();
+         services.TryAddSingleton<SquadService>();
+diff --git a/src/AlFariq.Application/MatchService.cs b/src/AlFariq.Application/MatchService.cs
+index 14e0b87..25f7d85 100644
+--- a/src/AlFariq.Application/MatchService.cs
++++ b/src/AlFariq.Application/MatchService.cs
+@@ -11,7 +11,8 @@ public sealed record MatchInput(
+     int DurationMinutes = Match.DefaultDurationMinutes,
+     string? Location = null,
+     string? Notes = null,
+-    MatchMode Mode = MatchMode.TwoTeams);
++    MatchMode Mode = MatchMode.TwoTeams,
++    Guid? TeamId = null);
+ 
+ /// <summary>Création, modification, duplication, suppression (US-006) et annulation (US-012) des matchs.</summary>
+ public sealed class MatchService
+@@ -162,7 +163,8 @@ public sealed class MatchService
+             match.DurationMinutes,
+             match.Location,
+             match.Notes,
+-            match.Mode);
++            match.Mode,
++            match.TeamId);
+     }
+ 
+     private async Task CopyPlayersAsync(Guid sourceId, Guid targetId, CancellationToken cancellationToken)
+@@ -215,6 +217,7 @@ public sealed class MatchService
+         match.DurationMinutes = input.DurationMinutes;
+         match.Location = location;
+         match.Notes = notes;
++        match.TeamId = input.TeamId == Guid.Empty ? null : input.TeamId;
+         match.Mode = Enum.IsDefined(input.Mode)
+             ? input.Mode
+             : throw new ArgumentException("Mode de match inconnu.", nameof(input));
+diff --git a/src/AlFariq.Application/ProfileMerger.cs b/src/AlFariq.Application/ProfileMerger.cs
+index 8df84f3..35aacef 100644
+--- a/src/AlFariq.Application/ProfileMerger.cs
++++ b/src/AlFariq.Application/ProfileMerger.cs
+@@ -17,13 +17,16 @@ public sealed class ProfileMerger : IProfileMerger
+     private readonly IRepository<Player> _players;
+     private readonly IRepository<MatchParticipant> _participants;
+     private readonly IRepository<MatchEvent> _events;
++    private readonly IRepository<TeamMember>? _teamMembers;
+ 
+     public ProfileMerger(
+         IRepository<Profile> profiles,
+         IRepository<Player> players,
+         IRepository<MatchParticipant> participants,
+-        IRepository<MatchEvent> events)
++        IRepository<MatchEvent> events,
++        IRepository<TeamMember>? teamMembers = null)
+     {
++        _teamMembers = teamMembers;
+         _profiles = profiles;
+         _players = players;
+         _participants = participants;
+@@ -98,6 +101,7 @@ public sealed class ProfileMerger : IProfileMerger
+         var duplicates = own.Where(p => p.Id != me.Id).Select(p => p.Id).ToHashSet();
+         await MoveParticipantsAsync(me.Id, duplicates, cancellationToken);
+         await MoveEventsAsync(me.Id, duplicates, cancellationToken);
++        await MoveTeamMembersAsync(me.Id, duplicates, cancellationToken);
+         foreach (var id in duplicates)
+         {
+             await _players.DeleteAsync(id, cancellationToken);
+@@ -132,6 +136,30 @@ public sealed class ProfileMerger : IProfileMerger
+         }
+     }
+ 
++    // Mes équipes (US-034) : l'effectif suit la fiche gardée, sans m'y inscrire deux fois.
++    private async Task MoveTeamMembersAsync(Guid me, HashSet<Guid> duplicates, CancellationToken cancellationToken)
++    {
++        if (_teamMembers is null)
++        {
++            return;
++        }
++
++        var all = await _teamMembers.ListAsync(cancellationToken: cancellationToken);
++        var mine = all.Where(member => member.PlayerId == me).Select(member => member.TeamId).ToHashSet();
++        foreach (var member in all.Where(member => duplicates.Contains(member.PlayerId)))
++        {
++            if (mine.Add(member.TeamId))
++            {
++                member.PlayerId = me;
++                await _teamMembers.UpdateAsync(member, cancellationToken);
++            }
++            else
++            {
++                await _teamMembers.DeleteAsync(member.Id, cancellationToken);
++            }
++        }
++    }
++
+     private async Task MoveEventsAsync(Guid me, HashSet<Guid> duplicates, CancellationToken cancellationToken)
+     {
+         foreach (var item in await _events.ListAsync(cancellationToken: cancellationToken))
+diff --git a/src/AlFariq.Application/TeamService.cs b/src/AlFariq.Application/TeamService.cs
+new file mode 100644
+index 0000000..692483a
+--- /dev/null
++++ b/src/AlFariq.Application/TeamService.cs
+@@ -0,0 +1,314 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Application;
++
++/// <summary>Saisie d'une équipe. Le nom est obligatoire.</summary>
++public sealed record TeamInput(string Name, string SportCode, string ColorCode, int PlayersPerSide);
++
++/// <summary>La fiche d'une équipe.</summary>
++/// <param name="Team">L'équipe.</param>
++/// <param name="Members">Son effectif (joueurs non supprimés), trié par nom.</param>
++/// <param name="Matches">Ses matchs non supprimés, du plus récent au plus ancien.</param>
++public sealed record TeamDetail(Team Team, IReadOnlyList<Player> Members, IReadOnlyList<Match> Matches);
++
++/// <summary>
++/// Mes équipes et leur effectif (US-034). Un joueur peut être dans plusieurs équipes ; retirer un joueur de
++/// l'effectif ne le supprime ni du répertoire ni des matchs passés.
++/// </summary>
++public sealed class TeamService
++{
++    private readonly IRepository<Team> _teams;
++    private readonly IRepository<TeamMember> _members;
++    private readonly IRepository<Player> _players;
++    private readonly IRepository<Match> _matches;
++    private readonly PlayerService _directory;
++    private readonly LineupService _lineups;
++
++    // Lire puis écrire : une demande à la fois, pour qu'une seule équipe soit principale et qu'aucun joueur ne soit
++    // inscrit deux fois à l'effectif.
++    private readonly SemaphoreSlim _writeGate = new(1, 1);
++
++    public TeamService(
++        IRepository<Team> teams,
++        IRepository<TeamMember> members,
++        IRepository<Player> players,
++        IRepository<Match> matches,
++        PlayerService directory,
++        LineupService lineups)
++    {
++        _teams = teams;
++        _members = members;
++        _players = players;
++        _matches = matches;
++        _directory = directory;
++        _lineups = lineups;
++    }
++
++    /// <summary>Les équipes non supprimées, archivées comprises : la principale d'abord, puis par nom.</summary>
++    public async Task<IReadOnlyList<Team>> ListAsync(CancellationToken cancellationToken = default) =>
++        (await _teams.ListAsync(cancellationToken: cancellationToken))
++            .OrderByDescending(team => team.IsMain)
++            .ThenBy(team => team.Name, StringComparer.CurrentCultureIgnoreCase)
++            .ThenBy(team => team.Id)
++            .ToList();
++
++    /// <summary>Les équipes à proposer à la création d'un match : non archivées.</summary>
++    public async Task<IReadOnlyList<Team>> ListSelectableAsync(CancellationToken cancellationToken = default) =>
++        (await ListAsync(cancellationToken)).Where(team => !team.IsArchived).ToList();
++
++    public Task<Team?> FindAsync(Guid id, CancellationToken cancellationToken = default) =>
++        _teams.GetAsync(id, cancellationToken: cancellationToken);
++
++    /// <summary>Le nombre de joueurs de l'effectif de chaque équipe.</summary>
++    public async Task<IReadOnlyDictionary<Guid, int>> CountMembersAsync(CancellationToken cancellationToken = default)
++    {
++        var players = (await _players.ListAsync(cancellationToken: cancellationToken)).Select(p => p.Id).ToHashSet();
++        return (await _members.ListAsync(cancellationToken: cancellationToken))
++            .Where(member => players.Contains(member.PlayerId))
++            .Select(member => (member.TeamId, member.PlayerId))
++            .Distinct()
++            .GroupBy(member => member.TeamId)
++            .ToDictionary(group => group.Key, group => group.Count());
++    }
++
++    /// <summary>La fiche d'une équipe ; null si elle est introuvable.</summary>
++    public async Task<TeamDetail?> GetDetailAsync(Guid id, CancellationToken cancellationToken = default)
++    {
++        var team = await FindAsync(id, cancellationToken);
++        if (team is null)
++        {
++            return null;
++        }
++
++        var memberIds = (await _members.ListAsync(cancellationToken: cancellationToken))
++            .Where(member => member.TeamId == id)
++            .Select(member => member.PlayerId)
++            .ToHashSet();
++        var members = PlayerDirectory.Search(
++            (await _players.ListAsync(cancellationToken: cancellationToken)).Where(p => memberIds.Contains(p.Id)),
++            query: null);
++        var matches = (await _matches.ListAsync(cancellationToken: cancellationToken))
++            .Where(match => match.TeamId == id)
++            .OrderByDescending(match => match.StartsAt)
++            .ToList();
++        return new TeamDetail(team, members, matches);
++    }
++
++    /// <summary>Vrai si une autre équipe active porte déjà ce nom : un avertissement, jamais un blocage.</summary>
++    public static bool HasSameName(IEnumerable<Team> teams, string? name, Guid? exceptId = null)
++    {
++        var cleaned = PlayerDirectory.CleanName(name);
++        return cleaned.Length > 0 && teams.Any(team =>
++            !team.IsArchived && team.Id != exceptId
++            && string.Equals(PlayerDirectory.CleanName(team.Name), cleaned, StringComparison.CurrentCultureIgnoreCase));
++    }
++
++    /// <summary>Crée une équipe ; la première équipe active devient la principale.</summary>
++    /// <exception cref="ArgumentException">Nom vide ou trop long, sport ou couleur inconnus, format hors limites.</exception>
++    public async Task<Team> CreateAsync(TeamInput input, CancellationToken cancellationToken = default)
++    {
++        var team = new Team();
++        Apply(team, input);
++
++        await _writeGate.WaitAsync(cancellationToken);
++        try
++        {
++            team.IsMain = !(await _teams.ListAsync(cancellationToken: cancellationToken))
++                .Any(other => other.IsMain && !other.IsArchived);
++            return await _teams.AddAsync(team, cancellationToken);
++        }
++        finally
++        {
++            _writeGate.Release();
++        }
++    }
++
++    /// <exception cref="ArgumentException">Saisie invalide.</exception>
++    /// <exception cref="KeyNotFoundException">L'équipe n'existe pas ou est supprimée.</exception>
++    public async Task<Team> UpdateAsync(Guid id, TeamInput input, CancellationToken cancellationToken = default)
++    {
++        await _writeGate.WaitAsync(cancellationToken);
++        try
++        {
++            var team = await RequireAsync(id, cancellationToken);
++            Apply(team, input);
++            return await _teams.UpdateAsync(team, cancellationToken);
++        }
++        finally
++        {
++            _writeGate.Release();
++        }
++    }
++
++    /// <summary>Archive l'équipe ; elle cesse d'être la principale.</summary>
++    public Task<Team> ArchiveAsync(Guid id, CancellationToken cancellationToken = default) =>
++        ChangeAsync(id, team => { team.IsArchived = true; team.IsMain = false; }, cancellationToken);
++
++    public Task<Team> RestoreAsync(Guid id, CancellationToken cancellationToken = default) =>
++        ChangeAsync(id, team => team.IsArchived = false, cancellationToken);
++
++    /// <summary>Désigne l'équipe principale ; l'ancienne ne l'est plus.</summary>
++    /// <exception cref="InvalidOperationException">L'équipe est archivée.</exception>
++    public async Task<Team> SetMainAsync(Guid id, CancellationToken cancellationToken = default)
++    {
++        await _writeGate.WaitAsync(cancellationToken);
++        try
++        {
++            var team = await RequireAsync(id, cancellationToken);
++            if (team.IsArchived)
++            {
++                throw new InvalidOperationException("Une équipe archivée ne peut pas être la principale.");
++            }
++
++            foreach (var other in (await _teams.ListAsync(cancellationToken: cancellationToken))
++                .Where(other => other.IsMain && other.Id != id))
++            {
++                other.IsMain = false;
++                await _teams.UpdateAsync(other, cancellationToken);
++            }
++
++            team.IsMain = true;
++            return await _teams.UpdateAsync(team, cancellationToken);
++        }
++        finally
++        {
++            _writeGate.Release();
++        }
++    }
++
++    /// <summary>Supprime logiquement l'équipe et son effectif, seulement si aucun match n'y est associé.</summary>
++    /// <exception cref="InvalidOperationException">Des matchs sont associés à l'équipe.</exception>
++    public async Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken = default)
++    {
++        await _writeGate.WaitAsync(cancellationToken);
++        try
++        {
++            if ((await _matches.ListAsync(cancellationToken: cancellationToken)).Any(match => match.TeamId == id))
++            {
++                throw new InvalidOperationException("Cette équipe a des matchs : archive-la plutôt.");
++            }
++
++            var deleted = await _teams.DeleteAsync(id, cancellationToken);
++            foreach (var member in (await _members.ListAsync(cancellationToken: cancellationToken))
++                .Where(member => member.TeamId == id))
++            {
++                await _members.DeleteAsync(member.Id, cancellationToken);
++            }
++
++            return deleted;
++        }
++        finally
++        {
++            _writeGate.Release();
++        }
++    }
++
++    /// <summary>
++    /// Fixe l'effectif : les joueurs donnés y sont, les autres n'y sont plus. Les joueurs inconnus ou supprimés sont
++    /// ignorés ; rien n'est supprimé du répertoire.
++    /// </summary>
++    /// <exception cref="KeyNotFoundException">L'équipe n'existe pas ou est supprimée.</exception>
++    public async Task SetMembersAsync(
++        Guid teamId, IEnumerable<Guid> playerIds, CancellationToken cancellationToken = default)
++    {
++        await _writeGate.WaitAsync(cancellationToken);
++        try
++        {
++            await RequireAsync(teamId, cancellationToken);
++            var known = (await _players.ListAsync(cancellationToken: cancellationToken)).Select(p => p.Id).ToHashSet();
++            var wanted = playerIds.Where(known.Contains).ToHashSet();
++
++            var kept = new HashSet<Guid>();
++            foreach (var member in (await _members.ListAsync(cancellationToken: cancellationToken))
++                .Where(member => member.TeamId == teamId))
++            {
++                // Une ligne en trop (deux appareils ont ajouté le même joueur) est supprimée, sans effet visible.
++                if (!wanted.Contains(member.PlayerId) || !kept.Add(member.PlayerId))
++                {
++                    await _members.DeleteAsync(member.Id, cancellationToken);
++                }
++            }
++
++            foreach (var playerId in wanted.Except(kept))
++            {
++                await _members.AddAsync(new TeamMember { TeamId = teamId, PlayerId = playerId }, cancellationToken);
++            }
++        }
++        finally
++        {
++            _writeGate.Release();
++        }
++    }
++
++    /// <summary>Ajoute un nouveau joueur au répertoire et à l'effectif de l'équipe.</summary>
++    /// <exception cref="ArgumentException">Joueur invalide.</exception>
++    /// <exception cref="KeyNotFoundException">L'équipe n'existe pas ou est supprimée.</exception>
++    public async Task<Player> AddNewPlayerAsync(
++        Guid teamId, PlayerInput input, CancellationToken cancellationToken = default)
++    {
++        await RequireAsync(teamId, cancellationToken);
++        var player = await _directory.AddAsync(input, cancellationToken);
++        await _members.AddAsync(new TeamMember { TeamId = teamId, PlayerId = player.Id }, cancellationToken);
++        return player;
++    }
++
++    /// <summary>
++    /// Le côté A d'un match reprend le nom et la couleur de l'équipe. Le match les garde tels qu'ils étaient : une
++    /// équipe renommée ensuite ne change pas ses matchs passés.
++    /// </summary>
++    /// <exception cref="KeyNotFoundException">L'équipe ou le match est introuvable.</exception>
++    public async Task ApplyToMatchAsync(Guid matchId, Guid teamId, CancellationToken cancellationToken = default)
++    {
++        var team = await RequireAsync(teamId, cancellationToken);
++        await _lineups.SetTeamAsync(matchId, TeamSide.A, team.Name, team.ColorCode, cancellationToken);
++    }
++
++    private async Task<Team> ChangeAsync(Guid id, Action<Team> change, CancellationToken cancellationToken)
++    {
++        await _writeGate.WaitAsync(cancellationToken);
++        try
++        {
++            var team = await RequireAsync(id, cancellationToken);
++            change(team);
++            return await _teams.UpdateAsync(team, cancellationToken);
++        }
++        finally
++        {
++            _writeGate.Release();
++        }
++    }
++
++    private async Task<Team> RequireAsync(Guid id, CancellationToken cancellationToken) =>
++        await FindAsync(id, cancellationToken)
++            ?? throw new KeyNotFoundException($"Aucune équipe active avec l'identifiant {id}.");
++
++    private static void Apply(Team team, TeamInput input)
++    {
++        ArgumentNullException.ThrowIfNull(input);
++
++        var name = PlayerDirectory.CleanName(input.Name);
++        if (name.Length is 0 or > Team.MaxNameLength)
++        {
++            throw new ArgumentException($"Le nom doit contenir de 1 à {Team.MaxNameLength} caractères.", nameof(input));
++        }
++
++        var sport = SportCatalog.Find(input.SportCode)
++            ?? throw new ArgumentException($"Sport inconnu : « {input.SportCode} ».", nameof(input));
++        if (!TeamColors.IsKnown(input.ColorCode))
++        {
++            throw new ArgumentException($"Couleur inconnue : « {input.ColorCode} ».", nameof(input));
++        }
++
++        if (input.PlayersPerSide is < Match.MinPlayersPerSide or > Match.MaxPlayersPerSide)
++        {
++            throw new ArgumentException(
++                $"Le format va de {Match.MinPlayersPerSide} à {Match.MaxPlayersPerSide} joueurs par équipe.",
++                nameof(input));
++        }
++
++        team.Name = name;
++        team.SportCode = sport.Code;
++        team.ColorCode = input.ColorCode;
++        team.PlayersPerSide = input.PlayersPerSide;
++    }
++}
+diff --git a/src/AlFariq.Client.Core/Storage/LocalBackupStore.cs b/src/AlFariq.Client.Core/Storage/LocalBackupStore.cs
+index 08f09ab..3c249dc 100644
+--- a/src/AlFariq.Client.Core/Storage/LocalBackupStore.cs
++++ b/src/AlFariq.Client.Core/Storage/LocalBackupStore.cs
+@@ -31,7 +31,9 @@ public sealed class LocalBackupStore : IBackupStore
+             await ReadAsync<Match>(LocalSchema.MatchesStore),
+             await ReadAsync<MatchParticipant>(LocalSchema.MatchParticipantsStore),
+             await ReadAsync<MatchSide>(LocalSchema.MatchSidesStore),
+-            await ReadAsync<MatchEvent>(LocalSchema.MatchEventsStore));
++            await ReadAsync<MatchEvent>(LocalSchema.MatchEventsStore),
++            await ReadAsync<Team>(LocalSchema.TeamsStore),
++            await ReadAsync<TeamMember>(LocalSchema.TeamMembersStore));
+     }
+ 
+     public async Task ReplaceDataAsync(DataSnapshot data, CancellationToken cancellationToken = default)
+@@ -47,6 +49,8 @@ public sealed class LocalBackupStore : IBackupStore
+             [LocalSchema.MatchParticipantsStore] = Documents(data.Participants),
+             [LocalSchema.MatchSidesStore] = Documents(data.Sides),
+             [LocalSchema.MatchEventsStore] = Documents(data.Events),
++            [LocalSchema.TeamsStore] = Documents(data.Teams),
++            [LocalSchema.TeamMembersStore] = Documents(data.Members),
+         });
+ 
+         // US-022 : les données restaurées ou fusionnées doivent partir vers le compte.
+diff --git a/src/AlFariq.Client.Core/Storage/LocalSchema.cs b/src/AlFariq.Client.Core/Storage/LocalSchema.cs
+index 1418627..35278fc 100644
+--- a/src/AlFariq.Client.Core/Storage/LocalSchema.cs
++++ b/src/AlFariq.Client.Core/Storage/LocalSchema.cs
+@@ -46,6 +46,12 @@ public static class LocalSchema
+     /// <summary>Buts et passes décisives (US-012).</summary>
+     public const string MatchEventsStore = "match_events";
+ 
++    /// <summary>Mes équipes (US-034).</summary>
++    public const string TeamsStore = "teams";
++
++    /// <summary>Effectifs des équipes : un joueur du répertoire dans une équipe (US-034).</summary>
++    public const string TeamMembersStore = "team_members";
++
+     public static IReadOnlyList<SchemaMigration> Migrations { get; } =
+     [
+         new SchemaMigration(1, [new StoreDefinition(MetaStore)]),
+@@ -53,6 +59,7 @@ public static class LocalSchema
+         new SchemaMigration(3, [new StoreDefinition(MatchesStore), new StoreDefinition(MatchParticipantsStore)]),
+         new SchemaMigration(4, [new StoreDefinition(MatchSidesStore)]),
+         new SchemaMigration(5, [new StoreDefinition(MatchEventsStore)]),
++        new SchemaMigration(6, [new StoreDefinition(TeamsStore), new StoreDefinition(TeamMembersStore)]),
+     ];
+ 
+     public static int CurrentVersion => Migrations[Migrations.Count - 1].Version;
+diff --git a/src/AlFariq.Domain/Backup/DataMerge.cs b/src/AlFariq.Domain/Backup/DataMerge.cs
+index 77c8ed2..96c690d 100644
+--- a/src/AlFariq.Domain/Backup/DataMerge.cs
++++ b/src/AlFariq.Domain/Backup/DataMerge.cs
+@@ -154,6 +154,10 @@ public static class DataMerge
+             player => player.Name,
+             (local, other) => owner is not null && local.ProfileId == owner && other.ProfileId != owner);
+ 
++        // Équipes et effectifs : la dernière modification l'emporte (US-034), sans rapport de conflit.
++        var teams = Latest(device.Teams, file.Teams, [], ConflictSubject.Match, team => team.Name);
++        var members = Latest(device.Members, file.Members, [], ConflictSubject.Match, member => "");
++
+         var mine = ByMatch(device);
+         var theirs = ByMatch(file);
+         var kept = new List<MatchBlock>();
+@@ -194,7 +198,9 @@ public static class DataMerge
+             kept.Where(block => block.Match is not null).Select(block => block.Match!).ToList(),
+             kept.SelectMany(block => block.Participants).ToList(),
+             kept.SelectMany(block => block.Sides).ToList(),
+-            kept.SelectMany(block => block.Events).ToList());
++            kept.SelectMany(block => block.Events).ToList(),
++            teams,
++            members);
+     }
+ 
+     /// <summary>
+diff --git a/src/AlFariq.Domain/Backup/DataSnapshot.cs b/src/AlFariq.Domain/Backup/DataSnapshot.cs
+index 40399f9..4556c85 100644
+--- a/src/AlFariq.Domain/Backup/DataSnapshot.cs
++++ b/src/AlFariq.Domain/Backup/DataSnapshot.cs
+@@ -11,9 +11,11 @@ public sealed record DataSnapshot(
+     IReadOnlyList<Match> Matches,
+     IReadOnlyList<MatchParticipant> Participants,
+     IReadOnlyList<MatchSide> Sides,
+-    IReadOnlyList<MatchEvent> Events)
++    IReadOnlyList<MatchEvent> Events,
++    IReadOnlyList<Team> Teams,
++    IReadOnlyList<TeamMember> Members)
+ {
+-    public static DataSnapshot Empty { get; } = new([], [], [], [], [], []);
++    public static DataSnapshot Empty { get; } = new([], [], [], [], [], [], [], []);
+ 
+     /// <summary>Toutes les entités, tous types confondus.</summary>
+     public IEnumerable<Entity> All() => Enumerable.Empty<Entity>()
+@@ -22,7 +24,9 @@ public sealed record DataSnapshot(
+         .Concat(Matches)
+         .Concat(Participants)
+         .Concat(Sides)
+-        .Concat(Events);
++        .Concat(Events)
++        .Concat(Teams)
++        .Concat(Members);
+ 
+     /// <summary>Le profil en usage, le plus ancien s'il y en avait plusieurs ; null sans profil.</summary>
+     public Profile? ActiveProfile() => Profiles
+diff --git a/src/AlFariq.Domain/Matches/Match.cs b/src/AlFariq.Domain/Matches/Match.cs
+index 4ac3eb6..c665dc1 100644
+--- a/src/AlFariq.Domain/Matches/Match.cs
++++ b/src/AlFariq.Domain/Matches/Match.cs
+@@ -41,6 +41,12 @@ public sealed class Match : Entity
+ 
+     public string? Location { get; set; }
+ 
++    /// <summary>
++    /// Mon équipe (US-034) ; null pour un match sans équipe. Le nom et la couleur du côté A sont ceux du moment du
++    /// match (<see cref="MatchSide"/>), pas ceux de l'équipe aujourd'hui.
++    /// </summary>
++    public Guid? TeamId { get; set; }
++
+     public string? Notes { get; set; }
+ 
+     public MatchStatus Status { get; set; } = MatchStatus.Planned;
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index 3e6b43e..02ee427 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,27 @@
+ {
+   "entries": [
++    {
++      "version": "0.31.0",
++      "date": "2026-12-18",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Tu peux créer tes équipes (nom, sport, couleur, format) et choisir leur effectif dans ton répertoire. Une équipe principale est présélectionnée quand tu crées un match, et le match garde le nom et la couleur de l'équipe tels qu'ils étaient.",
++            "en": "You can create your teams (name, sport, colour, format) and choose their squad from your directory. A main team is preselected when you create a match, and the match keeps the team's name and colour as they were.",
++            "ar": "يمكنك إنشاء فرقك (الاسم والرياضة واللون والصيغة) واختيار تشكيلتها من دليل لاعبيك. يُحدَّد الفريق الرئيسي مسبقًا عند إنشاء مباراة، وتحتفظ المباراة باسم الفريق ولونه كما كانا."
++          }
++        },
++        {
++          "type": "changed",
++          "text": {
++            "fr": "La sauvegarde contient maintenant tes équipes et leurs effectifs. Les anciens fichiers restent importables.",
++            "en": "The backup now contains your teams and their squads. Older files can still be imported.",
++            "ar": "تتضمن النسخة الاحتياطية الآن فرقك وتشكيلاتها. تبقى الملفات القديمة قابلة للاستيراد."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.30.0",
+       "date": "2026-12-17",
+diff --git a/src/AlFariq.Domain/Sync/SyncStores.cs b/src/AlFariq.Domain/Sync/SyncStores.cs
+index b5683e2..32ce735 100644
+--- a/src/AlFariq.Domain/Sync/SyncStores.cs
++++ b/src/AlFariq.Domain/Sync/SyncStores.cs
+@@ -13,8 +13,11 @@ public static class SyncStores
+     public const string MatchSides = "match_sides";
+     public const string MatchEvents = "match_events";
+ 
++    public const string Teams = "teams";
++    public const string TeamMembers = "team_members";
++
+     public static IReadOnlyList<string> All { get; } =
+-        [Profiles, Players, Matches, MatchParticipants, MatchSides, MatchEvents];
++        [Profiles, Players, Matches, MatchParticipants, MatchSides, MatchEvents, Teams, TeamMembers];
+ 
+     public static bool IsKnown(string? store) => store is not null && All.Contains(store);
+ }
+diff --git a/src/AlFariq.Domain/Teams/Team.cs b/src/AlFariq.Domain/Teams/Team.cs
+new file mode 100644
+index 0000000..06849dd
+--- /dev/null
++++ b/src/AlFariq.Domain/Teams/Team.cs
+@@ -0,0 +1,38 @@
++namespace AlFariq.Domain;
++
++/// <summary>
++/// Une équipe que la personne suit d'un match à l'autre (US-034). Son effectif est porté par des
++/// <see cref="TeamMember"/>, entités séparées pour limiter les conflits de synchronisation.
++/// </summary>
++public sealed class Team : Entity
++{
++    public const int MaxNameLength = 40;
++
++    public string Name { get; set; } = "";
++
++    /// <summary>Code de <see cref="SportCatalog"/>.</summary>
++    public string SportCode { get; set; } = SportCatalog.FootballCode;
++
++    /// <summary>Code de <see cref="TeamColors"/>.</summary>
++    public string ColorCode { get; set; } = TeamColors.DefaultFor(TeamSide.A);
++
++    /// <summary>Format habituel : nombre de joueurs par équipe.</summary>
++    public int PlayersPerSide { get; set; }
++
++    /// <summary>Une équipe archivée n'est plus proposée à la création d'un match mais reste dans l'historique.</summary>
++    public bool IsArchived { get; set; }
++
++    /// <summary>L'équipe présélectionnée à la création d'un match ; au plus une équipe active.</summary>
++    public bool IsMain { get; set; }
++}
++
++/// <summary>
++/// Un joueur du répertoire dans l'effectif d'une équipe. Retirer le joueur supprime logiquement cette ligne ; le
++/// remettre en crée une nouvelle. Le joueur reste dans le répertoire et dans ses matchs passés.
++/// </summary>
++public sealed class TeamMember : Entity
++{
++    public Guid TeamId { get; set; }
++
++    public Guid PlayerId { get; set; }
++}
+diff --git a/src/AlFariq.UI/Pages/BackupPage.razor b/src/AlFariq.UI/Pages/BackupPage.razor
+index c0bb7c1..b7857eb 100644
+--- a/src/AlFariq.UI/Pages/BackupPage.razor
++++ b/src/AlFariq.UI/Pages/BackupPage.razor
+@@ -350,6 +350,8 @@
+         BackupSection.Matches => L["Backup_SectionMatches"],
+         BackupSection.Participants => L["Backup_SectionParticipants"],
+         BackupSection.Sides => L["Backup_SectionSides"],
++        BackupSection.Teams => L["Backup_SectionTeams"],
++        BackupSection.TeamMembers => L["Backup_SectionTeamMembers"],
+         _ => L["Backup_SectionEvents"],
+     };
+ 
+diff --git a/src/AlFariq.UI/Pages/MatchEdit.razor b/src/AlFariq.UI/Pages/MatchEdit.razor
+index f21ca51..060220d 100644
+--- a/src/AlFariq.UI/Pages/MatchEdit.razor
++++ b/src/AlFariq.UI/Pages/MatchEdit.razor
+@@ -6,6 +6,7 @@
+ @inject IStringLocalizer<Strings> L
+ @inject MatchService Service
+ @inject LineupService Lineups
++@inject TeamService Teams
+ @inject MatchModeSettings ModeSettings
+ @inject ProfileService Profiles
+ @inject IStoragePersistence StoragePersistence
+@@ -59,6 +60,20 @@
+                 }
+             </div>
+ 
++            @if (_teams.Count > 0 && Id is null)
++            {
++                <div class="field">
++                    <label for="match-team">@L["Match_Team"]</label>
++                    <select id="match-team" value="@(_teamId?.ToString() ?? "")" @onchange="OnTeamChanged">
++                        <option value="">@L["Match_NoTeam"]</option>
++                        @foreach (var team in _teams)
++                        {
++                            <option @key="team.Id" value="@team.Id">@team.Name</option>
++                        }
++                    </select>
++                </div>
++            }
++
+             @if (OfferedModes.Count > 1)
+             {
+                 <fieldset class="field segmented">
+@@ -196,6 +211,8 @@
+     private string _opponentName = "";
+     private string _opponentColor = TeamColors.DefaultFor(TeamSide.B);
+     private bool _modeBlocked;
++    private IReadOnlyList<Domain.Team> _teams = [];
++    private Guid? _teamId;
+     private bool _loaded;
+     private bool _loadFailed;
+     private bool _notFound;
+@@ -241,6 +258,8 @@
+         _dateError = _timeError = _formatError = _durationError = _modeBlocked = false;
+         _opponentName = "";
+         _opponentColor = TeamColors.DefaultFor(TeamSide.B);
++        _teams = [];
++        _teamId = null;
+ 
+         try
+         {
+@@ -258,6 +277,7 @@
+ 
+                 Fill(input);
+                 _originalMode = input.Mode;
++                _teamId = input.TeamId;
+                 if (Id is { } existing && await Lineups.GetAsync(existing) is { } lineup)
+                 {
+                     // Le nom de l'adversaire n'est pas repris à la duplication (US-033).
+@@ -279,6 +299,21 @@
+                 _mode = _originalMode = MatchModes.DefaultFor(ModeSettings.Choice);
+             }
+ 
++            if (Id is null)
++            {
++                // US-034 : mes équipes non archivées ; la principale est présélectionnée à la création seulement.
++                _teams = await Teams.ListSelectableAsync();
++                if (SourceId is null && _teams.FirstOrDefault(team => team.IsMain) is { } main)
++                {
++                    ChooseTeam(main);
++                }
++                else if (_teamId is { } source && !_teams.Any(team => team.Id == source))
++                {
++                    // L'équipe d'origine est archivée ou supprimée : le nouveau match n'en a pas.
++                    _teamId = null;
++                }
++            }
++
+             _loaded = true;
+         }
+         catch (Exception exception)
+@@ -288,6 +323,30 @@
+         }
+     }
+ 
++    private void OnTeamChanged(ChangeEventArgs e)
++    {
++        var team = Guid.TryParse(e.Value as string, out var id) ? _teams.FirstOrDefault(t => t.Id == id) : null;
++        if (team is null)
++        {
++            _teamId = null;
++            return;
++        }
++
++        ChooseTeam(team);
++    }
++
++    // US-034 : le sport et le format de l'équipe ; le mode « Mon équipe contre un adversaire » est proposé d'office.
++    private void ChooseTeam(Domain.Team team)
++    {
++        _teamId = team.Id;
++        _sportCode = team.SportCode;
++        _playersPerSide = team.PlayersPerSide.ToString(CultureInfo.InvariantCulture);
++        if (OfferedModes.Contains(MatchMode.SingleTeam))
++        {
++            _mode = MatchMode.SingleTeam;
++        }
++    }
++
+     private void Fill(MatchInput input)
+     {
+         _date = input.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+@@ -354,11 +413,17 @@
+                 return;
+             }
+ 
+-            var input = new MatchInput(date, time, format, _sportCode, duration, _location, _notes, _mode);
++            var input = new MatchInput(date, time, format, _sportCode, duration, _location, _notes, _mode, _teamId);
+             var saved = Id is { } id
+                 ? await Service.UpdateAsync(id, input)
+                 : await Service.CreateAsync(input, duplicatedFrom: SourceId);
+ 
++            if (Id is null && _teamId is { } teamId)
++            {
++                // Le côté A garde le nom et la couleur de l'équipe tels qu'ils sont aujourd'hui (US-034).
++                await Teams.ApplyToMatchAsync(saved.Id, teamId);
++            }
++
+             if (_mode == MatchMode.SingleTeam)
+             {
+                 await Lineups.SetTeamAsync(saved.Id, TeamSide.B, _opponentName, _opponentColor);
+diff --git a/src/AlFariq.UI/Pages/More.razor b/src/AlFariq.UI/Pages/More.razor
+index 1c9f108..9460bb5 100644
+--- a/src/AlFariq.UI/Pages/More.razor
++++ b/src/AlFariq.UI/Pages/More.razor
+@@ -14,6 +14,12 @@
+         <a class="button button--small button--ghost" href="profil">@L["Profile_Open"]</a>
+     </div>
+ 
++    <div class="card">
++        <h2>@L["MyTeams_Title"]</h2>
++        <p>@L["MyTeams_MoreHint"]</p>
++        <a class="button button--small button--ghost" href="equipes">@L["MyTeams_Open"]</a>
++    </div>
++
+     @if (Account.IsConfigured)
+     {
+         <div class="card">
+diff --git a/src/AlFariq.UI/Pages/MyTeams.razor b/src/AlFariq.UI/Pages/MyTeams.razor
+new file mode 100644
+index 0000000..9ca9721
+--- /dev/null
++++ b/src/AlFariq.UI/Pages/MyTeams.razor
+@@ -0,0 +1,97 @@
++@page "/equipes"
++@using AlFariq.Application
++@inject IStringLocalizer<Strings> L
++@inject TeamService Service
++
++<PageTitle>@L["MyTeams_Title"] · @L["App_Name"]</PageTitle>
++
++<section class="page">
++    <h1>@L["MyTeams_Title"]</h1>
++
++    @if (_loadFailed)
++    {
++        <div class="card" role="alert">
++            <p>@L["Storage_Unavailable"]</p>
++        </div>
++    }
++    else if (_teams is not null)
++    {
++        <div class="actions">
++            <a class="button" href="equipes/nouvelle">@L["MyTeams_Add"]</a>
++        </div>
++
++        if (_teams.Count == 0)
++        {
++            <div class="card card--empty">
++                <p>@L["MyTeams_Empty"]</p>
++            </div>
++        }
++        else
++        {
++            var archivedCount = _teams.Count(team => team.IsArchived);
++            var visible = _teams.Where(team => team.IsArchived == _showArchived).ToList();
++
++            <fieldset class="segmented players-filter">
++                <legend class="sr-only">@L["MyTeams_Filter"]</legend>
++                <label class="segmented__option">
++                    <input type="radio" name="teams-status" checked="@(!_showArchived)" @onchange="() => _showArchived = false" />
++                    <span>@L["MyTeams_Active", _teams.Count - archivedCount]</span>
++                </label>
++                <label class="segmented__option">
++                    <input type="radio" name="teams-status" checked="@_showArchived" @onchange="() => _showArchived = true" />
++                    <span>@L["MyTeams_Archived", archivedCount]</span>
++                </label>
++            </fieldset>
++
++            if (visible.Count == 0)
++            {
++                <p class="hint" role="status">@L["MyTeams_NoneInList"]</p>
++            }
++            else
++            {
++                <ul class="card player-list">
++                    @foreach (var team in visible)
++                    {
++                        <li @key="team.Id">
++                            <a class="player-list__link" href="equipes/@team.Id">
++                                <span class="swatch team-color--@team.ColorCode" aria-hidden="true">
++                                    <span class="swatch__dot"></span>
++                                </span>
++                                <span class="player-list__name" dir="auto">@team.Name</span>
++                                @if (team.IsMain)
++                                {
++                                    <span class="badge">@L["MyTeams_Main"]</span>
++                                }
++                                <span class="player-list__details">
++                                    <span>@L["MyTeams_Summary", L[SportLabels.SportKey(team.SportCode)].Value, team.PlayersPerSide]</span>
++                                    <span>@L["MyTeams_MemberCount", _counts.GetValueOrDefault(team.Id)]</span>
++                                </span>
++                            </a>
++                        </li>
++                    }
++                </ul>
++            }
++        }
++    }
++</section>
++
++@code {
++    private IReadOnlyList<Domain.Team>? _teams;
++    private IReadOnlyDictionary<Guid, int> _counts = new Dictionary<Guid, int>();
++    private bool _showArchived;
++    private bool _loadFailed;
++
++    protected override async Task OnInitializedAsync()
++    {
++        try
++        {
++            _teams = await Service.ListAsync();
++            _counts = await Service.CountMembersAsync();
++        }
++        catch (Exception exception)
++        {
++            Console.Error.WriteLine(exception);
++            _loadFailed = true;
++        }
++    }
++}
+diff --git a/src/AlFariq.UI/Pages/TeamDetails.razor b/src/AlFariq.UI/Pages/TeamDetails.razor
+new file mode 100644
+index 0000000..0ab4d14
+--- /dev/null
++++ b/src/AlFariq.UI/Pages/TeamDetails.razor
+@@ -0,0 +1,310 @@
++@page "/equipes/{Id:guid}"
++@using AlFariq.Application
++@inject IStringLocalizer<Strings> L
++@inject TeamService Service
++@inject PlayerService Directory
++@inject TimeProvider Clock
++@inject IStoragePersistence StoragePersistence
++
++<PageTitle>@(_detail?.Team.Name ?? L["MyTeams_Title"]) · @L["App_Name"]</PageTitle>
++
++<section class="page">
++    @if (_loadFailed)
++    {
++        <h1>@L["MyTeams_Title"]</h1>
++        <div class="card" role="alert">
++            <p>@L["Storage_Unavailable"]</p>
++        </div>
++    }
++    else if (_loaded && _detail is null)
++    {
++        <h1>@L["MyTeams_Title"]</h1>
++        <div class="card card--empty">
++            <p>@L["MyTeams_NotFound"]</p>
++        </div>
++    }
++    else if (_detail is { } sheet)
++    {
++        var team = sheet.Team;
++        <h1 dir="auto">@team.Name</h1>
++
++        <div class="card">
++            <p>
++                <span class="swatch team-color--@team.ColorCode" aria-hidden="true"><span class="swatch__dot"></span></span>
++                @L[TeamLabels.ColorKey(team.ColorCode)] ·
++                @L["MyTeams_Summary", L[SportLabels.SportKey(team.SportCode)].Value, team.PlayersPerSide]
++            </p>
++            <p>
++                @if (team.IsMain)
++                {
++                    <span class="badge">@L["MyTeams_Main"]</span>
++                }
++                @if (team.IsArchived)
++                {
++                    <span class="badge">@L["MyTeams_ArchivedBadge"]</span>
++                }
++            </p>
++            <div class="actions">
++                <a class="button button--small" href="equipes/@team.Id/modifier">@L["MyTeams_Edit"]</a>
++                @if (!team.IsArchived && !team.IsMain)
++                {
++                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                            @onclick="() => RunAsync(() => Service.SetMainAsync(team.Id))">@L["MyTeams_MakeMain"]</button>
++                }
++                @if (team.IsArchived)
++                {
++                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                            @onclick="() => RunAsync(() => Service.RestoreAsync(team.Id))">@L["MyTeams_Restore"]</button>
++                }
++                else
++                {
++                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                            @onclick="() => RunAsync(() => Service.ArchiveAsync(team.Id))">@L["MyTeams_Archive"]</button>
++                }
++                @if (_confirmDelete)
++                {
++                    <button type="button" class="button button--small" disabled="@_busy" @onclick="DeleteAsync">
++                        @L["MyTeams_ConfirmDelete"]
++                    </button>
++                }
++                else
++                {
++                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                            @onclick="() => _confirmDelete = true">@L["MyTeams_Delete"]</button>
++                }
++            </div>
++            @if (_error is not null)
++            {
++                <p class="field__error" role="alert">@L[_error]</p>
++            }
++        </div>
++
++        <div class="card">
++            <h2>@L["MyTeams_Roster"]</h2>
++            @if (_picking)
++            {
++                <div class="field">
++                    <label for="roster-search">@L["MyTeams_RosterSearch"]</label>
++                    <input id="roster-search" type="search" dir="auto" autocomplete="off" enterkeyhint="search"
++                           @bind="_query" @bind:event="oninput" />
++                </div>
++                <fieldset class="check-list">
++                    <legend class="sr-only">@L["MyTeams_Roster"]</legend>
++                    @foreach (var player in Candidates)
++                    {
++                        <label @key="player.Id">
++                            <input type="checkbox" checked="@_selected.Contains(player.Id)"
++                                   @onchange="e => Toggle(player.Id, e.Value is true)" />
++                            <span dir="auto">@player.Name</span>
++                            <span class="player-list__details"><PositionSummary Player="player" /></span>
++                        </label>
++                    }
++                </fieldset>
++                <p class="hint" role="status">@L["MyTeams_RosterCount", _selected.Count]</p>
++                <div class="actions">
++                    <button type="button" class="button" disabled="@_busy" @onclick="SaveRosterAsync">
++                        @L["MyTeams_RosterSave"]
++                    </button>
++                    <button type="button" class="button button--ghost" disabled="@_busy" @onclick="() => _picking = false">
++                        @L["Match_Cancel"]
++                    </button>
++                </div>
++            }
++            else
++            {
++                @if (sheet.Members.Count == 0)
++                {
++                    <p class="hint">@L["MyTeams_RosterEmpty"]</p>
++                }
++                else
++                {
++                    <ul class="player-list">
++                        @foreach (var player in sheet.Members)
++                        {
++                            <li @key="player.Id">
++                                <a class="player-list__link" href="joueurs/@player.Id">
++                                    <span class="player-list__name" dir="auto">@player.Name</span>
++                                    <span class="player-list__details"><PositionSummary Player="player" /></span>
++                                </a>
++                            </li>
++                        }
++                    </ul>
++                }
++
++                <div class="actions">
++                    <button type="button" class="button button--small" @onclick="StartPicking">@L["MyTeams_EditRoster"]</button>
++                </div>
++
++                <form @onsubmit="AddPlayerAsync" @onsubmit:preventDefault>
++                    <div class="field">
++                        <label for="roster-new">@L["MyTeams_NewPlayer"]</label>
++                        <input id="roster-new" type="text" dir="auto" autocomplete="off" enterkeyhint="done"
++                               maxlength="@Player.MaxNameLength" @bind="_newPlayer" @bind:event="oninput" />
++                    </div>
++                    <div class="actions">
++                        <button type="submit" class="button button--small button--ghost" disabled="@_busy">
++                            @L["MyTeams_AddPlayer"]
++                        </button>
++                    </div>
++                </form>
++            }
++            <div role="status">
++                @if (_rosterSaved)
++                {
++                    <p class="form-success">@L["MyTeams_RosterSaved"]</p>
++                }
++            </div>
++        </div>
++
++        <div class="card">
++            <h2>@L["MyTeams_Matches"]</h2>
++            @if (sheet.Matches.Count == 0)
++            {
++                <p class="hint">@L["MyTeams_NoMatches"]</p>
++            }
++            else
++            {
++                <ul class="player-list">
++                    @foreach (var match in sheet.Matches)
++                    {
++                        var local = MatchSchedule.ToLocal(match.StartsAt, Clock.LocalTimeZone);
++                        <li @key="match.Id">
++                            <a class="player-list__link" href="matchs/@match.Id">
++                                <span class="player-list__name">@MatchLabels.LongDate(local) · @MatchLabels.Time(local)</span>
++                            </a>
++                        </li>
++                    }
++                </ul>
++            }
++        </div>
++    }
++
++    <div class="actions">
++        <a class="button button--ghost" href="equipes">@L["MyTeams_Back"]</a>
++    </div>
++</section>
++
++@code {
++    private TeamDetail? _detail;
++    private IReadOnlyList<Player> _directory = [];
++    private readonly HashSet<Guid> _selected = [];
++    private string _query = "";
++    private string _newPlayer = "";
++    private string? _error;
++    private bool _loaded;
++    private bool _loadFailed;
++    private bool _busy;
++    private bool _picking;
++    private bool _confirmDelete;
++    private bool _rosterSaved;
++
++    [Parameter] public Guid Id { get; set; }
++
++    // Les joueurs à cocher : le répertoire non archivé, plus ceux déjà dans l'effectif.
++    private IReadOnlyList<Player> Candidates => PlayerDirectory.Search(
++        _directory.Where(player => !player.IsArchived || _selected.Contains(player.Id)), _query);
++
++    protected override async Task OnParametersSetAsync()
++    {
++        _picking = _confirmDelete = _rosterSaved = false;
++        _error = null;
++        await ReloadAsync();
++    }
++
++    private async Task ReloadAsync()
++    {
++        try
++        {
++            _detail = await Service.GetDetailAsync(Id);
++            _loaded = true;
++        }
++        catch (Exception exception)
++        {
++            Console.Error.WriteLine(exception);
++            _loadFailed = true;
++        }
++    }
++
++    private async Task StartPicking()
++    {
++        _rosterSaved = false;
++        _directory = await Directory.ListAsync();
++        _selected.Clear();
++        _selected.UnionWith(_detail!.Members.Select(player => player.Id));
++        _query = "";
++        _picking = true;
++    }
++
++    private void Toggle(Guid playerId, bool selected)
++    {
++        if (selected)
++        {
++            _selected.Add(playerId);
++        }
++        else
++        {
++            _selected.Remove(playerId);
++        }
++    }
++
++    private async Task SaveRosterAsync()
++    {
++        if (await RunAsync(() => Service.SetMembersAsync(Id, _selected)))
++        {
++            _picking = false;
++            _rosterSaved = true;
++        }
++    }
++
++    private async Task AddPlayerAsync()
++    {
++        if (string.IsNullOrWhiteSpace(_newPlayer))
++        {
++            return;
++        }
++
++        if (await RunAsync(() => Service.AddNewPlayerAsync(Id, new PlayerInput(_newPlayer))))
++        {
++            _newPlayer = "";
++            _rosterSaved = true;
++        }
++    }
++
++    private async Task DeleteAsync()
++    {
++        _error = null;
++        if (await RunAsync(() => Service.DeleteAsync(Id), "MyTeams_DeleteBlocked", forDelete: true))
++        {
++            _detail = null;
++        }
++    }
++
++    private async Task<bool> RunAsync(Func<Task> action, string failure = "MyTeams_ActionFailed", bool forDelete = false)
++    {
++        _busy = true;
++        _error = null;
++        try
++        {
++            await action();
++            await StoragePersistence.RequestAsync();
++            await ReloadAsync();
++            return true;
++        }
++        catch (InvalidOperationException) when (forDelete)
++        {
++            _confirmDelete = false;
++            _error = failure;
++            return false;
++        }
++        catch (Exception exception)
++        {
++            Console.Error.WriteLine(exception);
++            _error = "MyTeams_ActionFailed";
++            return false;
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++}
+diff --git a/src/AlFariq.UI/Pages/TeamEdit.razor b/src/AlFariq.UI/Pages/TeamEdit.razor
+new file mode 100644
+index 0000000..939f64b
+--- /dev/null
++++ b/src/AlFariq.UI/Pages/TeamEdit.razor
+@@ -0,0 +1,212 @@
++@page "/equipes/nouvelle"
++@page "/equipes/{Id:guid}/modifier"
++@using System.Globalization
++@using AlFariq.Application
++@inject IStringLocalizer<Strings> L
++@inject TeamService Service
++@inject ProfileService Profiles
++@inject IStoragePersistence StoragePersistence
++@inject NavigationManager Navigation
++
++<PageTitle>@Title · @L["App_Name"]</PageTitle>
++
++<section class="page">
++    <h1>@Title</h1>
++
++    @if (_loadFailed)
++    {
++        <div class="card" role="alert">
++            <p>@L["Storage_Unavailable"]</p>
++        </div>
++    }
++    else if (_notFound)
++    {
++        <div class="card card--empty">
++            <p>@L["MyTeams_NotFound"]</p>
++        </div>
++    }
++    else if (_loaded)
++    {
++        <form class="card" novalidate @onsubmit="SaveAsync" @onsubmit:preventDefault>
++            <div class="field">
++                <label for="team-name">@L["MyTeams_Name"]</label>
++                <input id="team-name" type="text" dir="auto" autocomplete="off" enterkeyhint="done"
++                       maxlength="@Team.MaxNameLength" aria-required="true"
++                       aria-invalid="@(_nameMissing ? "true" : "false")"
++                       @bind="_name" @bind:event="oninput" />
++                @if (_nameMissing)
++                {
++                    <p class="field__error" role="alert">@L["MyTeams_NameRequired"]</p>
++                }
++                else if (TeamService.HasSameName(_others, _name))
++                {
++                    <p class="field__warning" role="status">@L["MyTeams_SameName"]</p>
++                }
++            </div>
++
++            <div class="field">
++                <label for="team-sport">@L["MyTeams_Sport"]</label>
++                <select id="team-sport" @bind="_sportCode" @bind:after="ApplySportFormat">
++                    @foreach (var sport in SportCatalog.All)
++                    {
++                        <option @key="sport.Code" value="@sport.Code">@L[SportLabels.SportKey(sport.Code)]</option>
++                    }
++                </select>
++            </div>
++
++            <div class="field">
++                <label for="team-format">@L["MyTeams_Format"]</label>
++                <div class="chips">
++                    @foreach (var format in CurrentSport.Formats)
++                    {
++                        var value = format.ToString(CultureInfo.InvariantCulture);
++                        <button @key="format" type="button" class="chip"
++                                aria-pressed="@(_playersPerSide == value ? "true" : "false")"
++                                @onclick="() => _playersPerSide = value">
++                            @L["Home_MatchFormat", format]
++                        </button>
++                    }
++                </div>
++                <input id="team-format" type="number" inputmode="numeric" aria-required="true"
++                       min="@Match.MinPlayersPerSide" max="@Match.MaxPlayersPerSide"
++                       aria-invalid="@(_formatError ? "true" : "false")"
++                       value="@_playersPerSide" @oninput="e => _playersPerSide = e.Value as string ?? string.Empty" />
++                @if (_formatError)
++                {
++                    <p class="field__error" role="alert">@L["MyTeams_FormatInvalid", Match.MinPlayersPerSide, Match.MaxPlayersPerSide]</p>
++                }
++            </div>
++
++            <fieldset class="swatches">
++                <legend>@L["MyTeams_Color", L[TeamLabels.ColorKey(_color)].Value]</legend>
++                @foreach (var color in TeamColors.All)
++                {
++                    <label @key="color" class="swatch team-color--@color" title="@L[TeamLabels.ColorKey(color)]">
++                        <input type="radio" name="team-color" checked="@(_color == color)" @onchange="() => _color = color" />
++                        <span class="swatch__dot" aria-hidden="true"></span>
++                        <span class="sr-only">@L[TeamLabels.ColorKey(color)]</span>
++                    </label>
++                }
++            </fieldset>
++
++            <div class="actions">
++                <button type="submit" class="button" disabled="@_saving">
++                    @(Id is null ? L["MyTeams_Create"] : L["Profile_Save"])
++                </button>
++            </div>
++
++            @if (_saveFailed)
++            {
++                <p class="field__error" role="alert">@L["MyTeams_SaveFailed"]</p>
++            }
++        </form>
++    }
++
++    <div class="actions">
++        <a class="button button--ghost" href="@(Id is { } id ? $"equipes/{id}" : "equipes")">@L["Match_Cancel"]</a>
++    </div>
++</section>
++
++@code {
++    private string _name = "";
++    private string _sportCode = SportCatalog.FootballCode;
++    private string _playersPerSide = "";
++    private string _color = TeamColors.DefaultFor(TeamSide.A);
++    private IReadOnlyList<Domain.Team> _others = [];
++    private bool _loaded;
++    private bool _loadFailed;
++    private bool _notFound;
++    private bool _saving;
++    private bool _saveFailed;
++    private bool _nameMissing;
++    private bool _formatError;
++
++    /// <summary>Équipe à modifier ; null pour une création.</summary>
++    [Parameter] public Guid? Id { get; set; }
++
++    private string Title => Id is null ? L["MyTeams_NewTitle"] : L["MyTeams_EditTitle"];
++
++    private Sport CurrentSport => SportCatalog.Find(_sportCode) ?? SportCatalog.Default;
++
++    protected override async Task OnInitializedAsync()
++    {
++        try
++        {
++            _others = await Service.ListAsync();
++            if (Id is { } id)
++            {
++                if (await Service.FindAsync(id) is not { } team)
++                {
++                    _notFound = true;
++                    return;
++                }
++
++                _name = team.Name;
++                _sportCode = team.SportCode;
++                _playersPerSide = team.PlayersPerSide.ToString(CultureInfo.InvariantCulture);
++                _color = team.ColorCode;
++                _others = _others.Where(other => other.Id != id).ToList();
++            }
++            else
++            {
++                // Le sport des paramètres par défaut (profil).
++                var sport = SportCatalog.Find((await Profiles.GetAsync())?.SportCode) ?? SportCatalog.Default;
++                _sportCode = sport.Code;
++                _playersPerSide = sport.DefaultPlayersPerSide.ToString(CultureInfo.InvariantCulture);
++            }
++
++            _loaded = true;
++        }
++        catch (Exception exception)
++        {
++            Console.Error.WriteLine(exception);
++            _loadFailed = true;
++        }
++    }
++
++    private void ApplySportFormat()
++    {
++        if (!int.TryParse(_playersPerSide, NumberStyles.None, CultureInfo.InvariantCulture, out var format)
++            || !CurrentSport.Formats.Contains(format))
++        {
++            _playersPerSide = CurrentSport.DefaultPlayersPerSide.ToString(CultureInfo.InvariantCulture);
++        }
++    }
++
++    private async Task SaveAsync()
++    {
++        if (_saving)
++        {
++            return;
++        }
++
++        _saveFailed = false;
++        _nameMissing = string.IsNullOrWhiteSpace(_name);
++        _formatError = !int.TryParse(_playersPerSide, NumberStyles.None, CultureInfo.InvariantCulture, out var format)
++            || format is < Match.MinPlayersPerSide or > Match.MaxPlayersPerSide;
++        if (_nameMissing || _formatError)
++        {
++            return;
++        }
++
++        _saving = true;
++        try
++        {
++            var input = new TeamInput(_name, _sportCode, _color, format);
++            var team = Id is { } id ? await Service.UpdateAsync(id, input) : await Service.CreateAsync(input);
++
++            // US-002 : des données viennent d'être saisies, on redemande au navigateur de les conserver.
++            await StoragePersistence.RequestAsync();
++            Navigation.NavigateTo($"equipes/{team.Id}", replace: true);
++        }
++        catch (Exception exception)
++        {
++            Console.Error.WriteLine(exception);
++            _saveFailed = true;
++        }
++        finally
++        {
++            _saving = false;
++        }
++    }
++}
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index 666bfb9..6d79551 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -662,4 +662,53 @@
+   <data name="Profile_Visibility_Teams" xml:space="preserve"><value>ظاهر لفرقي</value></data>
+   <data name="Profile_Visibility_Public" xml:space="preserve"><value>عام</value></data>
+   <data name="Profile_VisibilityHint" xml:space="preserve"><value>لا أحد غيرك يرى ملفك حاليًا. سيُطبّق هذا الاختيار عند توفر المشاركة.</value></data>
++  <data name="MyTeams_Title" xml:space="preserve"><value>فرقي</value></data>
++  <data name="MyTeams_MoreHint" xml:space="preserve"><value>أنشئ فرقك وأعد جمع المجموعة نفسها من مباراة إلى أخرى.</value></data>
++  <data name="MyTeams_Open" xml:space="preserve"><value>فتح فرقي</value></data>
++  <data name="MyTeams_Empty" xml:space="preserve"><value>ليس لديك فريق بعد. أنشئ فريقًا لتجد المجموعة نفسها من مباراة إلى أخرى.</value></data>
++  <data name="MyTeams_Add" xml:space="preserve"><value>إنشاء فريق</value></data>
++  <data name="MyTeams_Active" xml:space="preserve"><value>النشطة ({0})</value></data>
++  <data name="MyTeams_Archived" xml:space="preserve"><value>المؤرشفة ({0})</value></data>
++  <data name="MyTeams_Filter" xml:space="preserve"><value>الفرق المعروضة</value></data>
++  <data name="MyTeams_NoneInList" xml:space="preserve"><value>لا فريق في هذه القائمة.</value></data>
++  <data name="MyTeams_Main" xml:space="preserve"><value>الرئيسي</value></data>
++  <data name="MyTeams_ArchivedBadge" xml:space="preserve"><value>مؤرشف</value></data>
++  <data name="MyTeams_Summary" xml:space="preserve"><value>{0} · {1} لاعبين في الفريق</value></data>
++  <data name="MyTeams_MemberCount" xml:space="preserve"><value>التشكيلة: {0}</value></data>
++  <data name="MyTeams_NewTitle" xml:space="preserve"><value>فريق جديد</value></data>
++  <data name="MyTeams_EditTitle" xml:space="preserve"><value>تعديل الفريق</value></data>
++  <data name="MyTeams_Name" xml:space="preserve"><value>اسم الفريق</value></data>
++  <data name="MyTeams_NameRequired" xml:space="preserve"><value>أدخل اسم الفريق.</value></data>
++  <data name="MyTeams_SameName" xml:space="preserve"><value>فريق نشط آخر يحمل هذا الاسم. يمكنك الإبقاء عليه.</value></data>
++  <data name="MyTeams_Sport" xml:space="preserve"><value>الرياضة</value></data>
++  <data name="MyTeams_Format" xml:space="preserve"><value>اللاعبون في الفريق (الصيغة المعتادة)</value></data>
++  <data name="MyTeams_FormatInvalid" xml:space="preserve"><value>تتراوح الصيغة من {0} إلى {1} لاعبًا في الفريق.</value></data>
++  <data name="MyTeams_Color" xml:space="preserve"><value>اللون ({0})</value></data>
++  <data name="MyTeams_Create" xml:space="preserve"><value>إنشاء الفريق</value></data>
++  <data name="MyTeams_SaveFailed" xml:space="preserve"><value>تعذّر حفظ الفريق. أعد المحاولة.</value></data>
++  <data name="MyTeams_NotFound" xml:space="preserve"><value>هذا الفريق غير موجود.</value></data>
++  <data name="MyTeams_Edit" xml:space="preserve"><value>تعديل</value></data>
++  <data name="MyTeams_MakeMain" xml:space="preserve"><value>جعله الفريق الرئيسي</value></data>
++  <data name="MyTeams_Archive" xml:space="preserve"><value>أرشفة</value></data>
++  <data name="MyTeams_Restore" xml:space="preserve"><value>استعادة</value></data>
++  <data name="MyTeams_Delete" xml:space="preserve"><value>حذف</value></data>
++  <data name="MyTeams_ConfirmDelete" xml:space="preserve"><value>تأكيد الحذف</value></data>
++  <data name="MyTeams_DeleteBlocked" xml:space="preserve"><value>لهذا الفريق مباريات: أرشفه بدل حذفه.</value></data>
++  <data name="MyTeams_ActionFailed" xml:space="preserve"><value>لم تتم العملية. أعد المحاولة.</value></data>
++  <data name="MyTeams_Roster" xml:space="preserve"><value>التشكيلة</value></data>
++  <data name="MyTeams_RosterEmpty" xml:space="preserve"><value>لا لاعبين في التشكيلة.</value></data>
++  <data name="MyTeams_EditRoster" xml:space="preserve"><value>اختيار التشكيلة</value></data>
++  <data name="MyTeams_RosterSearch" xml:space="preserve"><value>البحث في الدليل</value></data>
++  <data name="MyTeams_RosterSave" xml:space="preserve"><value>حفظ التشكيلة</value></data>
++  <data name="MyTeams_RosterSaved" xml:space="preserve"><value>تم حفظ التشكيلة.</value></data>
++  <data name="MyTeams_RosterCount" xml:space="preserve"><value>{0} لاعبين في التشكيلة</value></data>
++  <data name="MyTeams_NewPlayer" xml:space="preserve"><value>لاعب جديد (يُضاف إلى الدليل وإلى الفريق)</value></data>
++  <data name="MyTeams_AddPlayer" xml:space="preserve"><value>إضافة</value></data>
++  <data name="MyTeams_Matches" xml:space="preserve"><value>المباريات</value></data>
++  <data name="MyTeams_NoMatches" xml:space="preserve"><value>لا مباريات لهذا الفريق.</value></data>
++  <data name="MyTeams_Back" xml:space="preserve"><value>فرقي</value></data>
++  <data name="Match_Team" xml:space="preserve"><value>فريقي</value></data>
++  <data name="Match_NoTeam" xml:space="preserve"><value>بلا فريق</value></data>
++  <data name="Backup_SectionTeams" xml:space="preserve"><value>فرقي</value></data>
++  <data name="Backup_SectionTeamMembers" xml:space="preserve"><value>التشكيلات</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index f0048da..916b3ac 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -662,4 +662,53 @@
+   <data name="Profile_Visibility_Teams" xml:space="preserve"><value>Visible to my teams</value></data>
+   <data name="Profile_Visibility_Public" xml:space="preserve"><value>Public</value></data>
+   <data name="Profile_VisibilityHint" xml:space="preserve"><value>For now, nobody else can see your profile. This choice will apply when sharing arrives.</value></data>
++  <data name="MyTeams_Title" xml:space="preserve"><value>My teams</value></data>
++  <data name="MyTeams_MoreHint" xml:space="preserve"><value>Create your teams and find the same group from one match to the next.</value></data>
++  <data name="MyTeams_Open" xml:space="preserve"><value>Open my teams</value></data>
++  <data name="MyTeams_Empty" xml:space="preserve"><value>You have no team yet. Create one to find the same group from one match to the next.</value></data>
++  <data name="MyTeams_Add" xml:space="preserve"><value>Create a team</value></data>
++  <data name="MyTeams_Active" xml:space="preserve"><value>Active ({0})</value></data>
++  <data name="MyTeams_Archived" xml:space="preserve"><value>Archived ({0})</value></data>
++  <data name="MyTeams_Filter" xml:space="preserve"><value>Teams shown</value></data>
++  <data name="MyTeams_NoneInList" xml:space="preserve"><value>No team in this list.</value></data>
++  <data name="MyTeams_Main" xml:space="preserve"><value>Main</value></data>
++  <data name="MyTeams_ArchivedBadge" xml:space="preserve"><value>Archived</value></data>
++  <data name="MyTeams_Summary" xml:space="preserve"><value>{0} · {1} players per side</value></data>
++  <data name="MyTeams_MemberCount" xml:space="preserve"><value>Squad: {0}</value></data>
++  <data name="MyTeams_NewTitle" xml:space="preserve"><value>New team</value></data>
++  <data name="MyTeams_EditTitle" xml:space="preserve"><value>Edit team</value></data>
++  <data name="MyTeams_Name" xml:space="preserve"><value>Team name</value></data>
++  <data name="MyTeams_NameRequired" xml:space="preserve"><value>Enter the team name.</value></data>
++  <data name="MyTeams_SameName" xml:space="preserve"><value>Another active team already has this name. You can keep it.</value></data>
++  <data name="MyTeams_Sport" xml:space="preserve"><value>Sport</value></data>
++  <data name="MyTeams_Format" xml:space="preserve"><value>Players per side (usual format)</value></data>
++  <data name="MyTeams_FormatInvalid" xml:space="preserve"><value>The format goes from {0} to {1} players per side.</value></data>
++  <data name="MyTeams_Color" xml:space="preserve"><value>Colour ({0})</value></data>
++  <data name="MyTeams_Create" xml:space="preserve"><value>Create the team</value></data>
++  <data name="MyTeams_SaveFailed" xml:space="preserve"><value>The team could not be saved. Try again.</value></data>
++  <data name="MyTeams_NotFound" xml:space="preserve"><value>This team cannot be found.</value></data>
++  <data name="MyTeams_Edit" xml:space="preserve"><value>Edit</value></data>
++  <data name="MyTeams_MakeMain" xml:space="preserve"><value>Make main team</value></data>
++  <data name="MyTeams_Archive" xml:space="preserve"><value>Archive</value></data>
++  <data name="MyTeams_Restore" xml:space="preserve"><value>Restore</value></data>
++  <data name="MyTeams_Delete" xml:space="preserve"><value>Delete</value></data>
++  <data name="MyTeams_ConfirmDelete" xml:space="preserve"><value>Confirm deletion</value></data>
++  <data name="MyTeams_DeleteBlocked" xml:space="preserve"><value>This team has matches: archive it instead of deleting it.</value></data>
++  <data name="MyTeams_ActionFailed" xml:space="preserve"><value>The action did not go through. Try again.</value></data>
++  <data name="MyTeams_Roster" xml:space="preserve"><value>Squad</value></data>
++  <data name="MyTeams_RosterEmpty" xml:space="preserve"><value>No player in the squad.</value></data>
++  <data name="MyTeams_EditRoster" xml:space="preserve"><value>Choose the squad</value></data>
++  <data name="MyTeams_RosterSearch" xml:space="preserve"><value>Search the directory</value></data>
++  <data name="MyTeams_RosterSave" xml:space="preserve"><value>Save the squad</value></data>
++  <data name="MyTeams_RosterSaved" xml:space="preserve"><value>Squad saved.</value></data>
++  <data name="MyTeams_RosterCount" xml:space="preserve"><value>{0} players in the squad</value></data>
++  <data name="MyTeams_NewPlayer" xml:space="preserve"><value>New player (added to the directory and to the team)</value></data>
++  <data name="MyTeams_AddPlayer" xml:space="preserve"><value>Add</value></data>
++  <data name="MyTeams_Matches" xml:space="preserve"><value>Matches</value></data>
++  <data name="MyTeams_NoMatches" xml:space="preserve"><value>No match for this team.</value></data>
++  <data name="MyTeams_Back" xml:space="preserve"><value>My teams</value></data>
++  <data name="Match_Team" xml:space="preserve"><value>My team</value></data>
++  <data name="Match_NoTeam" xml:space="preserve"><value>No team</value></data>
++  <data name="Backup_SectionTeams" xml:space="preserve"><value>my teams</value></data>
++  <data name="Backup_SectionTeamMembers" xml:space="preserve"><value>squads</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index 42ba1ea..96c7393 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -682,4 +682,53 @@
+   <data name="Profile_Visibility_Teams" xml:space="preserve"><value>Visible par mes équipes</value></data>
+   <data name="Profile_Visibility_Public" xml:space="preserve"><value>Public</value></data>
+   <data name="Profile_VisibilityHint" xml:space="preserve"><value>Pour l'instant, personne d'autre ne voit ton profil. Ce choix s'appliquera quand le partage arrivera.</value></data>
++  <data name="MyTeams_Title" xml:space="preserve"><value>Mes équipes</value></data>
++  <data name="MyTeams_MoreHint" xml:space="preserve"><value>Crée tes équipes et retrouve le même groupe d'un match à l'autre.</value></data>
++  <data name="MyTeams_Open" xml:space="preserve"><value>Ouvrir mes équipes</value></data>
++  <data name="MyTeams_Empty" xml:space="preserve"><value>Tu n'as pas encore d'équipe. Crée-en une pour retrouver le même groupe d'un match à l'autre.</value></data>
++  <data name="MyTeams_Add" xml:space="preserve"><value>Créer une équipe</value></data>
++  <data name="MyTeams_Active" xml:space="preserve"><value>Actives ({0})</value></data>
++  <data name="MyTeams_Archived" xml:space="preserve"><value>Archivées ({0})</value></data>
++  <data name="MyTeams_Filter" xml:space="preserve"><value>Équipes affichées</value></data>
++  <data name="MyTeams_NoneInList" xml:space="preserve"><value>Aucune équipe dans cette liste.</value></data>
++  <data name="MyTeams_Main" xml:space="preserve"><value>Principale</value></data>
++  <data name="MyTeams_ArchivedBadge" xml:space="preserve"><value>Archivée</value></data>
++  <data name="MyTeams_Summary" xml:space="preserve"><value>{0} · {1} joueurs par équipe</value></data>
++  <data name="MyTeams_MemberCount" xml:space="preserve"><value>Effectif : {0}</value></data>
++  <data name="MyTeams_NewTitle" xml:space="preserve"><value>Nouvelle équipe</value></data>
++  <data name="MyTeams_EditTitle" xml:space="preserve"><value>Modifier l'équipe</value></data>
++  <data name="MyTeams_Name" xml:space="preserve"><value>Nom de l'équipe</value></data>
++  <data name="MyTeams_NameRequired" xml:space="preserve"><value>Indique le nom de l'équipe.</value></data>
++  <data name="MyTeams_SameName" xml:space="preserve"><value>Une autre équipe active porte déjà ce nom. Tu peux le garder.</value></data>
++  <data name="MyTeams_Sport" xml:space="preserve"><value>Sport</value></data>
++  <data name="MyTeams_Format" xml:space="preserve"><value>Joueurs par équipe (format habituel)</value></data>
++  <data name="MyTeams_FormatInvalid" xml:space="preserve"><value>Le format va de {0} à {1} joueurs par équipe.</value></data>
++  <data name="MyTeams_Color" xml:space="preserve"><value>Couleur ({0})</value></data>
++  <data name="MyTeams_Create" xml:space="preserve"><value>Créer l'équipe</value></data>
++  <data name="MyTeams_SaveFailed" xml:space="preserve"><value>L'équipe n'a pas pu être enregistrée. Réessaie.</value></data>
++  <data name="MyTeams_NotFound" xml:space="preserve"><value>Cette équipe est introuvable.</value></data>
++  <data name="MyTeams_Edit" xml:space="preserve"><value>Modifier</value></data>
++  <data name="MyTeams_MakeMain" xml:space="preserve"><value>Définir comme principale</value></data>
++  <data name="MyTeams_Archive" xml:space="preserve"><value>Archiver</value></data>
++  <data name="MyTeams_Restore" xml:space="preserve"><value>Restaurer</value></data>
++  <data name="MyTeams_Delete" xml:space="preserve"><value>Supprimer</value></data>
++  <data name="MyTeams_ConfirmDelete" xml:space="preserve"><value>Confirmer la suppression</value></data>
++  <data name="MyTeams_DeleteBlocked" xml:space="preserve"><value>Cette équipe a des matchs : archive-la plutôt que de la supprimer.</value></data>
++  <data name="MyTeams_ActionFailed" xml:space="preserve"><value>L'action n'a pas abouti. Réessaie.</value></data>
++  <data name="MyTeams_Roster" xml:space="preserve"><value>Effectif</value></data>
++  <data name="MyTeams_RosterEmpty" xml:space="preserve"><value>Aucun joueur dans l'effectif.</value></data>
++  <data name="MyTeams_EditRoster" xml:space="preserve"><value>Choisir l'effectif</value></data>
++  <data name="MyTeams_RosterSearch" xml:space="preserve"><value>Rechercher dans le répertoire</value></data>
++  <data name="MyTeams_RosterSave" xml:space="preserve"><value>Enregistrer l'effectif</value></data>
++  <data name="MyTeams_RosterSaved" xml:space="preserve"><value>Effectif enregistré.</value></data>
++  <data name="MyTeams_RosterCount" xml:space="preserve"><value>{0} joueurs dans l'effectif</value></data>
++  <data name="MyTeams_NewPlayer" xml:space="preserve"><value>Nouveau joueur (ajouté au répertoire et à l'équipe)</value></data>
++  <data name="MyTeams_AddPlayer" xml:space="preserve"><value>Ajouter</value></data>
++  <data name="MyTeams_Matches" xml:space="preserve"><value>Matchs</value></data>
++  <data name="MyTeams_NoMatches" xml:space="preserve"><value>Aucun match pour cette équipe.</value></data>
++  <data name="MyTeams_Back" xml:space="preserve"><value>Mes équipes</value></data>
++  <data name="Match_Team" xml:space="preserve"><value>Mon équipe</value></data>
++  <data name="Match_NoTeam" xml:space="preserve"><value>Aucune équipe</value></data>
++  <data name="Backup_SectionTeams" xml:space="preserve"><value>mes équipes</value></data>
++  <data name="Backup_SectionTeamMembers" xml:space="preserve"><value>effectifs</value></data>
+ </root>
+diff --git a/src/AlFariq.Web/Program.cs b/src/AlFariq.Web/Program.cs
+index a883c8c..5402d07 100644
+--- a/src/AlFariq.Web/Program.cs
++++ b/src/AlFariq.Web/Program.cs
+@@ -37,6 +37,8 @@ builder.Services
+     .AddLocalRepository<MatchParticipant>(LocalSchema.MatchParticipantsStore)
+     .AddLocalRepository<MatchSide>(LocalSchema.MatchSidesStore)
+     .AddLocalRepository<MatchEvent>(LocalSchema.MatchEventsStore)
++    .AddLocalRepository<Team>(LocalSchema.TeamsStore)
++    .AddLocalRepository<TeamMember>(LocalSchema.TeamMembersStore)
+     .AddAlFariqUi();
+ 
+ var host = builder.Build();
+diff --git a/tests/AlFariq.Client.Core.Tests/MatchTestHost.cs b/tests/AlFariq.Client.Core.Tests/MatchTestHost.cs
+index f4f880d..deee776 100644
+--- a/tests/AlFariq.Client.Core.Tests/MatchTestHost.cs
++++ b/tests/AlFariq.Client.Core.Tests/MatchTestHost.cs
+@@ -21,6 +21,8 @@ internal static class MatchTestHost
+         services.AddLocalRepository<MatchParticipant>(LocalSchema.MatchParticipantsStore);
+         services.AddLocalRepository<MatchSide>(LocalSchema.MatchSidesStore);
+         services.AddLocalRepository<MatchEvent>(LocalSchema.MatchEventsStore);
++        services.AddLocalRepository<Team>(LocalSchema.TeamsStore);
++        services.AddLocalRepository<TeamMember>(LocalSchema.TeamMembersStore);
+         return services.BuildServiceProvider();
+     }
+ }
+diff --git a/tests/AlFariq.Client.Core.Tests/ProfileMergerTests.cs b/tests/AlFariq.Client.Core.Tests/ProfileMergerTests.cs
+index 74f60df..1d5d4d4 100644
+--- a/tests/AlFariq.Client.Core.Tests/ProfileMergerTests.cs
++++ b/tests/AlFariq.Client.Core.Tests/ProfileMergerTests.cs
+@@ -24,6 +24,7 @@ public sealed class ProfileMergerTests
+         services.AddLocalRepository<Player>(LocalSchema.PlayersStore);
+         services.AddLocalRepository<MatchParticipant>(LocalSchema.MatchParticipantsStore);
+         services.AddLocalRepository<MatchEvent>(LocalSchema.MatchEventsStore);
++        services.AddLocalRepository<TeamMember>(LocalSchema.TeamMembersStore);
+         _app = services.BuildServiceProvider();
+     }
+ 
+@@ -105,6 +106,28 @@ public sealed class ProfileMergerTests
+         entry.Side.Should().Be(TeamSide.B);
+     }
+ 
++    [Fact]
++    public async Task The_squad_membership_of_the_duplicate_player_moves_to_the_kept_one()
++    {
++        // Arrange
++        var (_, me) = await DeviceAsync("Sami", ProfileVisibility.Private);
++        var (_, duplicate) = await DeviceAsync("Sami", ProfileVisibility.Private);
++        var teamId = _fixture.Create<Guid>();
++        var otherTeamId = _fixture.Create<Guid>();
++        await Repository<TeamMember>().AddAsync(new TeamMember { TeamId = teamId, PlayerId = me.Id });
++        await Repository<TeamMember>().AddAsync(new TeamMember { TeamId = teamId, PlayerId = duplicate.Id });
++        await Repository<TeamMember>().AddAsync(new TeamMember { TeamId = otherTeamId, PlayerId = duplicate.Id });
++
++        // Act
++        await MergeAsync();
++
++        // Assert
++        var members = await Repository<TeamMember>().ListAsync();
++        members.Should().HaveCount(2);
++        members.Select(member => member.PlayerId).Distinct().Should().ContainSingle().Which.Should().Be(me.Id);
++        members.Select(member => member.TeamId).Should().BeEquivalentTo([teamId, otherTeamId]);
++    }
++
+     [Fact]
+     public async Task With_a_single_profile_nothing_changes()
+     {
+diff --git a/tests/AlFariq.Client.Core.Tests/TeamBackupTests.cs b/tests/AlFariq.Client.Core.Tests/TeamBackupTests.cs
+new file mode 100644
+index 0000000..46593ca
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/TeamBackupTests.cs
+@@ -0,0 +1,102 @@
++using System.Text.Json.Nodes;
++using AlFariq.Application;
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>US-034 : la sauvegarde (format 3) et la fusion contiennent les équipes.</summary>
++public sealed class TeamBackupTests
++{
++    private static readonly DateTimeOffset Day = new(2026, 12, 2, 10, 0, 0, TimeSpan.Zero);
++
++    private readonly Fixture _fixture = new();
++
++    private Team NewTeam(DateTimeOffset? updatedAt = null, string? name = null) => new()
++    {
++        Name = name ?? _fixture.Create<string>()[..8],
++        PlayersPerSide = 5,
++        CreatedAt = Day,
++        UpdatedAt = updatedAt ?? Day,
++    };
++
++    private DataSnapshot WithTeam(Team team) => DataSnapshot.Empty with
++    {
++        Teams = [team],
++        Members = [new TeamMember { TeamId = team.Id, PlayerId = _fixture.Create<Guid>(), CreatedAt = Day, UpdatedAt = Day }],
++    };
++
++    [Fact]
++    public void Teams_and_squads_survive_a_backup_and_restore()
++    {
++        // Arrange
++        var data = WithTeam(NewTeam());
++
++        // Act
++        var read = BackupCodec.Read(BackupCodec.Write(data, Day, "0.31.0"));
++
++        // Assert
++        read.Error.Should().BeNull();
++        read.Content!.Data.Teams.Should().ContainSingle().Which.Id.Should().Be(data.Teams[0].Id);
++        read.Content.Data.Members.Should().ContainSingle().Which.PlayerId.Should().Be(data.Members[0].PlayerId);
++        BackupCodec.FormatVersion.Should().Be(3);
++    }
++
++    [Theory]
++    [InlineData(1)]
++    [InlineData(2)]
++    public void A_file_from_an_older_version_without_teams_is_still_importable(int version)
++    {
++        // Arrange
++        var json = JsonNode.Parse(BackupCodec.Write(WithTeam(NewTeam()), Day, "0.30.0"))!;
++        json["formatVersion"] = version;
++        json["data"]!.AsObject().Remove("teams");
++        json["data"]!.AsObject().Remove("members");
++
++        // Act
++        var read = BackupCodec.Read(json.ToJsonString());
++
++        // Assert
++        read.Error.Should().BeNull();
++        read.Content!.Data.Teams.Should().BeEmpty();
++        read.Content.Data.Members.Should().BeEmpty();
++    }
++
++    [Fact]
++    public void A_version_3_file_without_its_teams_is_corrupted()
++    {
++        // Arrange
++        var json = JsonNode.Parse(BackupCodec.Write(WithTeam(NewTeam()), Day, "0.31.0"))!;
++        json["data"]!.AsObject().Remove("teams");
++
++        // Act
++        var read = BackupCodec.Read(json.ToJsonString());
++
++        // Assert
++        read.Error.Should().Be(BackupError.Corrupted);
++        read.Section.Should().Be(BackupSection.Teams);
++    }
++
++    [Fact]
++    public void A_merge_keeps_the_most_recent_version_of_a_team_and_adds_the_new_ones()
++    {
++        // Arrange
++        var device = NewTeam(Day, "Ancien nom");
++        var renamed = new Team
++        {
++            Name = "Nouveau nom", PlayersPerSide = 5, CreatedAt = Day, UpdatedAt = Day.AddHours(1),
++        };
++        typeof(Entity).GetProperty(nameof(Entity.Id))!.SetValue(renamed, device.Id);
++        var added = NewTeam();
++
++        // Act
++        var merged = DataMerge.Merge(
++            DataSnapshot.Empty with { Teams = [device] },
++            DataSnapshot.Empty with { Teams = [renamed, added] });
++
++        // Assert
++        merged.Data.Teams.Should().HaveCount(2);
++        merged.Data.Teams.Single(team => team.Id == device.Id).Name.Should().Be("Nouveau nom");
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/TeamServiceTests.cs b/tests/AlFariq.Client.Core.Tests/TeamServiceTests.cs
+new file mode 100644
+index 0000000..240a50a
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/TeamServiceTests.cs
+@@ -0,0 +1,209 @@
++using AlFariq.Application;
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++using Microsoft.Extensions.DependencyInjection;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>US-034 : mes équipes et leur effectif.</summary>
++public sealed class TeamServiceTests : IDisposable
++{
++    private static readonly MatchInput Evening = new(new DateOnly(2026, 12, 2), new TimeOnly(20, 0), 5);
++
++    private readonly Fixture _fixture = new();
++    private readonly ServiceProvider _app = MatchTestHost.Create(new FakeClock());
++
++    private TeamService Teams => _app.GetRequiredService<TeamService>();
++
++    private PlayerService Players => _app.GetRequiredService<PlayerService>();
++
++    private TeamInput NewTeam(string? name = null, string color = "green") =>
++        new(name ?? _fixture.Create<string>()[..8], SportCatalog.FootballCode, color, 5);
++
++    public void Dispose() => _app.Dispose();
++
++    [Fact]
++    public async Task The_first_team_is_the_main_one_and_the_next_ones_are_not()
++    {
++        // Arrange
++        var first = await Teams.CreateAsync(NewTeam());
++
++        // Act
++        var second = await Teams.CreateAsync(NewTeam());
++
++        // Assert
++        first.IsMain.Should().BeTrue();
++        second.IsMain.Should().BeFalse();
++    }
++
++    [Fact]
++    public async Task A_name_already_taken_by_an_active_team_only_warns()
++    {
++        // Arrange
++        var name = _fixture.Create<string>()[..8];
++        await Teams.CreateAsync(NewTeam(name));
++        var teams = await Teams.ListAsync();
++
++        // Act
++        var twin = await Teams.CreateAsync(NewTeam("  " + name.ToUpperInvariant() + " "));
++
++        // Assert
++        TeamService.HasSameName(teams, name).Should().BeTrue();
++        TeamService.HasSameName(teams, name, exceptId: teams[0].Id).Should().BeFalse();
++        twin.Name.Should().Be(name.ToUpperInvariant());
++    }
++
++    [Fact]
++    public async Task Choosing_a_main_team_removes_the_flag_from_the_previous_one()
++    {
++        // Arrange
++        var first = await Teams.CreateAsync(NewTeam());
++        var second = await Teams.CreateAsync(NewTeam());
++
++        // Act
++        await Teams.SetMainAsync(second.Id);
++
++        // Assert
++        var teams = await Teams.ListAsync();
++        teams.Should().ContainSingle(team => team.IsMain).Which.Id.Should().Be(second.Id);
++        teams[0].Id.Should().Be(second.Id);
++        (await Teams.FindAsync(first.Id))!.IsMain.Should().BeFalse();
++    }
++
++    [Fact]
++    public async Task An_archived_team_is_not_main_cannot_become_main_and_is_not_offered()
++    {
++        // Arrange
++        var team = await Teams.CreateAsync(NewTeam());
++
++        // Act
++        var archived = await Teams.ArchiveAsync(team.Id);
++        Func<Task> makeMain = () => Teams.SetMainAsync(team.Id);
++
++        // Assert
++        archived.IsArchived.Should().BeTrue();
++        archived.IsMain.Should().BeFalse();
++        await makeMain.Should().ThrowAsync<InvalidOperationException>();
++        (await Teams.ListSelectableAsync()).Should().BeEmpty();
++        (await Teams.ListAsync()).Should().ContainSingle();
++    }
++
++    [Fact]
++    public async Task The_squad_follows_the_chosen_players_and_removing_one_keeps_him_in_the_directory()
++    {
++        // Arrange
++        var team = await Teams.CreateAsync(NewTeam());
++        var ali = await Players.AddAsync(new PlayerInput("Ali"));
++        var karim = await Players.AddAsync(new PlayerInput("Karim"));
++        await Teams.SetMembersAsync(team.Id, [ali.Id, karim.Id]);
++
++        // Act
++        await Teams.SetMembersAsync(team.Id, [karim.Id, karim.Id, _fixture.Create<Guid>()]);
++
++        // Assert
++        var detail = (await Teams.GetDetailAsync(team.Id))!;
++        detail.Members.Select(player => player.Name).Should().Equal("Karim");
++        (await Players.ListAsync()).Should().HaveCount(2);
++    }
++
++    [Fact]
++    public async Task A_player_can_be_in_several_teams()
++    {
++        // Arrange
++        var first = await Teams.CreateAsync(NewTeam());
++        var second = await Teams.CreateAsync(NewTeam());
++        var ali = await Players.AddAsync(new PlayerInput("Ali"));
++
++        // Act
++        await Teams.SetMembersAsync(first.Id, [ali.Id]);
++        await Teams.SetMembersAsync(second.Id, [ali.Id]);
++
++        // Assert
++        var counts = await Teams.CountMembersAsync();
++        counts[first.Id].Should().Be(1);
++        counts[second.Id].Should().Be(1);
++    }
++
++    [Fact]
++    public async Task A_new_player_joins_the_directory_and_the_squad()
++    {
++        // Arrange
++        var team = await Teams.CreateAsync(NewTeam());
++
++        // Act
++        var added = await Teams.AddNewPlayerAsync(team.Id, new PlayerInput("Sami"));
++
++        // Assert
++        (await Teams.GetDetailAsync(team.Id))!.Members.Should().ContainSingle().Which.Id.Should().Be(added.Id);
++        (await Players.FindAsync(added.Id)).Should().NotBeNull();
++    }
++
++    [Fact]
++    public async Task A_team_with_a_match_cannot_be_deleted_but_one_without_can()
++    {
++        // Arrange
++        var used = await Teams.CreateAsync(NewTeam());
++        var unused = await Teams.CreateAsync(NewTeam());
++        var ali = await Players.AddAsync(new PlayerInput("Ali"));
++        await Teams.SetMembersAsync(unused.Id, [ali.Id]);
++        await _app.GetRequiredService<MatchService>().CreateAsync(Evening with { TeamId = used.Id });
++
++        // Act
++        Func<Task> deleteUsed = () => Teams.DeleteAsync(used.Id);
++        var deleted = await Teams.DeleteAsync(unused.Id);
++
++        // Assert
++        await deleteUsed.Should().ThrowAsync<InvalidOperationException>();
++        deleted.Should().BeTrue();
++        (await Teams.ListAsync()).Should().ContainSingle().Which.Id.Should().Be(used.Id);
++        (await Players.ListAsync()).Should().ContainSingle();
++    }
++
++    [Fact]
++    public async Task A_match_keeps_the_name_and_colour_of_the_team_as_they_were()
++    {
++        // Arrange
++        var team = await Teams.CreateAsync(NewTeam("Les Aigles", "red"));
++        var matches = _app.GetRequiredService<MatchService>();
++        var match = await matches.CreateAsync(Evening with { TeamId = team.Id });
++        await Teams.ApplyToMatchAsync(match.Id, team.Id);
++
++        // Act
++        await Teams.UpdateAsync(team.Id, NewTeam("Les Faucons", "black"));
++
++        // Assert
++        var lineup = (await _app.GetRequiredService<LineupService>().GetAsync(match.Id))!;
++        lineup.TeamA.Name.Should().Be("Les Aigles");
++        lineup.TeamA.ColorCode.Should().Be("red");
++        (await matches.FindAsync(match.Id))!.TeamId.Should().Be(team.Id);
++    }
++
++    [Theory]
++    [InlineData("", "green", 5)]
++    [InlineData("Les Aigles", "pink", 5)]
++    [InlineData("Les Aigles", "green", 0)]
++    public async Task An_invalid_team_is_refused(string name, string color, int format)
++    {
++        // Act
++        Func<Task> create = () => Teams.CreateAsync(new TeamInput(name, SportCatalog.FootballCode, color, format));
++
++        // Assert
++        await create.Should().ThrowAsync<ArgumentException>();
++    }
++
++    [Fact]
++    public async Task Duplicating_a_match_keeps_its_team()
++    {
++        // Arrange
++        var team = await Teams.CreateAsync(NewTeam());
++        var matches = _app.GetRequiredService<MatchService>();
++        var source = await matches.CreateAsync(Evening with { TeamId = team.Id });
++
++        // Act
++        var input = await matches.GetDuplicateInputAsync(source.Id);
++
++        // Assert
++        input!.TeamId.Should().Be(team.Id);
++    }
++}

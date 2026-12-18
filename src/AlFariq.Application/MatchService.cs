@@ -11,7 +11,8 @@ public sealed record MatchInput(
     int DurationMinutes = Match.DefaultDurationMinutes,
     string? Location = null,
     string? Notes = null,
-    MatchMode Mode = MatchMode.TwoTeams);
+    MatchMode Mode = MatchMode.TwoTeams,
+    Guid? TeamId = null);
 
 /// <summary>Création, modification, duplication, suppression (US-006) et annulation (US-012) des matchs.</summary>
 public sealed class MatchService
@@ -162,7 +163,8 @@ public sealed class MatchService
             match.DurationMinutes,
             match.Location,
             match.Notes,
-            match.Mode);
+            match.Mode,
+            match.TeamId);
     }
 
     private async Task CopyPlayersAsync(Guid sourceId, Guid targetId, CancellationToken cancellationToken)
@@ -215,6 +217,7 @@ public sealed class MatchService
         match.DurationMinutes = input.DurationMinutes;
         match.Location = location;
         match.Notes = notes;
+        match.TeamId = input.TeamId == Guid.Empty ? null : input.TeamId;
         match.Mode = Enum.IsDefined(input.Mode)
             ? input.Mode
             : throw new ArgumentException("Mode de match inconnu.", nameof(input));

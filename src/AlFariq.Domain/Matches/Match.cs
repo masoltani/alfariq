@@ -41,6 +41,12 @@ public sealed class Match : Entity
 
     public string? Location { get; set; }
 
+    /// <summary>
+    /// Mon équipe (US-034) ; null pour un match sans équipe. Le nom et la couleur du côté A sont ceux du moment du
+    /// match (<see cref="MatchSide"/>), pas ceux de l'équipe aujourd'hui.
+    /// </summary>
+    public Guid? TeamId { get; set; }
+
     public string? Notes { get; set; }
 
     public MatchStatus Status { get; set; } = MatchStatus.Planned;

@@ -21,6 +21,8 @@ internal static class MatchTestHost
         services.AddLocalRepository<MatchParticipant>(LocalSchema.MatchParticipantsStore);
         services.AddLocalRepository<MatchSide>(LocalSchema.MatchSidesStore);
         services.AddLocalRepository<MatchEvent>(LocalSchema.MatchEventsStore);
+        services.AddLocalRepository<Team>(LocalSchema.TeamsStore);
+        services.AddLocalRepository<TeamMember>(LocalSchema.TeamMembersStore);
         return services.BuildServiceProvider();
     }
 }

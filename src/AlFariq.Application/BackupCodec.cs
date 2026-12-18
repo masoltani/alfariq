@@ -25,6 +25,8 @@ public enum BackupSection
     Participants,
     Sides,
     Events,
+    Teams,
+    TeamMembers,
 }
 
 /// <summary>Le contenu d'une sauvegarde lue et vérifiée.</summary>
@@ -48,8 +50,10 @@ public sealed record BackupReadResult(
 /// </remarks>
 public static class BackupCodec
 {
-    /// <summary>Version 2 (US-019) : cartons, buts contre son camp et minutes. La version 1 reste lisible.</summary>
-    public const int FormatVersion = 2;
+    /// <summary>
+    /// Version 3 (US-034) : mes équipes et leurs effectifs. Les versions 1 et 2, sans équipes, restent lisibles.
+    /// </summary>
+    public const int FormatVersion = 3;
 
     public const int MaxFileBytes = 50 * 1024 * 1024;
 
@@ -119,7 +123,15 @@ public static class BackupCodec
                     Items<MatchParticipant>(
                         data, BackupSection.Participants, "participants", IsValid, "matchId", "playerId"),
                     Items<MatchSide>(data, BackupSection.Sides, "sides", IsValid, "matchId", "side"),
-                    Items<MatchEvent>(data, BackupSection.Events, "events", IsValid, "matchId", "playerId", "type"));
+                    Items<MatchEvent>(data, BackupSection.Events, "events", IsValid, "matchId", "playerId", "type"),
+                    format < 3
+                        ? []
+                        : Items<Team>(
+                            data, BackupSection.Teams, "teams", IsValid,
+                            "name", "sportCode", "colorCode", "playersPerSide"),
+                    format < 3
+                        ? []
+                        : Items<TeamMember>(data, BackupSection.TeamMembers, "members", IsValid, "teamId", "playerId"));
 
                 return new BackupReadResult(new BackupContent(snapshot, exportedAt));
             }
@@ -189,6 +201,14 @@ public static class BackupCodec
     private static bool IsValid(Player player) =>
         !string.IsNullOrWhiteSpace(player.Name)
         && player.Level is null or (>= Player.MinLevel and <= Player.MaxLevel);
+
+    private static bool IsValid(Team team) =>
+        !string.IsNullOrWhiteSpace(team.Name)
+        && team.SportCode is not null
+        && team.ColorCode is not null
+        && team.PlayersPerSide is >= Match.MinPlayersPerSide and <= Match.MaxPlayersPerSide;
+
+    private static bool IsValid(TeamMember member) => member.TeamId != Guid.Empty && member.PlayerId != Guid.Empty;
 
     private static bool IsValid(Match match) =>
         match.SportCode is not null

@@ -682,4 +682,53 @@
   <data name="Profile_Visibility_Teams" xml:space="preserve"><value>Visible par mes équipes</value></data>
   <data name="Profile_Visibility_Public" xml:space="preserve"><value>Public</value></data>
   <data name="Profile_VisibilityHint" xml:space="preserve"><value>Pour l'instant, personne d'autre ne voit ton profil. Ce choix s'appliquera quand le partage arrivera.</value></data>
+  <data name="MyTeams_Title" xml:space="preserve"><value>Mes équipes</value></data>
+  <data name="MyTeams_MoreHint" xml:space="preserve"><value>Crée tes équipes et retrouve le même groupe d'un match à l'autre.</value></data>
+  <data name="MyTeams_Open" xml:space="preserve"><value>Ouvrir mes équipes</value></data>
+  <data name="MyTeams_Empty" xml:space="preserve"><value>Tu n'as pas encore d'équipe. Crée-en une pour retrouver le même groupe d'un match à l'autre.</value></data>
+  <data name="MyTeams_Add" xml:space="preserve"><value>Créer une équipe</value></data>
+  <data name="MyTeams_Active" xml:space="preserve"><value>Actives ({0})</value></data>
+  <data name="MyTeams_Archived" xml:space="preserve"><value>Archivées ({0})</value></data>
+  <data name="MyTeams_Filter" xml:space="preserve"><value>Équipes affichées</value></data>
+  <data name="MyTeams_NoneInList" xml:space="preserve"><value>Aucune équipe dans cette liste.</value></data>
+  <data name="MyTeams_Main" xml:space="preserve"><value>Principale</value></data>
+  <data name="MyTeams_ArchivedBadge" xml:space="preserve"><value>Archivée</value></data>
+  <data name="MyTeams_Summary" xml:space="preserve"><value>{0} · {1} joueurs par équipe</value></data>
+  <data name="MyTeams_MemberCount" xml:space="preserve"><value>Effectif : {0}</value></data>
+  <data name="MyTeams_NewTitle" xml:space="preserve"><value>Nouvelle équipe</value></data>
+  <data name="MyTeams_EditTitle" xml:space="preserve"><value>Modifier l'équipe</value></data>
+  <data name="MyTeams_Name" xml:space="preserve"><value>Nom de l'équipe</value></data>
+  <data name="MyTeams_NameRequired" xml:space="preserve"><value>Indique le nom de l'équipe.</value></data>
+  <data name="MyTeams_SameName" xml:space="preserve"><value>Une autre équipe active porte déjà ce nom. Tu peux le garder.</value></data>
+  <data name="MyTeams_Sport" xml:space="preserve"><value>Sport</value></data>
+  <data name="MyTeams_Format" xml:space="preserve"><value>Joueurs par équipe (format habituel)</value></data>
+  <data name="MyTeams_FormatInvalid" xml:space="preserve"><value>Le format va de {0} à {1} joueurs par équipe.</value></data>
+  <data name="MyTeams_Color" xml:space="preserve"><value>Couleur ({0})</value></data>
+  <data name="MyTeams_Create" xml:space="preserve"><value>Créer l'équipe</value></data>
+  <data name="MyTeams_SaveFailed" xml:space="preserve"><value>L'équipe n'a pas pu être enregistrée. Réessaie.</value></data>
+  <data name="MyTeams_NotFound" xml:space="preserve"><value>Cette équipe est introuvable.</value></data>
+  <data name="MyTeams_Edit" xml:space="preserve"><value>Modifier</value></data>
+  <data name="MyTeams_MakeMain" xml:space="preserve"><value>Définir comme principale</value></data>
+  <data name="MyTeams_Archive" xml:space="preserve"><value>Archiver</value></data>
+  <data name="MyTeams_Restore" xml:space="preserve"><value>Restaurer</value></data>
+  <data name="MyTeams_Delete" xml:space="preserve"><value>Supprimer</value></data>
+  <data name="MyTeams_ConfirmDelete" xml:space="preserve"><value>Confirmer la suppression</value></data>
+  <data name="MyTeams_DeleteBlocked" xml:space="preserve"><value>Cette équipe a des matchs : archive-la plutôt que de la supprimer.</value></data>
+  <data name="MyTeams_ActionFailed" xml:space="preserve"><value>L'action n'a pas abouti. Réessaie.</value></data>
+  <data name="MyTeams_Roster" xml:space="preserve"><value>Effectif</value></data>
+  <data name="MyTeams_RosterEmpty" xml:space="preserve"><value>Aucun joueur dans l'effectif.</value></data>
+  <data name="MyTeams_EditRoster" xml:space="preserve"><value>Choisir l'effectif</value></data>
+  <data name="MyTeams_RosterSearch" xml:space="preserve"><value>Rechercher dans le répertoire</value></data>
+  <data name="MyTeams_RosterSave" xml:space="preserve"><value>Enregistrer l'effectif</value></data>
+  <data name="MyTeams_RosterSaved" xml:space="preserve"><value>Effectif enregistré.</value></data>
+  <data name="MyTeams_RosterCount" xml:space="preserve"><value>{0} joueurs dans l'effectif</value></data>
+  <data name="MyTeams_NewPlayer" xml:space="preserve"><value>Nouveau joueur (ajouté au répertoire et à l'équipe)</value></data>
+  <data name="MyTeams_AddPlayer" xml:space="preserve"><value>Ajouter</value></data>
+  <data name="MyTeams_Matches" xml:space="preserve"><value>Matchs</value></data>
+  <data name="MyTeams_NoMatches" xml:space="preserve"><value>Aucun match pour cette équipe.</value></data>
+  <data name="MyTeams_Back" xml:space="preserve"><value>Mes équipes</value></data>
+  <data name="Match_Team" xml:space="preserve"><value>Mon équipe</value></data>
+  <data name="Match_NoTeam" xml:space="preserve"><value>Aucune équipe</value></data>
+  <data name="Backup_SectionTeams" xml:space="preserve"><value>mes équipes</value></data>
+  <data name="Backup_SectionTeamMembers" xml:space="preserve"><value>effectifs</value></data>
 </root>

@@ -1,0 +1,212 @@
+@page "/equipes/nouvelle"
+@page "/equipes/{Id:guid}/modifier"
+@using System.Globalization
+@using AlFariq.Application
+@inject IStringLocalizer<Strings> L
+@inject TeamService Service
+@inject ProfileService Profiles
+@inject IStoragePersistence StoragePersistence
+@inject NavigationManager Navigation
+
+<PageTitle>@Title · @L["App_Name"]</PageTitle>
+
+<section class="page">
+    <h1>@Title</h1>
+
+    @if (_loadFailed)
+    {
+        <div class="card" role="alert">
+            <p>@L["Storage_Unavailable"]</p>
+        </div>
+    }
+    else if (_notFound)
+    {
+        <div class="card card--empty">
+            <p>@L["MyTeams_NotFound"]</p>
+        </div>
+    }
+    else if (_loaded)
+    {
+        <form class="card" novalidate @onsubmit="SaveAsync" @onsubmit:preventDefault>
+            <div class="field">
+                <label for="team-name">@L["MyTeams_Name"]</label>
+                <input id="team-name" type="text" dir="auto" autocomplete="off" enterkeyhint="done"
+                       maxlength="@Team.MaxNameLength" aria-required="true"
+                       aria-invalid="@(_nameMissing ? "true" : "false")"
+                       @bind="_name" @bind:event="oninput" />
+                @if (_nameMissing)
+                {
+                    <p class="field__error" role="alert">@L["MyTeams_NameRequired"]</p>
+                }
+                else if (TeamService.HasSameName(_others, _name))
+                {
+                    <p class="field__warning" role="status">@L["MyTeams_SameName"]</p>
+                }
+            </div>
+
+            <div class="field">
+                <label for="team-sport">@L["MyTeams_Sport"]</label>
+                <select id="team-sport" @bind="_sportCode" @bind:after="ApplySportFormat">
+                    @foreach (var sport in SportCatalog.All)
+                    {
+                        <option @key="sport.Code" value="@sport.Code">@L[SportLabels.SportKey(sport.Code)]</option>
+                    }
+                </select>
+            </div>
+
+            <div class="field">
+                <label for="team-format">@L["MyTeams_Format"]</label>
+                <div class="chips">
+                    @foreach (var format in CurrentSport.Formats)
+                    {
+                        var value = format.ToString(CultureInfo.InvariantCulture);
+                        <button @key="format" type="button" class="chip"
+                                aria-pressed="@(_playersPerSide == value ? "true" : "false")"
+                                @onclick="() => _playersPerSide = value">
+                            @L["Home_MatchFormat", format]
+                        </button>
+                    }
+                </div>
+                <input id="team-format" type="number" inputmode="numeric" aria-required="true"
+                       min="@Match.MinPlayersPerSide" max="@Match.MaxPlayersPerSide"
+                       aria-invalid="@(_formatError ? "true" : "false")"
+                       value="@_playersPerSide" @oninput="e => _playersPerSide = e.Value as string ?? string.Empty" />
+                @if (_formatError)
+                {
+                    <p class="field__error" role="alert">@L["MyTeams_FormatInvalid", Match.MinPlayersPerSide, Match.MaxPlayersPerSide]</p>
+                }
+            </div>
+
+            <fieldset class="swatches">
+                <legend>@L["MyTeams_Color", L[TeamLabels.ColorKey(_color)].Value]</legend>
+                @foreach (var color in TeamColors.All)
+                {
+                    <label @key="color" class="swatch team-color--@color" title="@L[TeamLabels.ColorKey(color)]">
+                        <input type="radio" name="team-color" checked="@(_color == color)" @onchange="() => _color = color" />
+                        <span class="swatch__dot" aria-hidden="true"></span>
+                        <span class="sr-only">@L[TeamLabels.ColorKey(color)]</span>
+                    </label>
+                }
+            </fieldset>
+
+            <div class="actions">
+                <button type="submit" class="button" disabled="@_saving">
+                    @(Id is null ? L["MyTeams_Create"] : L["Profile_Save"])
+                </button>
+            </div>
+
+            @if (_saveFailed)
+            {
+                <p class="field__error" role="alert">@L["MyTeams_SaveFailed"]</p>
+            }
+        </form>
+    }
+
+    <div class="actions">
+        <a class="button button--ghost" href="@(Id is { } id ? $"equipes/{id}" : "equipes")">@L["Match_Cancel"]</a>
+    </div>
+</section>
+
+@code {
+    private string _name = "";
+    private string _sportCode = SportCatalog.FootballCode;
+    private string _playersPerSide = "";
+    private string _color = TeamColors.DefaultFor(TeamSide.A);
+    private IReadOnlyList<Domain.Team> _others = [];
+    private bool _loaded;
+    private bool _loadFailed;
+    private bool _notFound;
+    private bool _saving;
+    private bool _saveFailed;
+    private bool _nameMissing;
+    private bool _formatError;
+
+    /// <summary>Équipe à modifier ; null pour une création.</summary>
+    [Parameter] public Guid? Id { get; set; }
+
+    private string Title => Id is null ? L["MyTeams_NewTitle"] : L["MyTeams_EditTitle"];
+
+    private Sport CurrentSport => SportCatalog.Find(_sportCode) ?? SportCatalog.Default;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _others = await Service.ListAsync();
+            if (Id is { } id)
+            {
+                if (await Service.FindAsync(id) is not { } team)
+                {
+                    _notFound = true;
+                    return;
+                }
+
+                _name = team.Name;
+                _sportCode = team.SportCode;
+                _playersPerSide = team.PlayersPerSide.ToString(CultureInfo.InvariantCulture);
+                _color = team.ColorCode;
+                _others = _others.Where(other => other.Id != id).ToList();
+            }
+            else
+            {
+                // Le sport des paramètres par défaut (profil).
+                var sport = SportCatalog.Find((await Profiles.GetAsync())?.SportCode) ?? SportCatalog.Default;
+                _sportCode = sport.Code;
+                _playersPerSide = sport.DefaultPlayersPerSide.ToString(CultureInfo.InvariantCulture);
+            }
+
+            _loaded = true;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+            _loadFailed = true;
+        }
+    }
+
+    private void ApplySportFormat()
+    {
+        if (!int.TryParse(_playersPerSide, NumberStyles.None, CultureInfo.InvariantCulture, out var format)
+            || !CurrentSport.Formats.Contains(format))
+        {
+            _playersPerSide = CurrentSport.DefaultPlayersPerSide.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving)
+        {
+            return;
+        }
+
+        _saveFailed = false;
+        _nameMissing = string.IsNullOrWhiteSpace(_name);
+        _formatError = !int.TryParse(_playersPerSide, NumberStyles.None, CultureInfo.InvariantCulture, out var format)
+            || format is < Match.MinPlayersPerSide or > Match.MaxPlayersPerSide;
+        if (_nameMissing || _formatError)
+        {
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            var input = new TeamInput(_name, _sportCode, _color, format);
+            var team = Id is { } id ? await Service.UpdateAsync(id, input) : await Service.CreateAsync(input);
+
+            // US-002 : des données viennent d'être saisies, on redemande au navigateur de les conserver.
+            await StoragePersistence.RequestAsync();
+            Navigation.NavigateTo($"equipes/{team.Id}", replace: true);
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+            _saveFailed = true;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

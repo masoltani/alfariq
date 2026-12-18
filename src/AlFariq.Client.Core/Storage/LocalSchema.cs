@@ -46,6 +46,12 @@ public static class LocalSchema
     /// <summary>Buts et passes décisives (US-012).</summary>
     public const string MatchEventsStore = "match_events";
 
+    /// <summary>Mes équipes (US-034).</summary>
+    public const string TeamsStore = "teams";
+
+    /// <summary>Effectifs des équipes : un joueur du répertoire dans une équipe (US-034).</summary>
+    public const string TeamMembersStore = "team_members";
+
     public static IReadOnlyList<SchemaMigration> Migrations { get; } =
     [
         new SchemaMigration(1, [new StoreDefinition(MetaStore)]),
@@ -53,6 +59,7 @@ public static class LocalSchema
         new SchemaMigration(3, [new StoreDefinition(MatchesStore), new StoreDefinition(MatchParticipantsStore)]),
         new SchemaMigration(4, [new StoreDefinition(MatchSidesStore)]),
         new SchemaMigration(5, [new StoreDefinition(MatchEventsStore)]),
+        new SchemaMigration(6, [new StoreDefinition(TeamsStore), new StoreDefinition(TeamMembersStore)]),
     ];
 
     public static int CurrentVersion => Migrations[Migrations.Count - 1].Version;

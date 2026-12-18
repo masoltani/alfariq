@@ -24,6 +24,7 @@ public sealed class ProfileMergerTests
         services.AddLocalRepository<Player>(LocalSchema.PlayersStore);
         services.AddLocalRepository<MatchParticipant>(LocalSchema.MatchParticipantsStore);
         services.AddLocalRepository<MatchEvent>(LocalSchema.MatchEventsStore);
+        services.AddLocalRepository<TeamMember>(LocalSchema.TeamMembersStore);
         _app = services.BuildServiceProvider();
     }
 
@@ -103,6 +104,28 @@ public sealed class ProfileMergerTests
         var entry = (await Repository<MatchParticipant>().ListAsync()).Should().ContainSingle().Subject;
         entry.PlayerId.Should().Be(me.Id);
         entry.Side.Should().Be(TeamSide.B);
+    }
+
+    [Fact]
+    public async Task The_squad_membership_of_the_duplicate_player_moves_to_the_kept_one()
+    {
+        // Arrange
+        var (_, me) = await DeviceAsync("Sami", ProfileVisibility.Private);
+        var (_, duplicate) = await DeviceAsync("Sami", ProfileVisibility.Private);
+        var teamId = _fixture.Create<Guid>();
+        var otherTeamId = _fixture.Create<Guid>();
+        await Repository<TeamMember>().AddAsync(new TeamMember { TeamId = teamId, PlayerId = me.Id });
+        await Repository<TeamMember>().AddAsync(new TeamMember { TeamId = teamId, PlayerId = duplicate.Id });
+        await Repository<TeamMember>().AddAsync(new TeamMember { TeamId = otherTeamId, PlayerId = duplicate.Id });
+
+        // Act
+        await MergeAsync();
+
+        // Assert
+        var members = await Repository<TeamMember>().ListAsync();
+        members.Should().HaveCount(2);
+        members.Select(member => member.PlayerId).Distinct().Should().ContainSingle().Which.Should().Be(me.Id);
+        members.Select(member => member.TeamId).Should().BeEquivalentTo([teamId, otherTeamId]);
     }
 
     [Fact]

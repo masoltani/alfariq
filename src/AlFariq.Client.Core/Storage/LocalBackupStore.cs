@@ -31,7 +31,9 @@ public sealed class LocalBackupStore : IBackupStore
             await ReadAsync<Match>(LocalSchema.MatchesStore),
             await ReadAsync<MatchParticipant>(LocalSchema.MatchParticipantsStore),
             await ReadAsync<MatchSide>(LocalSchema.MatchSidesStore),
-            await ReadAsync<MatchEvent>(LocalSchema.MatchEventsStore));
+            await ReadAsync<MatchEvent>(LocalSchema.MatchEventsStore),
+            await ReadAsync<Team>(LocalSchema.TeamsStore),
+            await ReadAsync<TeamMember>(LocalSchema.TeamMembersStore));
     }
 
     public async Task ReplaceDataAsync(DataSnapshot data, CancellationToken cancellationToken = default)
@@ -47,6 +49,8 @@ public sealed class LocalBackupStore : IBackupStore
             [LocalSchema.MatchParticipantsStore] = Documents(data.Participants),
             [LocalSchema.MatchSidesStore] = Documents(data.Sides),
             [LocalSchema.MatchEventsStore] = Documents(data.Events),
+            [LocalSchema.TeamsStore] = Documents(data.Teams),
+            [LocalSchema.TeamMembersStore] = Documents(data.Members),
         });
 
         // US-022 : les données restaurées ou fusionnées doivent partir vers le compte.

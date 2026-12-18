@@ -17,13 +17,16 @@ public sealed class ProfileMerger : IProfileMerger
     private readonly IRepository<Player> _players;
     private readonly IRepository<MatchParticipant> _participants;
     private readonly IRepository<MatchEvent> _events;
+    private readonly IRepository<TeamMember>? _teamMembers;
 
     public ProfileMerger(
         IRepository<Profile> profiles,
         IRepository<Player> players,
         IRepository<MatchParticipant> participants,
-        IRepository<MatchEvent> events)
+        IRepository<MatchEvent> events,
+        IRepository<TeamMember>? teamMembers = null)
     {
+        _teamMembers = teamMembers;
         _profiles = profiles;
         _players = players;
         _participants = participants;
@@ -98,6 +101,7 @@ public sealed class ProfileMerger : IProfileMerger
         var duplicates = own.Where(p => p.Id != me.Id).Select(p => p.Id).ToHashSet();
         await MoveParticipantsAsync(me.Id, duplicates, cancellationToken);
         await MoveEventsAsync(me.Id, duplicates, cancellationToken);
+        await MoveTeamMembersAsync(me.Id, duplicates, cancellationToken);
         foreach (var id in duplicates)
         {
             await _players.DeleteAsync(id, cancellationToken);
@@ -129,6 +133,30 @@ public sealed class ProfileMerger : IProfileMerger
             }
 
             await _participants.DeleteAsync(participant.Id, cancellationToken);
+        }
+    }
+
+    // Mes équipes (US-034) : l'effectif suit la fiche gardée, sans m'y inscrire deux fois.
+    private async Task MoveTeamMembersAsync(Guid me, HashSet<Guid> duplicates, CancellationToken cancellationToken)
+    {
+        if (_teamMembers is null)
+        {
+            return;
+        }
+
+        var all = await _teamMembers.ListAsync(cancellationToken: cancellationToken);
+        var mine = all.Where(member => member.PlayerId == me).Select(member => member.TeamId).ToHashSet();
+        foreach (var member in all.Where(member => duplicates.Contains(member.PlayerId)))
+        {
+            if (mine.Add(member.TeamId))
+            {
+                member.PlayerId = me;
+                await _teamMembers.UpdateAsync(member, cancellationToken);
+            }
+            else
+            {
+                await _teamMembers.DeleteAsync(member.Id, cancellationToken);
+            }
         }
     }
 

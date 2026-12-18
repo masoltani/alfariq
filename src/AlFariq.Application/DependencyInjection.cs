@@ -12,6 +12,7 @@ public static class DependencyInjection
         services.TryAddSingleton<IUpcomingMatchQuery, UpcomingMatchQuery>();
         services.TryAddSingleton<MatchService>();
         services.TryAddSingleton<ProfileService>();
+        services.TryAddSingleton<TeamService>();
         services.TryAddSingleton<IProfileMerger, ProfileMerger>();
         services.TryAddSingleton<PlayerService>();
         services.TryAddSingleton<SquadService>();

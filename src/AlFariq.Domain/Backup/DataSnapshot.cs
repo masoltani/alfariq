@@ -11,9 +11,11 @@ public sealed record DataSnapshot(
     IReadOnlyList<Match> Matches,
     IReadOnlyList<MatchParticipant> Participants,
     IReadOnlyList<MatchSide> Sides,
-    IReadOnlyList<MatchEvent> Events)
+    IReadOnlyList<MatchEvent> Events,
+    IReadOnlyList<Team> Teams,
+    IReadOnlyList<TeamMember> Members)
 {
-    public static DataSnapshot Empty { get; } = new([], [], [], [], [], []);
+    public static DataSnapshot Empty { get; } = new([], [], [], [], [], [], [], []);
 
     /// <summary>Toutes les entités, tous types confondus.</summary>
     public IEnumerable<Entity> All() => Enumerable.Empty<Entity>()
@@ -22,7 +24,9 @@ public sealed record DataSnapshot(
         .Concat(Matches)
         .Concat(Participants)
         .Concat(Sides)
-        .Concat(Events);
+        .Concat(Events)
+        .Concat(Teams)
+        .Concat(Members);
 
     /// <summary>Le profil en usage, le plus ancien s'il y en avait plusieurs ; null sans profil.</summary>
     public Profile? ActiveProfile() => Profiles

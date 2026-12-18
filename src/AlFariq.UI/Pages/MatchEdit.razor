@@ -6,6 +6,7 @@
 @inject IStringLocalizer<Strings> L
 @inject MatchService Service
 @inject LineupService Lineups
+@inject TeamService Teams
 @inject MatchModeSettings ModeSettings
 @inject ProfileService Profiles
 @inject IStoragePersistence StoragePersistence
@@ -58,6 +59,20 @@
                     <p class="field__error" role="alert">@L["Match_TimeRequired"]</p>
                 }
             </div>
+
+            @if (_teams.Count > 0 && Id is null)
+            {
+                <div class="field">
+                    <label for="match-team">@L["Match_Team"]</label>
+                    <select id="match-team" value="@(_teamId?.ToString() ?? "")" @onchange="OnTeamChanged">
+                        <option value="">@L["Match_NoTeam"]</option>
+                        @foreach (var team in _teams)
+                        {
+                            <option @key="team.Id" value="@team.Id">@team.Name</option>
+                        }
+                    </select>
+                </div>
+            }
 
             @if (OfferedModes.Count > 1)
             {
@@ -196,6 +211,8 @@
     private string _opponentName = "";
     private string _opponentColor = TeamColors.DefaultFor(TeamSide.B);
     private bool _modeBlocked;
+    private IReadOnlyList<Domain.Team> _teams = [];
+    private Guid? _teamId;
     private bool _loaded;
     private bool _loadFailed;
     private bool _notFound;
@@ -241,6 +258,8 @@
         _dateError = _timeError = _formatError = _durationError = _modeBlocked = false;
         _opponentName = "";
         _opponentColor = TeamColors.DefaultFor(TeamSide.B);
+        _teams = [];
+        _teamId = null;
 
         try
         {
@@ -258,6 +277,7 @@
 
                 Fill(input);
                 _originalMode = input.Mode;
+                _teamId = input.TeamId;
                 if (Id is { } existing && await Lineups.GetAsync(existing) is { } lineup)
                 {
                     // Le nom de l'adversaire n'est pas repris à la duplication (US-033).
@@ -279,12 +299,51 @@
                 _mode = _originalMode = MatchModes.DefaultFor(ModeSettings.Choice);
             }
 
+            if (Id is null)
+            {
+                // US-034 : mes équipes non archivées ; la principale est présélectionnée à la création seulement.
+                _teams = await Teams.ListSelectableAsync();
+                if (SourceId is null && _teams.FirstOrDefault(team => team.IsMain) is { } main)
+                {
+                    ChooseTeam(main);
+                }
+                else if (_teamId is { } source && !_teams.Any(team => team.Id == source))
+                {
+                    // L'équipe d'origine est archivée ou supprimée : le nouveau match n'en a pas.
+                    _teamId = null;
+                }
+            }
+
             _loaded = true;
         }
         catch (Exception exception)
         {
             Console.Error.WriteLine(exception);
             _loadFailed = true;
+        }
+    }
+
+    private void OnTeamChanged(ChangeEventArgs e)
+    {
+        var team = Guid.TryParse(e.Value as string, out var id) ? _teams.FirstOrDefault(t => t.Id == id) : null;
+        if (team is null)
+        {
+            _teamId = null;
+            return;
+        }
+
+        ChooseTeam(team);
+    }
+
+    // US-034 : le sport et le format de l'équipe ; le mode « Mon équipe contre un adversaire » est proposé d'office.
+    private void ChooseTeam(Domain.Team team)
+    {
+        _teamId = team.Id;
+        _sportCode = team.SportCode;
+        _playersPerSide = team.PlayersPerSide.ToString(CultureInfo.InvariantCulture);
+        if (OfferedModes.Contains(MatchMode.SingleTeam))
+        {
+            _mode = MatchMode.SingleTeam;
         }
     }
 
@@ -354,10 +413,16 @@
                 return;
             }
 
-            var input = new MatchInput(date, time, format, _sportCode, duration, _location, _notes, _mode);
+            var input = new MatchInput(date, time, format, _sportCode, duration, _location, _notes, _mode, _teamId);
             var saved = Id is { } id
                 ? await Service.UpdateAsync(id, input)
                 : await Service.CreateAsync(input, duplicatedFrom: SourceId);
+
+            if (Id is null && _teamId is { } teamId)
+            {
+                // Le côté A garde le nom et la couleur de l'équipe tels qu'ils sont aujourd'hui (US-034).
+                await Teams.ApplyToMatchAsync(saved.Id, teamId);
+            }
 
             if (_mode == MatchMode.SingleTeam)
             {

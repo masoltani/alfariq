@@ -154,6 +154,10 @@ public static class DataMerge
             player => player.Name,
             (local, other) => owner is not null && local.ProfileId == owner && other.ProfileId != owner);
 
+        // Équipes et effectifs : la dernière modification l'emporte (US-034), sans rapport de conflit.
+        var teams = Latest(device.Teams, file.Teams, [], ConflictSubject.Match, team => team.Name);
+        var members = Latest(device.Members, file.Members, [], ConflictSubject.Match, member => "");
+
         var mine = ByMatch(device);
         var theirs = ByMatch(file);
         var kept = new List<MatchBlock>();
@@ -194,7 +198,9 @@ public static class DataMerge
             kept.Where(block => block.Match is not null).Select(block => block.Match!).ToList(),
             kept.SelectMany(block => block.Participants).ToList(),
             kept.SelectMany(block => block.Sides).ToList(),
-            kept.SelectMany(block => block.Events).ToList());
+            kept.SelectMany(block => block.Events).ToList(),
+            teams,
+            members);
     }
 
     /// <summary>
