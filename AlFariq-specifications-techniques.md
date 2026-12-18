@@ -2,7 +2,7 @@
 
 Version 0.1 — 22/11/2026
 Statut : brouillon à valider
-Documents liés : `AlFariq-user-stories.md`, `AlFariq-specifications-fonctionnelles.md`
+Documents liés : `docs/user-stories.md`, `AlFariq-specifications-fonctionnelles.md`
 
 > Les offres d'hébergement (limites des formules gratuites, tarifs) et les numéros de version changent souvent. Tout ce qui est marqué **[à vérifier]** doit être confirmé auprès de la documentation officielle avant décision.
 

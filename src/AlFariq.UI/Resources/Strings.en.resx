@@ -711,4 +711,40 @@
   <data name="Match_NoTeam" xml:space="preserve"><value>No team</value></data>
   <data name="Backup_SectionTeams" xml:space="preserve"><value>my teams</value></data>
   <data name="Backup_SectionTeamMembers" xml:space="preserve"><value>squads</value></data>
+  <data name="TeamRole_Player" xml:space="preserve">
+    <value>Player</value>
+  </data>
+  <data name="TeamRole_Organizer" xml:space="preserve">
+    <value>Organizer</value>
+  </data>
+  <data name="TeamRole_Coach" xml:space="preserve">
+    <value>Coach</value>
+  </data>
+  <data name="TeamRole_President" xml:space="preserve">
+    <value>President</value>
+  </data>
+  <data name="MyTeams_MyRole" xml:space="preserve">
+    <value>My role in this team: {0}</value>
+  </data>
+  <data name="MyTeams_RoleOf" xml:space="preserve">
+    <value>Role of {0}</value>
+  </data>
+  <data name="MyTeams_MakePresident" xml:space="preserve">
+    <value>Hand over the presidency</value>
+  </data>
+  <data name="MyTeams_HandOverWarning" xml:space="preserve">
+    <value>{0} will become president. You stay in the team as a player and no longer manage it.</value>
+  </data>
+  <data name="MyTeams_ConfirmHandOver" xml:space="preserve">
+    <value>Confirm the hand-over</value>
+  </data>
+  <data name="MyTeams_Denied" xml:space="preserve">
+    <value>Your role in this team does not allow this action.</value>
+  </data>
+  <data name="MyTeams_PresidentMustHandOver" xml:space="preserve">
+    <value>The president cannot leave the team or change role without handing over the presidency.</value>
+  </data>
+  <data name="MyTeams_SquadLocked" xml:space="preserve">
+    <value>Only the president and the coach change the team’s squad.</value>
+  </data>
 </root>

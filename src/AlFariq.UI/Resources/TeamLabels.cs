@@ -9,6 +9,8 @@ public static class TeamLabels
 {
     public static string ColorKey(string colorCode) => $"Color_{colorCode}";
 
+    public static string RoleKey(TeamRole role) => $"TeamRole_{role}";
+
     /// <summary>Le nom choisi, sinon « Équipe A » ou « Équipe B ».</summary>
     public static string Name(IStringLocalizer localizer, TeamSide side, string? customName)
     {

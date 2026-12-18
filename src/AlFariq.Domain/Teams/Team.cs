@@ -35,4 +35,7 @@ public sealed class TeamMember : Entity
     public Guid TeamId { get; set; }
 
     public Guid PlayerId { get; set; }
+
+    /// <summary>Le rôle dans l'équipe (US-025) ; « joueur » pour les lignes plus anciennes.</summary>
+    public TeamRole Role { get; set; } = TeamRole.Player;
 }

@@ -43,6 +43,24 @@ public sealed class TeamBackupTests
         BackupCodec.FormatVersion.Should().Be(3);
     }
 
+    [Fact]
+    public void Roles_survive_a_backup_and_a_file_without_roles_reads_as_players()
+    {
+        // Arrange
+        var team = NewTeam();
+        var coach = new TeamMember { TeamId = team.Id, PlayerId = _fixture.Create<Guid>(), Role = TeamRole.Coach, CreatedAt = Day, UpdatedAt = Day };
+        var data = DataSnapshot.Empty with { Teams = [team], Members = [coach] };
+        var json = BackupCodec.Write(data, Day, "0.32.0");
+
+        // Act
+        var read = BackupCodec.Read(json);
+        var legacy = BackupCodec.Read(json.Replace("\"role\":\"Coach\"", "\"x\":1").Replace("\"role\": \"Coach\"", "\"x\": 1"));
+
+        // Assert
+        read.Content!.Data.Members.Should().ContainSingle().Which.Role.Should().Be(TeamRole.Coach);
+        legacy.Content!.Data.Members.Should().ContainSingle().Which.Role.Should().Be(TeamRole.Player);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]

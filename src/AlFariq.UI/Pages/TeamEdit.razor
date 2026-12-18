@@ -97,7 +97,7 @@
 
             @if (_saveFailed)
             {
-                <p class="field__error" role="alert">@L["MyTeams_SaveFailed"]</p>
+                <p class="field__error" role="alert">@L[_denied ? "MyTeams_Denied" : "MyTeams_SaveFailed"]</p>
             }
         </form>
     }
@@ -118,6 +118,7 @@
     private bool _notFound;
     private bool _saving;
     private bool _saveFailed;
+    private bool _denied;
     private bool _nameMissing;
     private bool _formatError;
 
@@ -180,7 +181,7 @@
             return;
         }
 
-        _saveFailed = false;
+        _saveFailed = _denied = false;
         _nameMissing = string.IsNullOrWhiteSpace(_name);
         _formatError = !int.TryParse(_playersPerSide, NumberStyles.None, CultureInfo.InvariantCulture, out var format)
             || format is < Match.MinPlayersPerSide or > Match.MaxPlayersPerSide;
@@ -198,6 +199,10 @@
             // US-002 : des données viennent d'être saisies, on redemande au navigateur de les conserver.
             await StoragePersistence.RequestAsync();
             Navigation.NavigateTo($"equipes/{team.Id}", replace: true);
+        }
+        catch (TeamAccessDeniedException)
+        {
+            _saveFailed = _denied = true;
         }
         catch (Exception exception)
         {

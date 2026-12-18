@@ -2,7 +2,7 @@
 
 Version 0.1 — 22/11/2026
 Statut : brouillon à valider
-Documents liés : `AlFariq-user-stories.md`, `AlFariq-specifications-techniques.md`
+Documents liés : `docs/user-stories.md`, `AlFariq-specifications-techniques.md`
 
 ---
 

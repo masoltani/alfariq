@@ -129,6 +129,27 @@ public sealed class ProfileMergerTests
     }
 
     [Fact]
+    public async Task The_person_keeps_the_highest_role_when_both_player_sheets_were_in_the_team()
+    {
+        // Arrange
+        var (_, me) = await DeviceAsync("Sami", ProfileVisibility.Private);
+        var (_, duplicate) = await DeviceAsync("Sami", ProfileVisibility.Private);
+        var teamId = _fixture.Create<Guid>();
+        await Repository<TeamMember>().AddAsync(new TeamMember { TeamId = teamId, PlayerId = me.Id, Role = TeamRole.Player });
+        await Repository<TeamMember>().AddAsync(
+            new TeamMember { TeamId = teamId, PlayerId = duplicate.Id, Role = TeamRole.President });
+
+        // Act
+        await MergeAsync();
+
+        // Assert
+        var members = await Repository<TeamMember>().ListAsync();
+        var kept = members.Should().ContainSingle().Subject;
+        kept.PlayerId.Should().Be(me.Id);
+        kept.Role.Should().Be(TeamRole.President);
+    }
+
+    [Fact]
     public async Task With_a_single_profile_nothing_changes()
     {
         // Arrange

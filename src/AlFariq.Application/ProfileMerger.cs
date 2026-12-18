@@ -145,18 +145,27 @@ public sealed class ProfileMerger : IProfileMerger
         }
 
         var all = await _teamMembers.ListAsync(cancellationToken: cancellationToken);
-        var mine = all.Where(member => member.PlayerId == me).Select(member => member.TeamId).ToHashSet();
+        var mine = all.Where(member => member.PlayerId == me)
+            .GroupBy(member => member.TeamId)
+            .ToDictionary(group => group.Key, group => group.First());
         foreach (var member in all.Where(member => duplicates.Contains(member.PlayerId)))
         {
-            if (mine.Add(member.TeamId))
+            if (!mine.TryGetValue(member.TeamId, out var existing))
             {
                 member.PlayerId = me;
                 await _teamMembers.UpdateAsync(member, cancellationToken);
+                mine[member.TeamId] = member;
+                continue;
             }
-            else
+
+            // Les deux fiches étaient dans l'équipe : la personne garde le rôle le plus élevé (US-025).
+            if (member.Role > existing.Role)
             {
-                await _teamMembers.DeleteAsync(member.Id, cancellationToken);
+                existing.Role = member.Role;
+                await _teamMembers.UpdateAsync(existing, cancellationToken);
             }
+
+            await _teamMembers.DeleteAsync(member.Id, cancellationToken);
         }
     }
 

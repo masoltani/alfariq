@@ -44,33 +44,43 @@
                     <span class="badge">@L["MyTeams_ArchivedBadge"]</span>
                 }
             </p>
+            @if (sheet.Access.MyRole is { } myRole)
+            {
+                <p class="hint">@L["MyTeams_MyRole", L[TeamLabels.RoleKey(myRole)].Value]</p>
+            }
             <div class="actions">
-                <a class="button button--small" href="equipes/@team.Id/modifier">@L["MyTeams_Edit"]</a>
+                @if (sheet.Access.CanManageTeam)
+                {
+                    <a class="button button--small" href="equipes/@team.Id/modifier">@L["MyTeams_Edit"]</a>
+                }
                 @if (!team.IsArchived && !team.IsMain)
                 {
                     <button type="button" class="button button--small button--ghost" disabled="@_busy"
                             @onclick="() => RunAsync(() => Service.SetMainAsync(team.Id))">@L["MyTeams_MakeMain"]</button>
                 }
-                @if (team.IsArchived)
+                @if (sheet.Access.CanManageTeam)
                 {
-                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
-                            @onclick="() => RunAsync(() => Service.RestoreAsync(team.Id))">@L["MyTeams_Restore"]</button>
-                }
-                else
-                {
-                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
-                            @onclick="() => RunAsync(() => Service.ArchiveAsync(team.Id))">@L["MyTeams_Archive"]</button>
-                }
-                @if (_confirmDelete)
-                {
-                    <button type="button" class="button button--small" disabled="@_busy" @onclick="DeleteAsync">
-                        @L["MyTeams_ConfirmDelete"]
-                    </button>
-                }
-                else
-                {
-                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
-                            @onclick="() => _confirmDelete = true">@L["MyTeams_Delete"]</button>
+                    @if (team.IsArchived)
+                    {
+                        <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                                @onclick="() => RunAsync(() => Service.RestoreAsync(team.Id))">@L["MyTeams_Restore"]</button>
+                    }
+                    else
+                    {
+                        <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                                @onclick="() => RunAsync(() => Service.ArchiveAsync(team.Id))">@L["MyTeams_Archive"]</button>
+                    }
+                    @if (_confirmDelete)
+                    {
+                        <button type="button" class="button button--small" disabled="@_busy" @onclick="DeleteAsync">
+                            @L["MyTeams_ConfirmDelete"]
+                        </button>
+                    }
+                    else
+                    {
+                        <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                                @onclick="() => _confirmDelete = true">@L["MyTeams_Delete"]</button>
+                    }
                 }
             </div>
             @if (_error is not null)
@@ -93,7 +103,7 @@
                     @foreach (var player in Candidates)
                     {
                         <label @key="player.Id">
-                            <input type="checkbox" checked="@_selected.Contains(player.Id)"
+                            <input type="checkbox" checked="@_selected.Contains(player.Id)" disabled="@IsPresident(player.Id)"
                                    @onchange="e => Toggle(player.Id, e.Value is true)" />
                             <span dir="auto">@player.Name</span>
                             <span class="player-list__details"><PositionSummary Player="player" /></span>
@@ -124,18 +134,51 @@
                             <li @key="player.Id">
                                 <a class="player-list__link" href="joueurs/@player.Id">
                                     <span class="player-list__name" dir="auto">@player.Name</span>
-                                    <span class="player-list__details"><PositionSummary Player="player" /></span>
+                                    <span class="player-list__details">
+                                        <span class="badge">@L[TeamLabels.RoleKey(RoleOf(sheet, player))]</span>
+                                        <PositionSummary Player="player" />
+                                    </span>
                                 </a>
+                                @if (sheet.Access.CanManageTeam && RoleOf(sheet, player) != TeamRole.President)
+                                {
+                                    <div class="actions">
+                                        <label class="sr-only" for="role-@player.Id">@L["MyTeams_RoleOf", player.Name]</label>
+                                        <select id="role-@player.Id" disabled="@_busy"
+                                                @onchange="e => ChangeRoleAsync(player.Id, e.Value?.ToString())">
+                                            @foreach (var role in AssignableRoles)
+                                            {
+                                                <option value="@role" selected="@(RoleOf(sheet, player) == role)">@L[TeamLabels.RoleKey(role)]</option>
+                                            }
+                                        </select>
+                                        @if (sheet.Access.HasPresident)
+                                        {
+                                            <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                                                    @onclick="() => _handOverTo = player.Id">@L["MyTeams_MakePresident"]</button>
+                                        }
+                                    </div>
+                                    @if (_handOverTo == player.Id)
+                                    {
+                                        <p class="hint" role="alert">@L["MyTeams_HandOverWarning", player.Name]</p>
+                                        <div class="actions">
+                                            <button type="button" class="button button--small" disabled="@_busy"
+                                                    @onclick="() => HandOverAsync(player.Id)">@L["MyTeams_ConfirmHandOver"]</button>
+                                            <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                                                    @onclick="() => _handOverTo = null">@L["Match_Cancel"]</button>
+                                        </div>
+                                    }
+                                }
                             </li>
                         }
                     </ul>
                 }
 
-                <div class="actions">
-                    <button type="button" class="button button--small" @onclick="StartPicking">@L["MyTeams_EditRoster"]</button>
-                </div>
+                @if (sheet.Access.CanEditSquad)
+                {
+                    <div class="actions">
+                        <button type="button" class="button button--small" @onclick="StartPicking">@L["MyTeams_EditRoster"]</button>
+                    </div>
 
-                <form @onsubmit="AddPlayerAsync" @onsubmit:preventDefault>
+                    <form @onsubmit="AddPlayerAsync" @onsubmit:preventDefault>
                     <div class="field">
                         <label for="roster-new">@L["MyTeams_NewPlayer"]</label>
                         <input id="roster-new" type="text" dir="auto" autocomplete="off" enterkeyhint="done"
@@ -147,6 +190,11 @@
                         </button>
                     </div>
                 </form>
+                }
+                else
+                {
+                    <p class="hint">@L["MyTeams_SquadLocked"]</p>
+                }
             }
             <div role="status">
                 @if (_rosterSaved)
@@ -197,6 +245,15 @@
     private bool _picking;
     private bool _confirmDelete;
     private bool _rosterSaved;
+    private Guid? _handOverTo;
+
+    private static readonly TeamRole[] AssignableRoles = [TeamRole.Player, TeamRole.Organizer, TeamRole.Coach];
+
+    private bool IsPresident(Guid playerId) =>
+        _detail is { } sheet && sheet.Roles.TryGetValue(playerId, out var role) && role == TeamRole.President;
+
+    private static TeamRole RoleOf(TeamDetail sheet, Player player) =>
+        sheet.Roles.TryGetValue(player.Id, out var role) ? role : TeamRole.Player;
 
     [Parameter] public Guid Id { get; set; }
 
@@ -207,6 +264,7 @@
     protected override async Task OnParametersSetAsync()
     {
         _picking = _confirmDelete = _rosterSaved = false;
+        _handOverTo = null;
         _error = null;
         await ReloadAsync();
     }
@@ -270,6 +328,22 @@
         }
     }
 
+    private async Task ChangeRoleAsync(Guid playerId, string? value)
+    {
+        if (Enum.TryParse<TeamRole>(value, out var role))
+        {
+            await RunAsync(() => Service.SetRoleAsync(Id, playerId, role));
+        }
+    }
+
+    private async Task HandOverAsync(Guid playerId)
+    {
+        if (await RunAsync(() => Service.TransferPresidencyAsync(Id, playerId)))
+        {
+            _handOverTo = null;
+        }
+    }
+
     private async Task DeleteAsync()
     {
         _error = null;
@@ -289,6 +363,18 @@
             await StoragePersistence.RequestAsync();
             await ReloadAsync();
             return true;
+        }
+        catch (TeamAccessDeniedException)
+        {
+            _confirmDelete = false;
+            _error = "MyTeams_Denied";
+            await ReloadAsync();
+            return false;
+        }
+        catch (PresidentMustHandOverException)
+        {
+            _error = "MyTeams_PresidentMustHandOver";
+            return false;
         }
         catch (InvalidOperationException) when (forDelete)
         {

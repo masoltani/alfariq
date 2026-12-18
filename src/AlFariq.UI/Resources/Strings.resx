@@ -731,4 +731,40 @@
   <data name="Match_NoTeam" xml:space="preserve"><value>Aucune équipe</value></data>
   <data name="Backup_SectionTeams" xml:space="preserve"><value>mes équipes</value></data>
   <data name="Backup_SectionTeamMembers" xml:space="preserve"><value>effectifs</value></data>
+  <data name="TeamRole_Player" xml:space="preserve">
+    <value>Joueur</value>
+  </data>
+  <data name="TeamRole_Organizer" xml:space="preserve">
+    <value>Organisateur</value>
+  </data>
+  <data name="TeamRole_Coach" xml:space="preserve">
+    <value>Entraîneur</value>
+  </data>
+  <data name="TeamRole_President" xml:space="preserve">
+    <value>Président</value>
+  </data>
+  <data name="MyTeams_MyRole" xml:space="preserve">
+    <value>Mon rôle dans cette équipe : {0}</value>
+  </data>
+  <data name="MyTeams_RoleOf" xml:space="preserve">
+    <value>Rôle de {0}</value>
+  </data>
+  <data name="MyTeams_MakePresident" xml:space="preserve">
+    <value>Transmettre la présidence</value>
+  </data>
+  <data name="MyTeams_HandOverWarning" xml:space="preserve">
+    <value>{0} deviendra président. Tu resteras dans l’équipe comme joueur et tu n’en auras plus la gestion.</value>
+  </data>
+  <data name="MyTeams_ConfirmHandOver" xml:space="preserve">
+    <value>Confirmer la transmission</value>
+  </data>
+  <data name="MyTeams_Denied" xml:space="preserve">
+    <value>Ton rôle dans cette équipe ne permet pas cette action.</value>
+  </data>
+  <data name="MyTeams_PresidentMustHandOver" xml:space="preserve">
+    <value>Le président ne peut pas quitter l’équipe ni changer de rôle sans transmettre la présidence.</value>
+  </data>
+  <data name="MyTeams_SquadLocked" xml:space="preserve">
+    <value>Seuls le président et l’entraîneur modifient la composition de l’équipe.</value>
+  </data>
 </root>

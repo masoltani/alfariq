@@ -208,7 +208,7 @@ public static class BackupCodec
         && team.ColorCode is not null
         && team.PlayersPerSide is >= Match.MinPlayersPerSide and <= Match.MaxPlayersPerSide;
 
-    private static bool IsValid(TeamMember member) => member.TeamId != Guid.Empty && member.PlayerId != Guid.Empty;
+    private static bool IsValid(TeamMember member) => member.TeamId != Guid.Empty && member.PlayerId != Guid.Empty && Enum.IsDefined(member.Role);
 
     private static bool IsValid(Match match) =>
         match.SportCode is not null

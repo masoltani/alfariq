@@ -711,4 +711,40 @@
   <data name="Match_NoTeam" xml:space="preserve"><value>بلا فريق</value></data>
   <data name="Backup_SectionTeams" xml:space="preserve"><value>فرقي</value></data>
   <data name="Backup_SectionTeamMembers" xml:space="preserve"><value>التشكيلات</value></data>
+  <data name="TeamRole_Player" xml:space="preserve">
+    <value>لاعب</value>
+  </data>
+  <data name="TeamRole_Organizer" xml:space="preserve">
+    <value>منظّم</value>
+  </data>
+  <data name="TeamRole_Coach" xml:space="preserve">
+    <value>مدرّب</value>
+  </data>
+  <data name="TeamRole_President" xml:space="preserve">
+    <value>رئيس</value>
+  </data>
+  <data name="MyTeams_MyRole" xml:space="preserve">
+    <value>دوري في هذا الفريق: {0}</value>
+  </data>
+  <data name="MyTeams_RoleOf" xml:space="preserve">
+    <value>دور {0}</value>
+  </data>
+  <data name="MyTeams_MakePresident" xml:space="preserve">
+    <value>نقل الرئاسة</value>
+  </data>
+  <data name="MyTeams_HandOverWarning" xml:space="preserve">
+    <value>سيصبح {0} رئيسًا. ستبقى في الفريق كلاعب ولن تديره بعد الآن.</value>
+  </data>
+  <data name="MyTeams_ConfirmHandOver" xml:space="preserve">
+    <value>تأكيد النقل</value>
+  </data>
+  <data name="MyTeams_Denied" xml:space="preserve">
+    <value>دورك في هذا الفريق لا يسمح بهذا الإجراء.</value>
+  </data>
+  <data name="MyTeams_PresidentMustHandOver" xml:space="preserve">
+    <value>لا يمكن للرئيس مغادرة الفريق أو تغيير دوره دون نقل الرئاسة.</value>
+  </data>
+  <data name="MyTeams_SquadLocked" xml:space="preserve">
+    <value>الرئيس والمدرّب فقط يعدّلان تشكيلة الفريق.</value>
+  </data>
 </root>

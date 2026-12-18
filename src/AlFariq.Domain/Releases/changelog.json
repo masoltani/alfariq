@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.32.0",
+      "date": "2026-12-18",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Chaque membre d'une équipe a un rôle : président, entraîneur, organisateur ou joueur. Celui qui crée l'équipe en est le président. Seuls le président et l'entraîneur modifient la composition, et le président ne peut pas quitter l'équipe sans transmettre son rôle.",
+            "en": "Every team member has a role: president, coach, organizer or player. Whoever creates the team is its president. Only the president and the coach change the squad, and the president cannot leave the team without handing over the role.",
+            "ar": "لكل عضو في الفريق دور: رئيس أو مدرّب أو منظّم أو لاعب. من ينشئ الفريق هو رئيسه. الرئيس والمدرّب فقط يعدّلان التشكيلة، ولا يمكن للرئيس مغادرة الفريق دون نقل دوره."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.31.0",
       "date": "2026-12-18",
       "changes": [
