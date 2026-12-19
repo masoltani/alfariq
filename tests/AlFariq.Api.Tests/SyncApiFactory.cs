@@ -24,15 +24,26 @@ public sealed class SyncApiFactory : WebApplicationFactory<Program>
         Environment.SetEnvironmentVariable("DATABASE_URL", null);
         Environment.SetEnvironmentVariable("Supabase__Url", Url);
         Environment.SetEnvironmentVariable("Supabase__JwtSecret", Secret);
+
+        // US-026 : adresses publiques des liens d'invitation.
+        Environment.SetEnvironmentVariable("Invitations__PublicUrl", InvitationPublicUrl);
+        Environment.SetEnvironmentVariable("Invitations__AppUrl", InvitationAppUrl);
     }
 
+    public const string InvitationPublicUrl = "https://api.example.test";
+    public const string InvitationAppUrl = "https://app.example.test/alfariq";
+
     internal InMemorySyncStore Store { get; } = new();
+
+    internal InMemoryInvitationStore Invitations { get; } = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder) =>
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<ISyncStore>(Store);
             services.AddScoped<SyncService>();
+            services.AddSingleton<IInvitationStore>(Invitations);
+            services.AddScoped<InvitationService>();
         });
 
     /// <summary>Un jeton comme Supabase en émet ; chaque paramètre permet de le rendre invalide.</summary>

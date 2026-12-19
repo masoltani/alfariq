@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject IStringLocalizer<Strings> L
 @inject AlFariq.Application.Auth.IAccountService Account
+@inject AlFariq.Application.Invitations.IInvitationService Invitations
 
 <PageTitle>@L["More_Title"] · @L["App_Name"]</PageTitle>
 
@@ -26,6 +27,15 @@
             <h2>@L["Account_Title"]</h2>
             <p>@(Account.Session is { } session ? L["Account_SignedInAs", session.Email] : L["Account_MoreHint"])</p>
             <a class="button button--small button--ghost" href="compte">@L["Account_Open"]</a>
+        </div>
+    }
+
+    @if (Invitations.IsAvailable && Account.Session is not null)
+    {
+        <div class="card">
+            <h2>@L["Memberships_Title"]</h2>
+            <p>@L["Memberships_MoreHint"]</p>
+            <a class="button button--small button--ghost" href="adhesions">@L["Memberships_Open"]</a>
         </div>
     }
 

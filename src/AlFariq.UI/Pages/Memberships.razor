@@ -1,0 +1,93 @@
+@page "/adhesions"
+@using AlFariq.Application.Invitations
+@inject IStringLocalizer<Strings> L
+@inject IInvitationService Invitations
+@inject TimeProvider Clock
+
+<PageTitle>@L["Memberships_Title"] · @L["App_Name"]</PageTitle>
+
+<section class="page">
+    <h1>@L["Memberships_Title"]</h1>
+
+    @if (!Invitations.IsAvailable)
+    {
+        <div class="card">
+            <p>@L["Invite_Problem_Unavailable"]</p>
+        </div>
+    }
+    else if (!Invitations.IsSignedIn)
+    {
+        <div class="card">
+            <p>@L["Memberships_NeedAccount"]</p>
+            <div class="actions">
+                <a class="button button--small" href="compte">@L["Invite_OpenAccount"]</a>
+            </div>
+        </div>
+    }
+    else if (_problem is { } problem)
+    {
+        <div class="card" role="alert">
+            <p>@L[InvitePanel.ProblemKey(problem)]</p>
+        </div>
+    }
+    else if (_items is null)
+    {
+        <div class="card">
+            <p role="status">@L["Join_Loading"]</p>
+        </div>
+    }
+    else if (_items.Count == 0)
+    {
+        <div class="card card--empty">
+            <p>@L["Memberships_Empty"]</p>
+        </div>
+    }
+    else
+    {
+        <div class="card">
+            <p class="hint">@L["Join_NoSharedDataYet"]</p>
+            <ul class="player-list">
+                @foreach (var item in _items)
+                {
+                    <li @key="item.InvitationId">
+                        <span class="player-list__name" dir="auto">@item.Title</span>
+                        <span class="player-list__details">
+                            <span class="badge">@L[item.Target == InvitationTarget.Team ? "Memberships_Team" : "Memberships_Match"]</span>
+                            @if (item.Role is { } role)
+                            {
+                                <span class="badge">@L[TeamLabels.RoleKey(role)]</span>
+                            }
+                            @L["Memberships_Since", Date(item.JoinedAt)]
+                        </span>
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+</section>
+
+@code {
+    private IReadOnlyList<JoinedInvitation>? _items;
+    private InvitationProblem? _problem;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Invitations.IsAvailable || !Invitations.IsSignedIn)
+        {
+            return;
+        }
+
+        var result = await Invitations.JoinedAsync();
+        if (result.Succeeded)
+        {
+            _items = result.Value!.Items;
+        }
+        else
+        {
+            _problem = result.Problem;
+        }
+    }
+
+    private string Date(DateTimeOffset value) =>
+        MatchLabels.LongDate(MatchSchedule.ToLocal(value, Clock.LocalTimeZone));
+}

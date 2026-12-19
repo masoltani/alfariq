@@ -212,4 +212,23 @@ public sealed class TeamRoleTests : IDisposable
         roles.Should().Equal(TeamRole.President, TeamRole.Organizer);
         me.ProfileId.Should().NotBeNull();
     }
+
+    [Theory]
+    [InlineData(false, null, true)]
+    [InlineData(true, TeamRole.President, true)]
+    [InlineData(true, TeamRole.Coach, true)]
+    [InlineData(true, TeamRole.Organizer, true)]
+    [InlineData(true, TeamRole.Player, false)]
+    [InlineData(true, null, false)]
+    public void Who_can_invite_depends_on_the_role_in_the_team(bool hasPresident, TeamRole? role, bool expected)
+    {
+        // Arrange
+        var access = new TeamAccess(hasPresident, role);
+
+        // Act
+        var canInvite = access.CanInvite;
+
+        // Assert
+        canInvite.Should().Be(expected);
+    }
 }

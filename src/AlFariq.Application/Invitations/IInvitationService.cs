@@ -1,0 +1,73 @@
+using AlFariq.Domain;
+
+namespace AlFariq.Application.Invitations;
+
+/// <summary>Pourquoi une action sur les invitations n'a pas abouti (US-026).</summary>
+public enum InvitationProblem
+{
+    /// <summary>Cette installation n'a pas d'API : les invitations ne sont pas disponibles.</summary>
+    Unavailable,
+
+    /// <summary>Le serveur n'a pas pu être joint : les invitations exigent le réseau.</summary>
+    Offline,
+
+    /// <summary>Personne n'est connecté, ou la session n'est plus valable.</summary>
+    Unauthorized,
+
+    /// <summary>Le lien n'existe pas (ou plus).</summary>
+    NotFound,
+
+    Revoked,
+    Expired,
+    Full,
+
+    /// <summary>C'est son propre lien.</summary>
+    Own,
+
+    /// <summary>Trop de liens actifs, ou trop de demandes en peu de temps.</summary>
+    TooMany,
+
+    /// <summary>Le serveur a refusé la demande.</summary>
+    Invalid,
+
+    Server,
+}
+
+/// <summary>Le résultat d'un appel : la valeur, ou le problème.</summary>
+public sealed record InvitationResult<T>(T? Value, InvitationProblem? Problem)
+{
+    public bool Succeeded => Problem is null;
+
+    public static InvitationResult<T> Success(T value) => new(value, null);
+
+    public static InvitationResult<T> Failure(InvitationProblem problem) => new(default, problem);
+}
+
+/// <summary>
+/// Les invitations par lien (US-026). Elles passent toutes par le serveur, donc par le réseau : le client n'en garde
+/// aucune copie locale, et rien n'est mis en attente.
+/// </summary>
+public interface IInvitationService
+{
+    /// <summary>Vrai si cette installation a une API et un compte : sinon les invitations sont masquées.</summary>
+    bool IsAvailable { get; }
+
+    /// <summary>Vrai si quelqu'un est connecté.</summary>
+    bool IsSignedIn { get; }
+
+    Task<InvitationResult<CreatedInvitation>> CreateAsync(
+        CreateInvitationRequest request, CancellationToken cancellationToken = default);
+
+    Task<InvitationResult<InvitationList>> ListAsync(
+        InvitationTarget target, Guid targetId, CancellationToken cancellationToken = default);
+
+    Task<InvitationResult<bool>> RevokeAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>L'aperçu d'un lien ; sans compte.</summary>
+    Task<InvitationResult<InvitationPreview>> PreviewAsync(string token, CancellationToken cancellationToken = default);
+
+    Task<InvitationResult<AcceptedInvitation>> AcceptAsync(
+        string token, string displayName, CancellationToken cancellationToken = default);
+
+    Task<InvitationResult<JoinedList>> JoinedAsync(CancellationToken cancellationToken = default);
+}

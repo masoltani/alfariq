@@ -1,0 +1,243 @@
+@using AlFariq.Application
+@using AlFariq.Application.Invitations
+@inject IStringLocalizer<Strings> L
+@inject IInvitationService Invitations
+@inject IShareService Share
+@inject TimeProvider Clock
+
+@* US-026 : inviter par lien. Le serveur ne garde que l'empreinte du jeton : le lien n'est montré qu'à sa création. *@
+@if (Invitations.IsAvailable)
+{
+    <div class="card">
+        <h2>@L["Invite_Title"]</h2>
+        @if (!Invitations.IsSignedIn)
+        {
+            <p>@L["Invite_NeedAccount"]</p>
+            <div class="actions">
+                <a class="button button--small" href="compte">@L["Invite_OpenAccount"]</a>
+            </div>
+        }
+        else
+        {
+            <p class="hint">@L["Invite_NeedNetwork"]</p>
+            <form @onsubmit="CreateAsync" @onsubmit:preventDefault>
+                <div class="field">
+                    <label for="invite-places-@_uid">@L["Invite_Places"]</label>
+                    <input id="invite-places-@_uid" type="number" inputmode="numeric" min="@InvitationRules.MinUses"
+                           max="@InvitationRules.MaxUses" @bind="_places" />
+                </div>
+                <div class="field">
+                    <label for="invite-days-@_uid">@L["Invite_Validity"]</label>
+                    <select id="invite-days-@_uid" @bind="_days">
+                        @foreach (var days in ValidityChoices)
+                        {
+                            <option value="@days">@L["Invite_Days", days]</option>
+                        }
+                    </select>
+                </div>
+                <div class="actions">
+                    <button type="submit" class="button button--small" disabled="@_busy">@L["Invite_Create"]</button>
+                </div>
+            </form>
+
+            <div role="status">
+                @if (_error is not null)
+                {
+                    <p class="field__error" role="alert">@L[_error]</p>
+                }
+                @if (_copied)
+                {
+                    <p class="form-success">@L["Invite_Copied"]</p>
+                }
+            </div>
+
+            @if (_created is not null)
+            {
+                <div class="field">
+                    <label for="invite-link-@_uid">@L["Invite_LinkLabel"]</label>
+                    <input id="invite-link-@_uid" type="text" readonly dir="ltr" value="@_created.Link"
+                           @onfocus="SelectLink" />
+                </div>
+                <p class="hint">@L["Invite_LinkOnce"]</p>
+                <div class="actions">
+                    @if (_canShare)
+                    {
+                        <button type="button" class="button button--small" @onclick="ShareAsync">@L["Invite_Share"]</button>
+                    }
+                    <button type="button" class="button button--small button--ghost" @onclick="CopyAsync">@L["Invite_Copy"]</button>
+                    <a class="button button--small button--ghost" target="_blank" rel="noopener noreferrer"
+                       href="@WhatsAppLink">@L["Invite_WhatsApp"]</a>
+                    <a class="button button--small button--ghost" href="@SmsLink">@L["Invite_Sms"]</a>
+                    <a class="button button--small button--ghost" href="@MailLink">@L["Invite_Email"]</a>
+                </div>
+            }
+
+            @if (_list is { Invitations.Count: > 0 } list)
+            {
+                <h3>@L["Invite_Links"]</h3>
+                <ul class="player-list">
+                    @foreach (var link in list.Invitations)
+                    {
+                        <li @key="link.Id">
+                            <span class="player-list__name">
+                                <span class="badge">@L[StatusKey(link.Status)]</span>
+                                @L["Invite_Uses", link.Uses, link.MaxUses]
+                            </span>
+                            <span class="player-list__details">@L["Invite_Expires", Date(link.ExpiresAt)]</span>
+                            @if (link.Status == InvitationStatus.Active)
+                            {
+                                <div class="actions">
+                                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                                            @onclick="() => RevokeAsync(link.Id)">@L["Invite_Revoke"]</button>
+                                </div>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+
+            @if (_list is { Members.Count: > 0 } people)
+            {
+                <h3>@L["Invite_Members"]</h3>
+                <ul class="squad-names">
+                    @foreach (var member in people.Members)
+                    {
+                        <li><span dir="auto">@member.DisplayName</span></li>
+                    }
+                </ul>
+            }
+        }
+    </div>
+}
+
+@code {
+    private static readonly int[] ValidityChoices = [1, 3, 7, 14, 30];
+
+    private readonly string _uid = Guid.NewGuid().ToString("N")[..6];
+    private CreatedInvitation? _created;
+    private InvitationList? _list;
+    private int _places;
+    private int _days = InvitationRules.DefaultValidityDays;
+    private string? _error;
+    private bool _busy;
+    private bool _canShare;
+    private bool _copied;
+
+    [Parameter, EditorRequired] public InvitationTarget Target { get; set; }
+
+    [Parameter, EditorRequired] public Guid TargetId { get; set; }
+
+    /// <summary>Le nom de l'équipe, ou le titre du match, montré dans l'aperçu du lien.</summary>
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+
+    [Parameter] public DateTimeOffset? StartsAt { get; set; }
+
+    [Parameter] public string? Location { get; set; }
+
+    /// <summary>Le nombre de places proposé d'office.</summary>
+    [Parameter] public int DefaultPlaces { get; set; } = 10;
+
+    private string WhatsAppLink => "https://wa.me/?text=" + Uri.EscapeDataString(ShareText);
+
+    private string SmsLink => "sms:?&body=" + Uri.EscapeDataString(ShareText);
+
+    private string MailLink =>
+        "mailto:?subject=" + Uri.EscapeDataString(L["Invite_MailSubject", Title].Value)
+        + "&body=" + Uri.EscapeDataString(ShareText);
+
+    private string ShareText => L["Invite_ShareText", Title, _created?.Link ?? ""].Value;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _places = Math.Clamp(DefaultPlaces, InvitationRules.MinUses, InvitationRules.MaxUses);
+        if (Invitations.IsAvailable && Invitations.IsSignedIn)
+        {
+            _canShare = await Share.CanShareAsync();
+            await LoadAsync();
+        }
+    }
+
+    private static string StatusKey(InvitationStatus status) => $"Invite_Status_{status}";
+
+    private string Date(DateTimeOffset value) =>
+        MatchLabels.LongDate(MatchSchedule.ToLocal(value, Clock.LocalTimeZone));
+
+    private async Task LoadAsync()
+    {
+        var result = await Invitations.ListAsync(Target, TargetId);
+        if (result.Succeeded)
+        {
+            _list = result.Value;
+        }
+        else if (_error is null)
+        {
+            _error = ProblemKey(result.Problem!.Value);
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        _copied = false;
+        try
+        {
+            var result = await Invitations.CreateAsync(new CreateInvitationRequest(
+                Target, TargetId, Title, StartsAt, Location, _places, _days));
+            if (result.Succeeded)
+            {
+                _created = result.Value;
+                await LoadAsync();
+            }
+            else
+            {
+                _error = ProblemKey(result.Problem!.Value);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RevokeAsync(Guid id)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            var result = await Invitations.RevokeAsync(id);
+            if (!result.Succeeded)
+            {
+                _error = ProblemKey(result.Problem!.Value);
+            }
+            else if (_created is not null && _created.Invitation.Id == id)
+            {
+                _created = null;
+            }
+
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // Le partage natif ne s'ouvre que depuis un geste de l'utilisateur : on l'appelle sans rien attendre avant.
+    private async Task ShareAsync() => await Share.ShareTextAsync(ShareText);
+
+    private async Task CopyAsync() => _copied = _created is not null && await Share.CopyTextAsync(_created.Link);
+
+    private void SelectLink()
+    {
+        // Le champ est en lecture seule : le toucher sélectionne le lien, le navigateur fait le reste.
+    }
+
+    internal static string ProblemKey(InvitationProblem problem) => $"Invite_Problem_{problem}";
+}

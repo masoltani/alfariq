@@ -1,0 +1,128 @@
+using AlFariq.Domain;
+
+namespace AlFariq.Api;
+
+/// <summary>Les points d'entrée des invitations (US-026).</summary>
+public static class InvitationEndpoints
+{
+    /// <summary>Limite de débit : les liens servent à inviter des inconnus, on évite qu'on les essaie un à un.</summary>
+    public const string RateLimitPolicy = "invitations";
+
+    public static IEndpointRouteBuilder MapInvitationEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+
+        endpoints.MapPost("/invitations", CreateAsync).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapGet("/invitations", ListAsync).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapDelete("/invitations/{id:guid}", RevokeAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapPost("/invitations/accept", AcceptAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapGet("/invitations/joined", JoinedAsync).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+
+        // Sans compte : la personne voit l'aperçu avant de s'inscrire (RG-INV-03).
+        endpoints.MapPost("/invitations/preview", PreviewAsync).RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapGet("/i/{token}", PageAsync).RequireRateLimiting(RateLimitPolicy);
+        return endpoints;
+    }
+
+    private static async Task<IResult> CreateAsync(
+        CreateInvitationRequest request, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+        {
+            var created = await service.CreateAsync(userId, request, LinkBase(http), cancellationToken);
+            return Results.Json(created, statusCode: StatusCodes.Status201Created);
+        });
+
+    private static async Task<IResult> ListAsync(
+        InvitationTarget target, Guid targetId, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            Results.Ok(await service.ListAsync(userId, target, targetId, cancellationToken)));
+
+    private static async Task<IResult> RevokeAsync(Guid id, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            await service.RevokeAsync(userId, id, cancellationToken)
+                ? Results.NoContent()
+                : Problem(404, "not_found", "Ce lien n'existe pas."));
+
+    private static async Task<IResult> AcceptAsync(
+        AcceptInvitationRequest request, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            Results.Ok(await service.AcceptAsync(userId, request, cancellationToken)));
+
+    private static async Task<IResult> JoinedAsync(HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) => Results.Ok(await service.JoinedAsync(userId, cancellationToken)));
+
+    private static async Task<IResult> PreviewAsync(
+        InvitationTokenRequest request, HttpContext http, CancellationToken cancellationToken)
+    {
+        var service = http.RequestServices.GetService<InvitationService>();
+        if (service is null)
+        {
+            return Problem(503, "unavailable", "La base de données n'est pas configurée.");
+        }
+
+        var preview = await service.PreviewAsync(request?.Token, cancellationToken);
+        http.Response.Headers.CacheControl = "no-store";
+        return preview is null ? Problem(404, "not_found", "Ce lien n'existe pas.") : Results.Ok(preview);
+    }
+
+    private static async Task<IResult> PageAsync(string token, HttpContext http, CancellationToken cancellationToken)
+    {
+        var options = http.RequestServices.GetRequiredService<InvitationOptions>();
+        var service = http.RequestServices.GetService<InvitationService>();
+        var language = InvitationPage.LanguageOf(http.Request.Headers.AcceptLanguage);
+
+        // Le jeton n'est jamais journalisé. Même un lien inconnu mène à l'appli, qui dira ce qu'il en est.
+        var appLink = AppLink(options, token);
+        var preview = service is null ? null : await service.PreviewAsync(token, cancellationToken);
+        var html = preview is null
+            ? InvitationPage.RenderUnknown(appLink, language)
+            : InvitationPage.Render(preview, appLink, $"{LinkBase(http)}/i/{token}", language);
+
+        http.Response.Headers.CacheControl = "no-store";
+        http.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
+        http.Response.Headers["Referrer-Policy"] = "no-referrer";
+        return Results.Content(html, "text/html; charset=utf-8", statusCode: preview is null ? 404 : 200);
+    }
+
+    private static async Task<IResult> RunAsync(HttpContext http, Func<InvitationService, Guid, Task<IResult>> action)
+    {
+        if (!Guid.TryParse(http.User.FindFirst("sub")?.Value, out var userId))
+        {
+            return Problem(401, "unauthorized", "Jeton sans identifiant.");
+        }
+
+        var service = http.RequestServices.GetService<InvitationService>();
+        if (service is null)
+        {
+            return Problem(503, "unavailable", "La base de données n'est pas configurée.");
+        }
+
+        try
+        {
+            return await action(service, userId);
+        }
+        catch (InvitationRequestException exception)
+        {
+            return Problem(exception.Status, exception.Code, exception.Message);
+        }
+    }
+
+    // Le lien partagé pointe vers l'API (adresse publique configurée, sinon celle de la requête).
+    private static string LinkBase(HttpContext http) =>
+        http.RequestServices.GetRequiredService<InvitationOptions>().PublicUrl is { Length: > 0 } configured
+            ? configured
+            : $"{http.Request.Scheme}://{http.Request.Host}";
+
+    // Sans adresse d'appli configurée, la page reste lisible mais ne mène nulle part.
+    private static string AppLink(InvitationOptions options, string token) =>
+        string.IsNullOrEmpty(options.AppUrl) ? "#" : $"{options.AppUrl}/invitation/{Uri.EscapeDataString(token)}";
+
+    private static IResult Problem(int status, string code, string detail) => Results.Problem(
+        statusCode: status,
+        detail: detail,
+        extensions: new Dictionary<string, object?> { ["code"] = code });
+}

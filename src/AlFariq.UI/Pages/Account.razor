@@ -3,6 +3,7 @@
 @using AlFariq.Application.Auth
 @inject IStringLocalizer<Strings> L
 @inject IAccountService AccountService
+@inject NavigationManager Navigation
 
 <PageTitle>@L["Account_Title"] · @L["App_Name"]</PageTitle>
 
@@ -144,9 +145,37 @@
 
     private string SentKey => _mode == Mode.SignUpCode ? "Account_SignUpCodeSent" : "Account_CodeSent";
 
-    protected override void OnInitialized() => AccountService.Changed += OnChanged;
+    /// <summary>Où revenir une fois connecté (US-026) : seul le lien d'une invitation est accepté.</summary>
+    [SupplyParameterFromQuery(Name = "retour")] public string? ReturnPath { get; set; }
 
-    private void OnChanged() => InvokeAsync(StateHasChanged);
+    /// <summary>Ouvre d'abord la création de compte : la personne qui arrive par une invitation n'en a pas.</summary>
+    [SupplyParameterFromQuery(Name = "inscription")] public string? SignUpFirst { get; set; }
+
+    protected override void OnInitialized()
+    {
+        AccountService.Changed += OnChanged;
+        if (SignUpFirst == "1" && AccountService.Session is null)
+        {
+            _mode = Mode.SignUp;
+        }
+
+        ReturnIfSignedIn();
+    }
+
+    private void OnChanged() => InvokeAsync(() =>
+    {
+        ReturnIfSignedIn();
+        StateHasChanged();
+    });
+
+    // Une personne invitée qui vient de se connecter retrouve son invitation, sans rouvrir le lien reçu.
+    private void ReturnIfSignedIn()
+    {
+        if (AccountService.Session is not null && AccountLinks.IsInvitationPath(ReturnPath))
+        {
+            Navigation.NavigateTo(ReturnPath!, replace: true);
+        }
+    }
 
     public void Dispose() => AccountService.Changed -= OnChanged;
 

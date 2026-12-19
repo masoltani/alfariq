@@ -1,0 +1,183 @@
+@page "/invitation/{Token}"
+@using AlFariq.Application
+@using AlFariq.Application.Invitations
+@inject IStringLocalizer<Strings> L
+@inject IInvitationService Invitations
+@inject ProfileService Profiles
+@inject TimeProvider Clock
+
+<PageTitle>@L["Join_Title"] · @L["App_Name"]</PageTitle>
+
+<section class="page">
+    <h1>@L["Join_Title"]</h1>
+
+    @switch (_stage)
+    {
+        case Stage.Loading:
+            <div class="card">
+                <p role="status">@L["Join_Loading"]</p>
+            </div>
+            break;
+
+        case Stage.Problem:
+            <div class="card" role="alert">
+                <p>@L[InvitePanel.ProblemKey(_problem)]</p>
+            </div>
+            break;
+
+        case Stage.Joined when _accepted is { } accepted:
+            <div class="card">
+                <p role="status"><strong>@L[accepted.AlreadyMember ? "Join_AlreadyMember" : "Join_Joined", accepted.Joined.Title]</strong></p>
+                @if (accepted.Joined.Role is { } role)
+                {
+                    <p>@L["Join_YourRole", L[TeamLabels.RoleKey(role)].Value]</p>
+                }
+                <p class="hint">@L["Join_NoSharedDataYet"]</p>
+                <div class="actions">
+                    <a class="button" href="adhesions">@L["Memberships_Open"]</a>
+                </div>
+            </div>
+            break;
+
+        case Stage.Preview when _preview is { } preview:
+            <div class="card">
+                <h2 dir="auto">@L[preview.Target == InvitationTarget.Team ? "Join_Team" : "Join_Match", preview.Title]</h2>
+                <dl class="facts">
+                    @if (preview.StartsAt is { } start)
+                    {
+                        var local = MatchSchedule.ToLocal(start, Clock.LocalTimeZone);
+                        <dt>@L["Join_When"]</dt>
+                        <dd>@L["Home_MatchDate", MatchLabels.LongDate(local), MatchLabels.Time(local)]</dd>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(preview.Location))
+                    {
+                        <dt>@L["Join_Where"]</dt>
+                        <dd class="user-text" dir="auto">@preview.Location</dd>
+                    }
+                    <dt>@L["Join_PlacesLeft"]</dt>
+                    <dd>@preview.PlacesLeft</dd>
+                </dl>
+
+                @if (preview.Status != InvitationStatus.Active)
+                {
+                    <p role="alert">@L[$"Join_Status_{preview.Status}"]</p>
+                }
+                else if (!Invitations.IsSignedIn)
+                {
+                    <p>@L["Join_NeedAccount"]</p>
+                    <p class="hint">@L["Join_AfterSignUp"]</p>
+                    <div class="actions">
+                        <a class="button" href="compte?retour=invitation/@Token&inscription=1">@L["Join_SignUp"]</a>
+                        <a class="button button--ghost" href="compte?retour=invitation/@Token">@L["Join_SignIn"]</a>
+                    </div>
+                }
+                else
+                {
+                    <form @onsubmit="JoinAsync" @onsubmit:preventDefault>
+                        <div class="field">
+                            <label for="join-name">@L["Join_Name"]</label>
+                            <input id="join-name" type="text" dir="auto" autocomplete="nickname" enterkeyhint="done"
+                                   maxlength="@InvitationRules.MaxDisplayNameLength" @bind="_name" @bind:event="oninput" />
+                            <p class="hint">@L["Join_NameHint"]</p>
+                        </div>
+                        <div class="actions">
+                            <button type="submit" class="button" disabled="@_busy">@L["Join_Action"]</button>
+                        </div>
+                    </form>
+                    @if (_error is not null)
+                    {
+                        <p class="field__error" role="alert">@L[InvitePanel.ProblemKey(_error.Value)]</p>
+                    }
+                }
+            </div>
+            break;
+    }
+</section>
+
+@code {
+    private enum Stage { Loading, Preview, Problem, Joined }
+
+    private Stage _stage = Stage.Loading;
+    private InvitationPreview? _preview;
+    private AcceptedInvitation? _accepted;
+    private InvitationProblem _problem;
+    private InvitationProblem? _error;
+    private string _name = "";
+    private bool _busy;
+
+    [Parameter] public string Token { get; set; } = "";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _stage = Stage.Loading;
+        _error = null;
+        _accepted = null;
+        if (!Invitations.IsAvailable)
+        {
+            Fail(InvitationProblem.Unavailable);
+            return;
+        }
+
+        var result = await Invitations.PreviewAsync(Token);
+        if (!result.Succeeded)
+        {
+            Fail(result.Problem!.Value);
+            return;
+        }
+
+        _preview = result.Value;
+        _stage = Stage.Preview;
+        if (_name.Length == 0)
+        {
+            try
+            {
+                _name = (await Profiles.GetAsync())?.Nickname ?? "";
+            }
+            catch (Exception exception)
+            {
+                // Le surnom n'est qu'une aide : sans lui, la personne tape son nom.
+                Console.Error.WriteLine(exception);
+            }
+        }
+    }
+
+    private void Fail(InvitationProblem problem)
+    {
+        _problem = problem;
+        _stage = Stage.Problem;
+    }
+
+    private async Task JoinAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            var result = await Invitations.AcceptAsync(Token, _name);
+            if (result.Succeeded)
+            {
+                _accepted = result.Value;
+                _stage = Stage.Joined;
+            }
+            else if (result.Problem is InvitationProblem.Revoked or InvitationProblem.Expired or InvitationProblem.Full
+                or InvitationProblem.NotFound)
+            {
+                // Le lien a changé depuis l'aperçu : on relit son état pour le dire clairement.
+                await OnParametersSetAsync();
+            }
+            else
+            {
+                _error = result.Problem;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
