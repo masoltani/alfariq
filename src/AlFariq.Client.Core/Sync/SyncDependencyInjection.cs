@@ -1,4 +1,7 @@
+using AlFariq.Application.Auth;
+using AlFariq.Application.Invitations;
 using AlFariq.Application.Sync;
+using AlFariq.Client.Core.Invitations;
 using AlFariq.Client.Core.Storage;
 using AlFariq.Client.Core.Sync;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,6 +29,12 @@ public static class SyncDependencyInjection
             sp.GetRequiredService<SyncOptions>()));
         services.TryAddSingleton<SyncService>();
         services.TryAddSingleton<ISyncService>(sp => sp.GetRequiredService<SyncService>());
+
+        // US-026 : les invitations par lien passent par la même API.
+        services.TryAddSingleton<IInvitationService>(sp => new InvitationClient(
+            new HttpClient { Timeout = TimeSpan.FromSeconds(90) },
+            sp.GetRequiredService<SyncOptions>(),
+            sp.GetRequiredService<IAccountService>()));
         return services;
     }
 }

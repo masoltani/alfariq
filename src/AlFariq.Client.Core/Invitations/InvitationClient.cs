@@ -1,0 +1,170 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using AlFariq.Application.Auth;
+using AlFariq.Application.Invitations;
+using AlFariq.Client.Core.Sync;
+using AlFariq.Domain;
+
+namespace AlFariq.Client.Core.Invitations;
+
+/// <summary>Appelle les points d'entrée d'invitation de l'API (US-026).</summary>
+public sealed class InvitationClient : IInvitationService
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private readonly HttpClient _http;
+    private readonly SyncOptions _options;
+    private readonly IAccountService _account;
+
+    public InvitationClient(HttpClient http, SyncOptions options, IAccountService account)
+    {
+        _http = http;
+        _options = options;
+        _account = account;
+    }
+
+    public bool IsAvailable => _options.IsConfigured && _account.IsConfigured;
+
+    public bool IsSignedIn => _account.Session is not null;
+
+    public Task<InvitationResult<CreatedInvitation>> CreateAsync(
+        CreateInvitationRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<CreatedInvitation>(HttpMethod.Post, "invitations", request, signedIn: true, cancellationToken);
+
+    public Task<InvitationResult<InvitationList>> ListAsync(
+        InvitationTarget target, Guid targetId, CancellationToken cancellationToken = default) =>
+        SendAsync<InvitationList>(
+            HttpMethod.Get, $"invitations?target={target}&targetId={targetId}", null, signedIn: true, cancellationToken);
+
+    public async Task<InvitationResult<bool>> RevokeAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var result = await SendAsync<object>(
+            HttpMethod.Delete, $"invitations/{id}", null, signedIn: true, cancellationToken);
+        return result.Succeeded
+            ? InvitationResult<bool>.Success(true)
+            : InvitationResult<bool>.Failure(result.Problem!.Value);
+    }
+
+    public Task<InvitationResult<InvitationPreview>> PreviewAsync(
+        string token, CancellationToken cancellationToken = default) =>
+        SendAsync<InvitationPreview>(
+            HttpMethod.Post, "invitations/preview", new InvitationTokenRequest(token), signedIn: false, cancellationToken);
+
+    public Task<InvitationResult<AcceptedInvitation>> AcceptAsync(
+        string token, string displayName, CancellationToken cancellationToken = default) =>
+        SendAsync<AcceptedInvitation>(
+            HttpMethod.Post,
+            "invitations/accept",
+            new AcceptInvitationRequest(token, displayName),
+            signedIn: true,
+            cancellationToken);
+
+    public Task<InvitationResult<JoinedList>> JoinedAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<JoinedList>(HttpMethod.Get, "invitations/joined", null, signedIn: true, cancellationToken);
+
+    private async Task<InvitationResult<T>> SendAsync<T>(
+        HttpMethod method, string path, object? body, bool signedIn, CancellationToken cancellationToken)
+    {
+        if (!IsAvailable)
+        {
+            return InvitationResult<T>.Failure(InvitationProblem.Unavailable);
+        }
+
+        string? token = null;
+        if (signedIn)
+        {
+            token = await _account.GetAccessTokenAsync();
+            if (token is null)
+            {
+                return InvitationResult<T>.Failure(InvitationProblem.Unauthorized);
+            }
+        }
+
+        try
+        {
+            using var message = new HttpRequestMessage(method, _options.Endpoint(path));
+            if (body is not null)
+            {
+                message.Content = new StringContent(JsonSerializer.Serialize(body, Json), Encoding.UTF8, "application/json");
+            }
+
+            if (token is not null)
+            {
+                message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            }
+
+            using var response = await _http.SendAsync(message, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                return InvitationResult<T>.Failure(await ProblemOfAsync(response, cancellationToken));
+            }
+
+            if (typeof(T) == typeof(object))
+            {
+                return InvitationResult<T>.Success(default!);
+            }
+
+            var parsed = JsonSerializer.Deserialize<T>(
+                await response.Content.ReadAsStringAsync(cancellationToken), Json);
+            return parsed is null
+                ? InvitationResult<T>.Failure(InvitationProblem.Server)
+                : InvitationResult<T>.Success(parsed);
+        }
+        catch (HttpRequestException)
+        {
+            return InvitationResult<T>.Failure(InvitationProblem.Offline);
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Délai dépassé : le serveur gratuit met du temps à se réveiller.
+            return InvitationResult<T>.Failure(InvitationProblem.Offline);
+        }
+        catch (JsonException)
+        {
+            return InvitationResult<T>.Failure(InvitationProblem.Server);
+        }
+    }
+
+    // Le serveur répond un « problem details » dont « code » dit pourquoi ; sans lui, le code HTTP décide.
+    private static async Task<InvitationProblem> ProblemOfAsync(
+        HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        string? code = null;
+        try
+        {
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            if (document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("code", out var property))
+            {
+                code = property.GetString();
+            }
+        }
+        catch (JsonException)
+        {
+            // Pas de corps lisible : le code HTTP suffit.
+        }
+
+        return code switch
+        {
+            "revoked" => InvitationProblem.Revoked,
+            "expired" => InvitationProblem.Expired,
+            "full" => InvitationProblem.Full,
+            "own" => InvitationProblem.Own,
+            "too_many" => InvitationProblem.TooMany,
+            "invalid" => InvitationProblem.Invalid,
+            "not_found" => InvitationProblem.NotFound,
+            _ => response.StatusCode switch
+            {
+                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => InvitationProblem.Unauthorized,
+                HttpStatusCode.NotFound => InvitationProblem.NotFound,
+                HttpStatusCode.Gone => InvitationProblem.Expired,
+                HttpStatusCode.TooManyRequests => InvitationProblem.TooMany,
+                HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity => InvitationProblem.Invalid,
+                HttpStatusCode.ServiceUnavailable => InvitationProblem.Unavailable,
+                _ => InvitationProblem.Server,
+            },
+        };
+    }
+}

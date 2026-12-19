@@ -20,6 +20,11 @@ services:
         sync: false
       - key: Cors__AllowedOrigins__0
         value: https://masoltani.github.io
+      # US-026 : adresses publiques pour les liens d'invitation (l'API qui porte le lien, la PWA où il mène).
+      - key: Invitations__PublicUrl
+        value: https://alfariq-api-test.onrender.com
+      - key: Invitations__AppUrl
+        value: https://masoltani.github.io/alfariq
 
   - type: web
     name: alfariq-api
@@ -40,3 +45,8 @@ services:
         sync: false
       - key: Cors__AllowedOrigins__0
         value: https://masoltani.github.io
+      # US-026 : adresses publiques pour les liens d'invitation (l'API qui porte le lien, la PWA où il mène).
+      - key: Invitations__PublicUrl
+        value: https://alfariq-api.onrender.com
+      - key: Invitations__AppUrl
+        value: https://masoltani.github.io/alfariq

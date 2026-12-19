@@ -767,4 +767,72 @@
   <data name="MyTeams_SquadLocked" xml:space="preserve">
     <value>Seuls le président et l’entraîneur modifient la composition de l’équipe.</value>
   </data>
+  <data name="Invite_Title" xml:space="preserve"><value>Inviter par lien</value></data>
+  <data name="Invite_NeedAccount" xml:space="preserve"><value>Pour inviter des personnes, il faut un compte : le lien passe par le serveur.</value></data>
+  <data name="Invite_OpenAccount" xml:space="preserve"><value>Ouvrir mon compte</value></data>
+  <data name="Invite_NeedNetwork" xml:space="preserve"><value>Créer ou révoquer un lien demande du réseau.</value></data>
+  <data name="Invite_Places" xml:space="preserve"><value>Nombre de places</value></data>
+  <data name="Invite_Validity" xml:space="preserve"><value>Durée du lien</value></data>
+  <data name="Invite_Days" xml:space="preserve"><value>{0} jours</value></data>
+  <data name="Invite_Create" xml:space="preserve"><value>Créer un lien</value></data>
+  <data name="Invite_Copied" xml:space="preserve"><value>Lien copié.</value></data>
+  <data name="Invite_LinkLabel" xml:space="preserve"><value>Lien à partager</value></data>
+  <data name="Invite_LinkOnce" xml:space="preserve"><value>Ce lien n'est affiché qu'une fois : le serveur n'en garde qu'une empreinte. Pour le repartager, crée-en un autre.</value></data>
+  <data name="Invite_Share" xml:space="preserve"><value>Partager</value></data>
+  <data name="Invite_Copy" xml:space="preserve"><value>Copier</value></data>
+  <data name="Invite_WhatsApp" xml:space="preserve"><value>WhatsApp</value></data>
+  <data name="Invite_Sms" xml:space="preserve"><value>SMS</value></data>
+  <data name="Invite_Email" xml:space="preserve"><value>E-mail</value></data>
+  <data name="Invite_Links" xml:space="preserve"><value>Mes liens</value></data>
+  <data name="Invite_Status_Active" xml:space="preserve"><value>Actif</value></data>
+  <data name="Invite_Status_Expired" xml:space="preserve"><value>Expiré</value></data>
+  <data name="Invite_Status_Revoked" xml:space="preserve"><value>Révoqué</value></data>
+  <data name="Invite_Status_Full" xml:space="preserve"><value>Complet</value></data>
+  <data name="Invite_Uses" xml:space="preserve"><value>{0} sur {1} places prises</value></data>
+  <data name="Invite_Expires" xml:space="preserve"><value>Expire le {0}</value></data>
+  <data name="Invite_Revoke" xml:space="preserve"><value>Révoquer</value></data>
+  <data name="Invite_Members" xml:space="preserve"><value>Entrés par un lien</value></data>
+  <data name="Invite_MailSubject" xml:space="preserve"><value>Invitation : {0}</value></data>
+  <data name="Invite_ShareText" xml:space="preserve"><value>{0} : rejoins-nous sur AlFariq. {1}</value></data>
+  <data name="Invite_MatchTitle" xml:space="preserve"><value>Match de {0}</value></data>
+  <data name="Invite_Problem_Unavailable" xml:space="preserve"><value>Les invitations ne sont pas disponibles dans cette installation.</value></data>
+  <data name="Invite_Problem_Offline" xml:space="preserve"><value>Le serveur n'est pas joignable. Réessaie quand tu as du réseau.</value></data>
+  <data name="Invite_Problem_Unauthorized" xml:space="preserve"><value>Ta session n'est plus valable : reconnecte-toi.</value></data>
+  <data name="Invite_Problem_NotFound" xml:space="preserve"><value>Ce lien n'existe pas ou n'existe plus.</value></data>
+  <data name="Invite_Problem_Revoked" xml:space="preserve"><value>L'organisateur a révoqué ce lien.</value></data>
+  <data name="Invite_Problem_Expired" xml:space="preserve"><value>Ce lien a expiré.</value></data>
+  <data name="Invite_Problem_Full" xml:space="preserve"><value>Toutes les places sont prises.</value></data>
+  <data name="Invite_Problem_Own" xml:space="preserve"><value>C'est ton propre lien d'invitation.</value></data>
+  <data name="Invite_Problem_TooMany" xml:space="preserve"><value>Trop de liens actifs ou trop de demandes : révoque un lien ou attends une minute.</value></data>
+  <data name="Invite_Problem_Invalid" xml:space="preserve"><value>Le serveur a refusé la demande. Vérifie le nombre de places et la durée.</value></data>
+  <data name="Invite_Problem_Server" xml:space="preserve"><value>Le serveur a rencontré un problème. Réessaie plus tard.</value></data>
+  <data name="Join_Title" xml:space="preserve"><value>Invitation</value></data>
+  <data name="Join_Loading" xml:space="preserve"><value>Chargement de l'invitation…</value></data>
+  <data name="Join_Team" xml:space="preserve"><value>Tu es invité à rejoindre l'équipe {0}</value></data>
+  <data name="Join_Match" xml:space="preserve"><value>Tu es invité au match : {0}</value></data>
+  <data name="Join_When" xml:space="preserve"><value>Quand</value></data>
+  <data name="Join_Where" xml:space="preserve"><value>Où</value></data>
+  <data name="Join_PlacesLeft" xml:space="preserve"><value>Places restantes</value></data>
+  <data name="Join_Status_Revoked" xml:space="preserve"><value>L'organisateur a révoqué ce lien.</value></data>
+  <data name="Join_Status_Expired" xml:space="preserve"><value>Ce lien a expiré.</value></data>
+  <data name="Join_Status_Full" xml:space="preserve"><value>Toutes les places sont prises.</value></data>
+  <data name="Join_NeedAccount" xml:space="preserve"><value>Pour répondre, il faut un compte. L'inscription est courte : une adresse e-mail et un mot de passe.</value></data>
+  <data name="Join_AfterSignUp" xml:space="preserve"><value>Une fois connecté, tu reviens ici pour rejoindre.</value></data>
+  <data name="Join_SignUp" xml:space="preserve"><value>Créer un compte</value></data>
+  <data name="Join_SignIn" xml:space="preserve"><value>J'ai déjà un compte</value></data>
+  <data name="Join_Name" xml:space="preserve"><value>Ton nom pour l'organisateur</value></data>
+  <data name="Join_NameHint" xml:space="preserve"><value>C'est le nom que l'organisateur verra.</value></data>
+  <data name="Join_Action" xml:space="preserve"><value>Rejoindre</value></data>
+  <data name="Join_Joined" xml:space="preserve"><value>Tu as rejoint : {0}</value></data>
+  <data name="Join_AlreadyMember" xml:space="preserve"><value>Tu étais déjà dans : {0}</value></data>
+  <data name="Join_YourRole" xml:space="preserve"><value>Ton rôle : {0}</value></data>
+  <data name="Join_NoSharedDataYet" xml:space="preserve"><value>Le partage de l'effectif et des matchs avec les membres arrive plus tard : pour l'instant, l'organisateur sait que tu as rejoint.</value></data>
+  <data name="Memberships_Title" xml:space="preserve"><value>Mes adhésions</value></data>
+  <data name="Memberships_MoreHint" xml:space="preserve"><value>Les équipes et les matchs que tu as rejoints par un lien.</value></data>
+  <data name="Memberships_Open" xml:space="preserve"><value>Voir mes adhésions</value></data>
+  <data name="Memberships_NeedAccount" xml:space="preserve"><value>Connecte-toi pour voir les équipes et les matchs que tu as rejoints.</value></data>
+  <data name="Memberships_Empty" xml:space="preserve"><value>Tu n'as encore rejoint aucune équipe ni aucun match par un lien.</value></data>
+  <data name="Memberships_Team" xml:space="preserve"><value>Équipe</value></data>
+  <data name="Memberships_Match" xml:space="preserve"><value>Match</value></data>
+  <data name="Memberships_Since" xml:space="preserve"><value>depuis le {0}</value></data>
 </root>

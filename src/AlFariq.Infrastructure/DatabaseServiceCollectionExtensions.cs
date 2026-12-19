@@ -41,6 +41,7 @@ public static class DatabaseServiceCollectionExtensions
         {
             services.AddDbContext<AlFariqDbContext>(options => options.UseAlFariqDatabase(urlOrConnectionString));
             services.AddScoped<ISyncStore, PostgresSyncStore>();
+            services.AddScoped<IInvitationStore, PostgresInvitationStore>();
         }
 
         return services;

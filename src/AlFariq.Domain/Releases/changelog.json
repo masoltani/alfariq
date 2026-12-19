@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.33.0",
+      "date": "2026-12-19",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Tu peux inviter des personnes à une équipe ou à un match par un lien à partager sur WhatsApp, par SMS ou par e-mail. Le lien expire (durée réglable), se révoque et ne dépasse pas le nombre de places. La personne invitée voit un aperçu, crée un compte en quelques secondes puis rejoint. Il faut un compte et du réseau.",
+            "en": "You can invite people to a team or a match with a link to share on WhatsApp, by SMS or by e-mail. The link expires (adjustable), can be revoked and never goes past the number of places. The invited person sees a preview, creates an account in a few seconds and joins. An account and a connection are needed.",
+            "ar": "يمكنك دعوة أشخاص إلى فريق أو مباراة برابط يُشارَك عبر واتساب أو رسالة نصية أو بريد إلكتروني. تنتهي صلاحية الرابط (بمدة قابلة للضبط) ويمكن إلغاؤه ولا يتجاوز عدد الأماكن. يرى المدعو معاينة وينشئ حسابًا في ثوانٍ ثم ينضم. يلزم حساب واتصال بالشبكة."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.32.0",
       "date": "2026-12-18",
       "changes": [

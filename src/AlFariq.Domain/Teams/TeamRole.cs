@@ -26,6 +26,9 @@ public readonly record struct TeamAccess(bool HasPresident, TeamRole? MyRole)
     /// <summary>Modifier la composition de l'équipe : le président et l'entraîneur.</summary>
     public bool CanEditSquad => !HasPresident || MyRole is TeamRole.President or TeamRole.Coach;
 
+    /// <summary>Inviter par lien : le président, l'entraîneur et l'organisateur.</summary>
+    public bool CanInvite => !HasPresident || MyRole is TeamRole.President or TeamRole.Coach or TeamRole.Organizer;
+
     /// <summary>Modifier l'équipe, les rôles, l'archiver ou la supprimer : le président.</summary>
     public bool CanManageTeam => !HasPresident || MyRole is TeamRole.President;
 }

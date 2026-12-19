@@ -1,0 +1,3872 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 258f827..10508fe 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.32.0</Version>
++    <Version>0.33.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/backend.md b/docs/backend.md
+index 2cc41b6..4d9fead 100644
+--- a/docs/backend.md
++++ b/docs/backend.md
+@@ -39,6 +39,7 @@ Ne jamais modifier une migration déjà appliquée dans un environnement.
+ ## Exploitation
+ 
+ - **Synchronisation (US-022)** : `POST /sync`, protégé par le jeton Supabase. Variables de l'API : `Supabase__Url` (obligatoire pour la synchronisation) et, pour un ancien projet à clé partagée, `Supabase__JwtSecret`. Voir `docs/sync.md`.
++- **Invitations (US-026)** : `POST /invitations`, `GET /invitations`, `DELETE /invitations/{id}`, `POST /invitations/accept`, `GET /invitations/joined`, `POST /invitations/preview` et la page d'aperçu publique `GET /i/{jeton}`. Variables de l'API : `Invitations__PublicUrl` (adresse publique de l'API, celle que porte le lien partagé ; sinon l'adresse de la requête) et `Invitations__AppUrl` (adresse de la PWA, vers laquelle mène la page d'aperçu, par exemple `https://masoltani.github.io/alfariq`). Les jetons sont stockés hachés, ne sont jamais journalisés (ne pas ajouter de journal du chemin de `/i/…`) et les points d'entrée ont une limite de débit (30 par minute). La migration `Invitations` doit être appliquée avant le déploiement.
+ - **Santé** : `GET /health` (processus vivant, version, commit) ; `GET /health/ready` (base joignable et à jour, 503 sinon).
+ - **Journaux** : Render → service → Logs (une ligne JSON par événement). Une réponse d'erreur contient `traceId` : le rechercher dans les journaux.
+ - **Retour arrière** : redéployer le commit précédent depuis Render ; une migration s'annule par une nouvelle migration corrective.
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index a9aa92b..338d330 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -582,6 +582,8 @@ Critères d'acceptation :
+ - Le lien affiche un aperçu lisible dans les messageries (titre, date, lieu).
+ - Une invitation ne peut pas être utilisée au-delà du nombre de places.
+ 
++**Note (US-026)** : premier lot, **lien et adhésion sans partage de données** (choix validé) ; l'équipe ou le match invités sont les deux cibles. Le serveur n'a pas de notion d'équipe ni de match (leurs données restent privées dans la synchronisation de chaque compte) : l'organisateur envoie le titre, la date et le lieu de l'aperçu, et le serveur compte les places et note qui est entré. Tables `invitations` et `invitation_members` (migration `Invitations`, RLS sans politique) ; le jeton (256 bits aléatoires) n'est jamais gardé, seulement son empreinte SHA-256, et n'est montré qu'à la création (pour repartager, on crée un autre lien). Points d'entrée de l'API : `POST /invitations` (créer), `GET /invitations?target=&targetId=` (liens et personnes entrées), `DELETE /invitations/{id}` (révoquer), `POST /invitations/accept` (rejoindre), `GET /invitations/joined` (mes adhésions), `POST /invitations/preview` (aperçu sans compte) et `GET /i/{jeton}` (page d'aperçu avec balises Open Graph, qui mène vers l'appli `…/invitation/{jeton}`). L'acceptation verrouille la ligne du lien dans une transaction : la dernière place ne peut pas être prise deux fois ; reprendre le même lien ne prend pas de place ; le créateur ne rejoint pas son propre lien ; un lien révoqué ou expiré refuse les nouveaux venus mais garde ceux déjà entrés. Une équipe rejointe donne le rôle « joueur » (US-025). Les jetons passent dans le corps des requêtes, jamais dans l'adresse d'API, et ne sont pas journalisés ; limite de 30 appels par minute et par compte (ou par adresse IP sans compte) et 20 liens actifs par équipe ou match. L'appli : carte « Inviter par lien » sur la fiche d'une équipe (président, entraîneur, organisateur) et d'un match prévu (partage natif, WhatsApp, SMS, e-mail, copie), page d'accueil `invitation/{jeton}` (aperçu, puis inscription courte et retour automatique, puis nom montré à l'organisateur) et « Mes adhésions » (`adhesions`). Tout exige le réseau et un compte ; aucune donnée locale ni sauvegarde ne change. **Limites** : l'effectif, les matchs et les droits ne sont pas encore partagés entre comptes (lot suivant : espace de synchronisation partagé, avec les droits de l'US-025 refaits côté serveur) ; la date de l'aperçu est en UTC (le serveur ne garde pas le fuseau) ; l'invité n'est pas encore rattaché à un joueur du répertoire (US-028) ; les réponses « Je viens » sont à l'US-027 ; les liens expirés ne sont pas encore purgés.
++
+ ### US-027 — Répondre à une invitation (RSVP)
+ En tant que joueur invité, je veux répondre « Je viens », « Je ne viens pas » ou « Peut-être » afin que l'organisateur sache sur qui compter.
+ Priorité : M — Taille : M — Dépend de : US-026
+diff --git a/render.yaml b/render.yaml
+index d254781..cd8648f 100644
+--- a/render.yaml
++++ b/render.yaml
+@@ -20,6 +20,11 @@ services:
+         sync: false
+       - key: Cors__AllowedOrigins__0
+         value: https://masoltani.github.io
++      # US-026 : adresses publiques pour les liens d'invitation (l'API qui porte le lien, la PWA où il mène).
++      - key: Invitations__PublicUrl
++        value: https://alfariq-api-test.onrender.com
++      - key: Invitations__AppUrl
++        value: https://masoltani.github.io/alfariq
+ 
+   - type: web
+     name: alfariq-api
+@@ -40,3 +45,8 @@ services:
+         sync: false
+       - key: Cors__AllowedOrigins__0
+         value: https://masoltani.github.io
++      # US-026 : adresses publiques pour les liens d'invitation (l'API qui porte le lien, la PWA où il mène).
++      - key: Invitations__PublicUrl
++        value: https://alfariq-api.onrender.com
++      - key: Invitations__AppUrl
++        value: https://masoltani.github.io/alfariq
+diff --git a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+new file mode 100644
+index 0000000..905dbef
+--- /dev/null
++++ b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+@@ -0,0 +1,128 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Api;
++
++/// <summary>Les points d'entrée des invitations (US-026).</summary>
++public static class InvitationEndpoints
++{
++    /// <summary>Limite de débit : les liens servent à inviter des inconnus, on évite qu'on les essaie un à un.</summary>
++    public const string RateLimitPolicy = "invitations";
++
++    public static IEndpointRouteBuilder MapInvitationEndpoints(this IEndpointRouteBuilder endpoints)
++    {
++        ArgumentNullException.ThrowIfNull(endpoints);
++
++        endpoints.MapPost("/invitations", CreateAsync).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapGet("/invitations", ListAsync).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapDelete("/invitations/{id:guid}", RevokeAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapPost("/invitations/accept", AcceptAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapGet("/invitations/joined", JoinedAsync).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
++
++        // Sans compte : la personne voit l'aperçu avant de s'inscrire (RG-INV-03).
++        endpoints.MapPost("/invitations/preview", PreviewAsync).RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapGet("/i/{token}", PageAsync).RequireRateLimiting(RateLimitPolicy);
++        return endpoints;
++    }
++
++    private static async Task<IResult> CreateAsync(
++        CreateInvitationRequest request, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++        {
++            var created = await service.CreateAsync(userId, request, LinkBase(http), cancellationToken);
++            return Results.Json(created, statusCode: StatusCodes.Status201Created);
++        });
++
++    private static async Task<IResult> ListAsync(
++        InvitationTarget target, Guid targetId, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++            Results.Ok(await service.ListAsync(userId, target, targetId, cancellationToken)));
++
++    private static async Task<IResult> RevokeAsync(Guid id, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++            await service.RevokeAsync(userId, id, cancellationToken)
++                ? Results.NoContent()
++                : Problem(404, "not_found", "Ce lien n'existe pas."));
++
++    private static async Task<IResult> AcceptAsync(
++        AcceptInvitationRequest request, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++            Results.Ok(await service.AcceptAsync(userId, request, cancellationToken)));
++
++    private static async Task<IResult> JoinedAsync(HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) => Results.Ok(await service.JoinedAsync(userId, cancellationToken)));
++
++    private static async Task<IResult> PreviewAsync(
++        InvitationTokenRequest request, HttpContext http, CancellationToken cancellationToken)
++    {
++        var service = http.RequestServices.GetService<InvitationService>();
++        if (service is null)
++        {
++            return Problem(503, "unavailable", "La base de données n'est pas configurée.");
++        }
++
++        var preview = await service.PreviewAsync(request?.Token, cancellationToken);
++        http.Response.Headers.CacheControl = "no-store";
++        return preview is null ? Problem(404, "not_found", "Ce lien n'existe pas.") : Results.Ok(preview);
++    }
++
++    private static async Task<IResult> PageAsync(string token, HttpContext http, CancellationToken cancellationToken)
++    {
++        var options = http.RequestServices.GetRequiredService<InvitationOptions>();
++        var service = http.RequestServices.GetService<InvitationService>();
++        var language = InvitationPage.LanguageOf(http.Request.Headers.AcceptLanguage);
++
++        // Le jeton n'est jamais journalisé. Même un lien inconnu mène à l'appli, qui dira ce qu'il en est.
++        var appLink = AppLink(options, token);
++        var preview = service is null ? null : await service.PreviewAsync(token, cancellationToken);
++        var html = preview is null
++            ? InvitationPage.RenderUnknown(appLink, language)
++            : InvitationPage.Render(preview, appLink, $"{LinkBase(http)}/i/{token}", language);
++
++        http.Response.Headers.CacheControl = "no-store";
++        http.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
++        http.Response.Headers["Referrer-Policy"] = "no-referrer";
++        return Results.Content(html, "text/html; charset=utf-8", statusCode: preview is null ? 404 : 200);
++    }
++
++    private static async Task<IResult> RunAsync(HttpContext http, Func<InvitationService, Guid, Task<IResult>> action)
++    {
++        if (!Guid.TryParse(http.User.FindFirst("sub")?.Value, out var userId))
++        {
++            return Problem(401, "unauthorized", "Jeton sans identifiant.");
++        }
++
++        var service = http.RequestServices.GetService<InvitationService>();
++        if (service is null)
++        {
++            return Problem(503, "unavailable", "La base de données n'est pas configurée.");
++        }
++
++        try
++        {
++            return await action(service, userId);
++        }
++        catch (InvitationRequestException exception)
++        {
++            return Problem(exception.Status, exception.Code, exception.Message);
++        }
++    }
++
++    // Le lien partagé pointe vers l'API (adresse publique configurée, sinon celle de la requête).
++    private static string LinkBase(HttpContext http) =>
++        http.RequestServices.GetRequiredService<InvitationOptions>().PublicUrl is { Length: > 0 } configured
++            ? configured
++            : $"{http.Request.Scheme}://{http.Request.Host}";
++
++    // Sans adresse d'appli configurée, la page reste lisible mais ne mène nulle part.
++    private static string AppLink(InvitationOptions options, string token) =>
++        string.IsNullOrEmpty(options.AppUrl) ? "#" : $"{options.AppUrl}/invitation/{Uri.EscapeDataString(token)}";
++
++    private static IResult Problem(int status, string code, string detail) => Results.Problem(
++        statusCode: status,
++        detail: detail,
++        extensions: new Dictionary<string, object?> { ["code"] = code });
++}
+diff --git a/src/AlFariq.Api/Invitations/InvitationPage.cs b/src/AlFariq.Api/Invitations/InvitationPage.cs
+new file mode 100644
+index 0000000..4ee251c
+--- /dev/null
++++ b/src/AlFariq.Api/Invitations/InvitationPage.cs
+@@ -0,0 +1,147 @@
++using System.Globalization;
++using AlFariq.Domain;
++
++namespace AlFariq.Api;
++
++/// <summary>
++/// La page d'aperçu d'un lien (US-026). L'appli est une application statique : les messageries ne peuvent pas lire son
++/// contenu. Ce lien-ci pointe donc vers l'API, qui répond une page minimale avec les balises Open Graph (titre, date,
++/// lieu), puis envoie la personne vers l'appli. Tout ce qui vient d'un utilisateur est échappé.
++/// </summary>
++public static class InvitationPage
++{
++    /// <summary>La langue de la page : arabe, anglais ou français (par défaut), d'après <c>Accept-Language</c>.</summary>
++    public static string LanguageOf(string? acceptLanguage)
++    {
++        var first = (acceptLanguage ?? "").Split(',', ';')[0].Trim().ToLowerInvariant();
++        return first.StartsWith("ar", StringComparison.Ordinal) ? "ar"
++            : first.StartsWith("en", StringComparison.Ordinal) ? "en"
++            : "fr";
++    }
++
++    /// <summary>La page ; <paramref name="appLink"/> est l'adresse de l'appli où mène la personne.</summary>
++    public static string Render(InvitationPreview preview, string appLink, string pageLink, string language)
++    {
++        ArgumentNullException.ThrowIfNull(preview);
++
++        var texts = TextsFor(language);
++        var heading = Encode(string.Format(
++            CultureInfo.InvariantCulture,
++            preview.Target == InvitationTarget.Team ? texts.TeamTitle : texts.MatchTitle,
++            preview.Title));
++        var description = Encode(Describe(preview, texts));
++        var direction = language == "ar" ? "rtl" : "ltr";
++
++        return $"""
++            <!doctype html>
++            <html lang="{language}" dir="{direction}">
++            <head>
++            <meta charset="utf-8">
++            <meta name="viewport" content="width=device-width, initial-scale=1">
++            <meta name="robots" content="noindex, nofollow">
++            <meta name="referrer" content="no-referrer">
++            <title>{heading}</title>
++            <meta property="og:type" content="website">
++            <meta property="og:site_name" content="AlFariq">
++            <meta property="og:title" content="{heading}">
++            <meta property="og:description" content="{description}">
++            <meta property="og:url" content="{Encode(pageLink)}">
++            <meta name="description" content="{description}">
++            <meta http-equiv="refresh" content="0;url={Encode(appLink)}">
++            </head>
++            <body>
++            <h1>{heading}</h1>
++            <p>{description}</p>
++            <p><a href="{Encode(appLink)}">{Encode(texts.Open)}</a></p>
++            </body>
++            </html>
++            """;
++    }
++
++    /// <summary>La page d'un lien inconnu : rien n'est révélé, et la personne est quand même envoyée vers l'appli.</summary>
++    public static string RenderUnknown(string appLink, string language)
++    {
++        var texts = TextsFor(language);
++        var direction = language == "ar" ? "rtl" : "ltr";
++        return $"""
++            <!doctype html>
++            <html lang="{language}" dir="{direction}">
++            <head>
++            <meta charset="utf-8">
++            <meta name="viewport" content="width=device-width, initial-scale=1">
++            <meta name="robots" content="noindex, nofollow">
++            <meta name="referrer" content="no-referrer">
++            <title>{Encode(texts.Unknown)}</title>
++            <meta http-equiv="refresh" content="0;url={Encode(appLink)}">
++            </head>
++            <body>
++            <p>{Encode(texts.Unknown)}</p>
++            <p><a href="{Encode(appLink)}">{Encode(texts.Open)}</a></p>
++            </body>
++            </html>
++            """;
++    }
++
++    private static string Describe(InvitationPreview preview, Texts texts)
++    {
++        var parts = new List<string>();
++        if (preview.Status != InvitationStatus.Active)
++        {
++            parts.Add(preview.Status switch
++            {
++                InvitationStatus.Revoked => texts.Revoked,
++                InvitationStatus.Expired => texts.Expired,
++                _ => texts.Full,
++            });
++        }
++
++        if (preview.StartsAt is { } start)
++        {
++            parts.Add(start.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture));
++        }
++
++        if (!string.IsNullOrWhiteSpace(preview.Location))
++        {
++            parts.Add(preview.Location);
++        }
++
++        if (preview.Status == InvitationStatus.Active)
++        {
++            parts.Add(string.Format(CultureInfo.InvariantCulture, texts.Places, preview.PlacesLeft));
++        }
++
++        return string.Join(" · ", parts);
++    }
++
++    // Seuls les cinq caractères qui ouvrent ou ferment du HTML sont remplacés : la page est en UTF-8, et l'arabe ou les
++    // accents restent lisibles dans le code source que lisent les messageries.
++    private static string Encode(string value) => value
++        .Replace("&", "&amp;", StringComparison.Ordinal)
++        .Replace("<", "&lt;", StringComparison.Ordinal)
++        .Replace(">", "&gt;", StringComparison.Ordinal)
++        .Replace("\"", "&quot;", StringComparison.Ordinal)
++        .Replace("'", "&#39;", StringComparison.Ordinal);
++
++    private static Texts TextsFor(string language) => language switch
++    {
++        "ar" => new Texts(
++            "دعوة للانضمام إلى فريق {0}", "دعوة إلى مباراة: {0}", "فتح التطبيق", "{0} مكان متبقٍّ",
++            "ألغى المنظّم هذا الرابط", "انتهت صلاحية هذا الرابط", "لا توجد أماكن متبقية", "رابط غير معروف"),
++        "en" => new Texts(
++            "Invitation to join {0}", "Invitation to a match: {0}", "Open the app", "{0} places left",
++            "The organizer revoked this link", "This link has expired", "No places left", "Unknown link"),
++        _ => new Texts(
++            "Invitation à rejoindre {0}", "Invitation à un match : {0}", "Ouvrir l'appli", "{0} places restantes",
++            "L'organisateur a révoqué ce lien", "Ce lien a expiré", "Plus de places", "Lien inconnu"),
++    };
++
++    private sealed record Texts(
++        string TeamTitle,
++        string MatchTitle,
++        string Open,
++        string Places,
++        string Revoked,
++        string Expired,
++        string Full,
++        string Unknown);
++}
+diff --git a/src/AlFariq.Api/Invitations/InvitationService.cs b/src/AlFariq.Api/Invitations/InvitationService.cs
+new file mode 100644
+index 0000000..8a1f5f7
+--- /dev/null
++++ b/src/AlFariq.Api/Invitations/InvitationService.cs
+@@ -0,0 +1,206 @@
++using AlFariq.Domain;
++using AlFariq.Infrastructure;
++
++namespace AlFariq.Api;
++
++/// <summary>La demande est refusée ; le code dit pourquoi, pour que l'appli affiche le bon message.</summary>
++public sealed class InvitationRequestException : Exception
++{
++    public InvitationRequestException(int status, string code, string message)
++        : base(message)
++    {
++        Status = status;
++        Code = code;
++    }
++
++    /// <summary>Le code HTTP à répondre.</summary>
++    public int Status { get; }
++
++    /// <summary>Un mot stable : <c>invalid</c>, <c>not_found</c>, <c>revoked</c>, <c>expired</c>, <c>full</c>...</summary>
++    public string Code { get; }
++}
++
++/// <summary>Où mener les personnes qui ouvrent un lien (valeurs publiques, remplies au déploiement).</summary>
++/// <param name="PublicUrl">L'adresse publique de l'API : c'est elle que porte le lien partagé ; sinon celle de la requête.</param>
++/// <param name="AppUrl">L'adresse de l'appli (PWA), vers laquelle la page d'aperçu envoie la personne.</param>
++public sealed record InvitationOptions(string? PublicUrl, string? AppUrl)
++{
++    public static InvitationOptions From(IConfiguration configuration) => new(
++        configuration["Invitations:PublicUrl"]?.Trim().TrimEnd('/'),
++        configuration["Invitations:AppUrl"]?.Trim().TrimEnd('/'));
++}
++
++/// <summary>
++/// Les liens d'invitation (US-026). Le serveur ne connaît ni les équipes ni les matchs de l'appareil : il garde ce que
++/// l'organisateur lui donne pour l'aperçu, compte les places et se souvient de qui est entré. Le jeton n'est jamais
++/// écrit : seule son empreinte l'est.
++/// </summary>
++public sealed class InvitationService
++{
++    /// <summary>Liens actifs d'une même équipe ou d'un même match : au-delà, il faut en révoquer.</summary>
++    public const int MaxActiveLinks = 20;
++
++    private readonly IInvitationStore _store;
++    private readonly TimeProvider _clock;
++
++    public InvitationService(IInvitationStore store, TimeProvider clock)
++    {
++        _store = store;
++        _clock = clock;
++    }
++
++    /// <exception cref="InvitationRequestException">Demande invalide, ou trop de liens actifs.</exception>
++    public async Task<CreatedInvitation> CreateAsync(
++        Guid ownerId, CreateInvitationRequest request, string linkBase, CancellationToken cancellationToken)
++    {
++        // Le corps JSON peut valoir « null » : l'API le reçoit alors tel quel.
++        if (request is null)
++        {
++            throw new InvitationRequestException(400, "invalid", "Demande vide.");
++        }
++
++        if (InvitationRules.Validate(request) is { } problem)
++        {
++            throw new InvitationRequestException(400, "invalid", problem);
++        }
++
++        var now = _clock.GetUtcNow();
++        var existing = await _store.ListAsync(ownerId, request.Target, request.TargetId, cancellationToken);
++        if (existing.Count(link => StatusOf(link, now) == InvitationStatus.Active) >= MaxActiveLinks)
++        {
++            throw new InvitationRequestException(
++                409, "too_many", "Trop de liens actifs : révoque-en avant d'en créer un autre.");
++        }
++
++        var token = InvitationRules.NewToken();
++        var record = new InvitationRecord(
++            Guid.CreateVersion7(),
++            ownerId,
++            InvitationRules.HashToken(token),
++            request.Target,
++            request.TargetId,
++            request.Title.Trim(),
++            request.StartsAt,
++            string.IsNullOrWhiteSpace(request.Location) ? null : request.Location.Trim(),
++            request.MaxUses,
++            0,
++            now.AddDays(request.ValidityDays),
++            now,
++            null);
++        await _store.AddAsync(record, cancellationToken);
++        return new CreatedInvitation(ToInfo(record, now), $"{linkBase.TrimEnd('/')}/i/{token}");
++    }
++
++    public async Task<InvitationList> ListAsync(
++        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken)
++    {
++        var now = _clock.GetUtcNow();
++        var links = await _store.ListAsync(ownerId, target, targetId, cancellationToken);
++        var members = await _store.MembersAsync(ownerId, target, targetId, cancellationToken);
++        return new InvitationList(
++            links.Select(link => ToInfo(link, now)).ToList(),
++            members.Select(member => new InvitationMember(member.InvitationId, member.DisplayName, member.JoinedAt))
++                .ToList());
++    }
++
++    /// <summary>Révoque le lien ; faux s'il n'existe pas ou n'est pas à cette personne.</summary>
++    public Task<bool> RevokeAsync(Guid ownerId, Guid id, CancellationToken cancellationToken) =>
++        _store.RevokeAsync(ownerId, id, _clock.GetUtcNow(), cancellationToken);
++
++    /// <summary>Ce que montre le lien ; null si le jeton est inconnu (ou n'a pas la forme d'un jeton).</summary>
++    public async Task<InvitationPreview?> PreviewAsync(string? token, CancellationToken cancellationToken)
++    {
++        if (!InvitationRules.LooksLikeToken(token))
++        {
++            return null;
++        }
++
++        var record = await _store.FindByHashAsync(InvitationRules.HashToken(token!), cancellationToken);
++        if (record is null)
++        {
++            return null;
++        }
++
++        var now = _clock.GetUtcNow();
++        return new InvitationPreview(
++            record.Target,
++            record.Title,
++            record.StartsAt,
++            record.Location,
++            Math.Max(0, record.MaxUses - record.Uses),
++            record.ExpiresAt,
++            StatusOf(record, now));
++    }
++
++    /// <exception cref="InvitationRequestException">Lien inconnu, révoqué, expiré, complet, ou le sien.</exception>
++    public async Task<AcceptedInvitation> AcceptAsync(
++        Guid userId, AcceptInvitationRequest request, CancellationToken cancellationToken)
++    {
++        if (request is null || !InvitationRules.LooksLikeToken(request.Token))
++        {
++            throw new InvitationRequestException(404, "not_found", "Ce lien n'existe pas.");
++        }
++
++        var result = await _store.AcceptAsync(
++            InvitationRules.HashToken(request.Token),
++            userId,
++            InvitationRules.CleanDisplayName(request.DisplayName),
++            _clock.GetUtcNow(),
++            cancellationToken);
++
++        switch (result.Outcome)
++        {
++            case AcceptOutcome.Joined or AcceptOutcome.AlreadyMember:
++                var invitation = result.Invitation!;
++                var joined = new JoinedInvitation(
++                    invitation.Id,
++                    invitation.Target,
++                    invitation.TargetId,
++                    invitation.Title,
++                    invitation.StartsAt,
++                    invitation.Location,
++                    invitation.Target == InvitationTarget.Team ? TeamRole.Player : null,
++                    result.JoinedAt!.Value);
++                return new AcceptedInvitation(joined, result.Outcome == AcceptOutcome.AlreadyMember);
++            case AcceptOutcome.Revoked:
++                throw new InvitationRequestException(410, "revoked", "L'organisateur a révoqué ce lien.");
++            case AcceptOutcome.Expired:
++                throw new InvitationRequestException(410, "expired", "Ce lien a expiré.");
++            case AcceptOutcome.Full:
++                throw new InvitationRequestException(409, "full", "Toutes les places sont prises.");
++            case AcceptOutcome.Own:
++                throw new InvitationRequestException(409, "own", "C'est ton propre lien d'invitation.");
++            default:
++                throw new InvitationRequestException(404, "not_found", "Ce lien n'existe pas.");
++        }
++    }
++
++    public async Task<JoinedList> JoinedAsync(Guid userId, CancellationToken cancellationToken) =>
++        new((await _store.JoinedAsync(userId, cancellationToken))
++            .Select(item => new JoinedInvitation(
++                item.Invitation.Id,
++                item.Invitation.Target,
++                item.Invitation.TargetId,
++                item.Invitation.Title,
++                item.Invitation.StartsAt,
++                item.Invitation.Location,
++                item.Invitation.Target == InvitationTarget.Team ? TeamRole.Player : null,
++                item.JoinedAt))
++            .ToList());
++
++    private static InvitationStatus StatusOf(InvitationRecord record, DateTimeOffset now) =>
++        InvitationRules.StatusOf(now, record.ExpiresAt, record.RevokedAt, record.Uses, record.MaxUses);
++
++    private static InvitationInfo ToInfo(InvitationRecord record, DateTimeOffset now) => new(
++        record.Id,
++        record.Target,
++        record.TargetId,
++        record.Title,
++        record.StartsAt,
++        record.Location,
++        record.MaxUses,
++        record.Uses,
++        record.ExpiresAt,
++        record.CreatedAt,
++        StatusOf(record, now));
++}
+diff --git a/src/AlFariq.Api/Program.cs b/src/AlFariq.Api/Program.cs
+index 1de2034..dccba67 100644
+--- a/src/AlFariq.Api/Program.cs
++++ b/src/AlFariq.Api/Program.cs
+@@ -1,5 +1,8 @@
++using System.Threading.RateLimiting;
+ using AlFariq.Api;
+ using AlFariq.Infrastructure;
++using Microsoft.AspNetCore.HttpOverrides;
++using Microsoft.AspNetCore.RateLimiting;
+ 
+ var builder = WebApplication.CreateBuilder(args);
+ 
+@@ -42,8 +45,30 @@ builder.Services.AddSupabaseAuthentication(builder.Configuration);
+ if (!string.IsNullOrWhiteSpace(databaseUrl))
+ {
+     builder.Services.AddScoped<SyncService>();
++    builder.Services.AddScoped<InvitationService>();
+ }
+ 
++// US-026 : où mène un lien d'invitation (adresses publiques, jamais de secret).
++builder.Services.AddSingleton(InvitationOptions.From(builder.Configuration));
++
++// Render place l'API derrière son répartiteur : sans ces en-têtes, toutes les personnes auraient la même adresse IP et
++// partageraient la même limite de débit.
++builder.Services.Configure<ForwardedHeadersOptions>(options =>
++{
++    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
++    options.KnownProxies.Clear();
++    options.KnownIPNetworks.Clear();
++});
++
++// US-026 : limite de débit des invitations, par compte si la personne est connectée, sinon par adresse IP.
++builder.Services.AddRateLimiter(options =>
++{
++    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
++    options.AddPolicy(InvitationEndpoints.RateLimitPolicy, http => RateLimitPartition.GetFixedWindowLimiter(
++        http.User.FindFirst("sub")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "inconnu",
++        _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
++});
++
+ // Toute erreur, y compris un 404, est une réponse « problem details » (RFC 9457) qui porte l'identifiant de requête
+ // à donner pour retrouver la ligne du journal.
+ builder.Services.AddProblemDetails(options =>
+@@ -70,6 +95,7 @@ if (string.IsNullOrWhiteSpace(builder.Configuration["Supabase:Url"]))
+         "Supabase:Url n'est pas renseigné : l'API refusera tous les jetons (synchronisation hors service).");
+ }
+ 
++app.UseForwardedHeaders();
+ app.UseExceptionHandler();
+ app.UseStatusCodePages();
+ if (origins.Length > 0)
+@@ -79,9 +105,11 @@ if (origins.Length > 0)
+ 
+ app.UseAuthentication();
+ app.UseAuthorization();
++app.UseRateLimiter();
+ 
+ app.MapHealthEndpoints();
+ app.MapSyncEndpoints();
++app.MapInvitationEndpoints();
+ 
+ await app.RunAsync();
+ return 0;
+diff --git a/src/AlFariq.Application/Invitations/IInvitationService.cs b/src/AlFariq.Application/Invitations/IInvitationService.cs
+new file mode 100644
+index 0000000..c7d94bb
+--- /dev/null
++++ b/src/AlFariq.Application/Invitations/IInvitationService.cs
+@@ -0,0 +1,73 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Application.Invitations;
++
++/// <summary>Pourquoi une action sur les invitations n'a pas abouti (US-026).</summary>
++public enum InvitationProblem
++{
++    /// <summary>Cette installation n'a pas d'API : les invitations ne sont pas disponibles.</summary>
++    Unavailable,
++
++    /// <summary>Le serveur n'a pas pu être joint : les invitations exigent le réseau.</summary>
++    Offline,
++
++    /// <summary>Personne n'est connecté, ou la session n'est plus valable.</summary>
++    Unauthorized,
++
++    /// <summary>Le lien n'existe pas (ou plus).</summary>
++    NotFound,
++
++    Revoked,
++    Expired,
++    Full,
++
++    /// <summary>C'est son propre lien.</summary>
++    Own,
++
++    /// <summary>Trop de liens actifs, ou trop de demandes en peu de temps.</summary>
++    TooMany,
++
++    /// <summary>Le serveur a refusé la demande.</summary>
++    Invalid,
++
++    Server,
++}
++
++/// <summary>Le résultat d'un appel : la valeur, ou le problème.</summary>
++public sealed record InvitationResult<T>(T? Value, InvitationProblem? Problem)
++{
++    public bool Succeeded => Problem is null;
++
++    public static InvitationResult<T> Success(T value) => new(value, null);
++
++    public static InvitationResult<T> Failure(InvitationProblem problem) => new(default, problem);
++}
++
++/// <summary>
++/// Les invitations par lien (US-026). Elles passent toutes par le serveur, donc par le réseau : le client n'en garde
++/// aucune copie locale, et rien n'est mis en attente.
++/// </summary>
++public interface IInvitationService
++{
++    /// <summary>Vrai si cette installation a une API et un compte : sinon les invitations sont masquées.</summary>
++    bool IsAvailable { get; }
++
++    /// <summary>Vrai si quelqu'un est connecté.</summary>
++    bool IsSignedIn { get; }
++
++    Task<InvitationResult<CreatedInvitation>> CreateAsync(
++        CreateInvitationRequest request, CancellationToken cancellationToken = default);
++
++    Task<InvitationResult<InvitationList>> ListAsync(
++        InvitationTarget target, Guid targetId, CancellationToken cancellationToken = default);
++
++    Task<InvitationResult<bool>> RevokeAsync(Guid id, CancellationToken cancellationToken = default);
++
++    /// <summary>L'aperçu d'un lien ; sans compte.</summary>
++    Task<InvitationResult<InvitationPreview>> PreviewAsync(string token, CancellationToken cancellationToken = default);
++
++    Task<InvitationResult<AcceptedInvitation>> AcceptAsync(
++        string token, string displayName, CancellationToken cancellationToken = default);
++
++    Task<InvitationResult<JoinedList>> JoinedAsync(CancellationToken cancellationToken = default);
++}
+diff --git a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+new file mode 100644
+index 0000000..954f855
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+@@ -0,0 +1,170 @@
++using System.Net;
++using System.Net.Http.Headers;
++using System.Text;
++using System.Text.Json;
++using AlFariq.Application.Auth;
++using AlFariq.Application.Invitations;
++using AlFariq.Client.Core.Sync;
++using AlFariq.Domain;
++
++namespace AlFariq.Client.Core.Invitations;
++
++/// <summary>Appelle les points d'entrée d'invitation de l'API (US-026).</summary>
++public sealed class InvitationClient : IInvitationService
++{
++    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
++
++    private readonly HttpClient _http;
++    private readonly SyncOptions _options;
++    private readonly IAccountService _account;
++
++    public InvitationClient(HttpClient http, SyncOptions options, IAccountService account)
++    {
++        _http = http;
++        _options = options;
++        _account = account;
++    }
++
++    public bool IsAvailable => _options.IsConfigured && _account.IsConfigured;
++
++    public bool IsSignedIn => _account.Session is not null;
++
++    public Task<InvitationResult<CreatedInvitation>> CreateAsync(
++        CreateInvitationRequest request, CancellationToken cancellationToken = default) =>
++        SendAsync<CreatedInvitation>(HttpMethod.Post, "invitations", request, signedIn: true, cancellationToken);
++
++    public Task<InvitationResult<InvitationList>> ListAsync(
++        InvitationTarget target, Guid targetId, CancellationToken cancellationToken = default) =>
++        SendAsync<InvitationList>(
++            HttpMethod.Get, $"invitations?target={target}&targetId={targetId}", null, signedIn: true, cancellationToken);
++
++    public async Task<InvitationResult<bool>> RevokeAsync(Guid id, CancellationToken cancellationToken = default)
++    {
++        var result = await SendAsync<object>(
++            HttpMethod.Delete, $"invitations/{id}", null, signedIn: true, cancellationToken);
++        return result.Succeeded
++            ? InvitationResult<bool>.Success(true)
++            : InvitationResult<bool>.Failure(result.Problem!.Value);
++    }
++
++    public Task<InvitationResult<InvitationPreview>> PreviewAsync(
++        string token, CancellationToken cancellationToken = default) =>
++        SendAsync<InvitationPreview>(
++            HttpMethod.Post, "invitations/preview", new InvitationTokenRequest(token), signedIn: false, cancellationToken);
++
++    public Task<InvitationResult<AcceptedInvitation>> AcceptAsync(
++        string token, string displayName, CancellationToken cancellationToken = default) =>
++        SendAsync<AcceptedInvitation>(
++            HttpMethod.Post,
++            "invitations/accept",
++            new AcceptInvitationRequest(token, displayName),
++            signedIn: true,
++            cancellationToken);
++
++    public Task<InvitationResult<JoinedList>> JoinedAsync(CancellationToken cancellationToken = default) =>
++        SendAsync<JoinedList>(HttpMethod.Get, "invitations/joined", null, signedIn: true, cancellationToken);
++
++    private async Task<InvitationResult<T>> SendAsync<T>(
++        HttpMethod method, string path, object? body, bool signedIn, CancellationToken cancellationToken)
++    {
++        if (!IsAvailable)
++        {
++            return InvitationResult<T>.Failure(InvitationProblem.Unavailable);
++        }
++
++        string? token = null;
++        if (signedIn)
++        {
++            token = await _account.GetAccessTokenAsync();
++            if (token is null)
++            {
++                return InvitationResult<T>.Failure(InvitationProblem.Unauthorized);
++            }
++        }
++
++        try
++        {
++            using var message = new HttpRequestMessage(method, _options.Endpoint(path));
++            if (body is not null)
++            {
++                message.Content = new StringContent(JsonSerializer.Serialize(body, Json), Encoding.UTF8, "application/json");
++            }
++
++            if (token is not null)
++            {
++                message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
++            }
++
++            using var response = await _http.SendAsync(message, cancellationToken);
++            if (!response.IsSuccessStatusCode)
++            {
++                return InvitationResult<T>.Failure(await ProblemOfAsync(response, cancellationToken));
++            }
++
++            if (typeof(T) == typeof(object))
++            {
++                return InvitationResult<T>.Success(default!);
++            }
++
++            var parsed = JsonSerializer.Deserialize<T>(
++                await response.Content.ReadAsStringAsync(cancellationToken), Json);
++            return parsed is null
++                ? InvitationResult<T>.Failure(InvitationProblem.Server)
++                : InvitationResult<T>.Success(parsed);
++        }
++        catch (HttpRequestException)
++        {
++            return InvitationResult<T>.Failure(InvitationProblem.Offline);
++        }
++        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
++        {
++            // Délai dépassé : le serveur gratuit met du temps à se réveiller.
++            return InvitationResult<T>.Failure(InvitationProblem.Offline);
++        }
++        catch (JsonException)
++        {
++            return InvitationResult<T>.Failure(InvitationProblem.Server);
++        }
++    }
++
++    // Le serveur répond un « problem details » dont « code » dit pourquoi ; sans lui, le code HTTP décide.
++    private static async Task<InvitationProblem> ProblemOfAsync(
++        HttpResponseMessage response, CancellationToken cancellationToken)
++    {
++        string? code = null;
++        try
++        {
++            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
++            if (document.RootElement.ValueKind == JsonValueKind.Object
++                && document.RootElement.TryGetProperty("code", out var property))
++            {
++                code = property.GetString();
++            }
++        }
++        catch (JsonException)
++        {
++            // Pas de corps lisible : le code HTTP suffit.
++        }
++
++        return code switch
++        {
++            "revoked" => InvitationProblem.Revoked,
++            "expired" => InvitationProblem.Expired,
++            "full" => InvitationProblem.Full,
++            "own" => InvitationProblem.Own,
++            "too_many" => InvitationProblem.TooMany,
++            "invalid" => InvitationProblem.Invalid,
++            "not_found" => InvitationProblem.NotFound,
++            _ => response.StatusCode switch
++            {
++                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => InvitationProblem.Unauthorized,
++                HttpStatusCode.NotFound => InvitationProblem.NotFound,
++                HttpStatusCode.Gone => InvitationProblem.Expired,
++                HttpStatusCode.TooManyRequests => InvitationProblem.TooMany,
++                HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity => InvitationProblem.Invalid,
++                HttpStatusCode.ServiceUnavailable => InvitationProblem.Unavailable,
++                _ => InvitationProblem.Server,
++            },
++        };
++    }
++}
+diff --git a/src/AlFariq.Client.Core/Sync/SyncDependencyInjection.cs b/src/AlFariq.Client.Core/Sync/SyncDependencyInjection.cs
+index 8572b20..abdd749 100644
+--- a/src/AlFariq.Client.Core/Sync/SyncDependencyInjection.cs
++++ b/src/AlFariq.Client.Core/Sync/SyncDependencyInjection.cs
+@@ -1,4 +1,7 @@
++using AlFariq.Application.Auth;
++using AlFariq.Application.Invitations;
+ using AlFariq.Application.Sync;
++using AlFariq.Client.Core.Invitations;
+ using AlFariq.Client.Core.Storage;
+ using AlFariq.Client.Core.Sync;
+ using Microsoft.Extensions.DependencyInjection;
+@@ -26,6 +29,12 @@ public static class SyncDependencyInjection
+             sp.GetRequiredService<SyncOptions>()));
+         services.TryAddSingleton<SyncService>();
+         services.TryAddSingleton<ISyncService>(sp => sp.GetRequiredService<SyncService>());
++
++        // US-026 : les invitations par lien passent par la même API.
++        services.TryAddSingleton<IInvitationService>(sp => new InvitationClient(
++            new HttpClient { Timeout = TimeSpan.FromSeconds(90) },
++            sp.GetRequiredService<SyncOptions>(),
++            sp.GetRequiredService<IAccountService>()));
+         return services;
+     }
+ }
+diff --git a/src/AlFariq.Domain/Invitations/InvitationContracts.cs b/src/AlFariq.Domain/Invitations/InvitationContracts.cs
+new file mode 100644
+index 0000000..c83bb24
+--- /dev/null
++++ b/src/AlFariq.Domain/Invitations/InvitationContracts.cs
+@@ -0,0 +1,108 @@
++using System.Text.Json.Serialization;
++
++namespace AlFariq.Domain;
++
++/// <summary>Ce à quoi une invitation donne accès (US-026).</summary>
++[JsonConverter(typeof(JsonStringEnumConverter<InvitationTarget>))]
++public enum InvitationTarget
++{
++    Team,
++    Match,
++}
++
++/// <summary>L'état d'un lien d'invitation, calculé à partir de ses dates et de son compteur.</summary>
++[JsonConverter(typeof(JsonStringEnumConverter<InvitationStatus>))]
++public enum InvitationStatus
++{
++    /// <summary>Le lien fonctionne encore.</summary>
++    Active,
++
++    /// <summary>La date d'expiration est passée.</summary>
++    Expired,
++
++    /// <summary>L'organisateur a révoqué le lien.</summary>
++    Revoked,
++
++    /// <summary>Toutes les places ont été prises.</summary>
++    Full,
++}
++
++/// <summary>
++/// Crée un lien d'invitation. Le serveur ne connaît ni les équipes ni les matchs de l'appareil (ils restent privés) :
++/// c'est l'organisateur qui donne ce que l'aperçu doit montrer.
++/// </summary>
++/// <param name="Target">Équipe ou match.</param>
++/// <param name="TargetId">L'identifiant local de l'équipe ou du match.</param>
++/// <param name="Title">Le nom de l'équipe, ou le titre du match, montré dans l'aperçu.</param>
++/// <param name="StartsAt">La date du match ; null pour une équipe.</param>
++/// <param name="Location">Le lieu du match ; null s'il n'est pas connu.</param>
++/// <param name="MaxUses">Le nombre de places : le lien ne peut pas servir davantage.</param>
++/// <param name="ValidityDays">La durée du lien, en jours.</param>
++public sealed record CreateInvitationRequest(
++    InvitationTarget Target,
++    Guid TargetId,
++    string Title,
++    DateTimeOffset? StartsAt,
++    string? Location,
++    int MaxUses,
++    int ValidityDays);
++
++/// <summary>Un lien d'invitation, tel que l'organisateur le suit. Le jeton n'y figure jamais.</summary>
++public sealed record InvitationInfo(
++    Guid Id,
++    InvitationTarget Target,
++    Guid TargetId,
++    string Title,
++    DateTimeOffset? StartsAt,
++    string? Location,
++    int MaxUses,
++    int Uses,
++    DateTimeOffset ExpiresAt,
++    DateTimeOffset CreatedAt,
++    InvitationStatus Status);
++
++/// <summary>Le lien créé : le jeton n'est rendu qu'une fois, le serveur n'en garde que l'empreinte.</summary>
++/// <param name="Link">L'adresse à partager (page d'aperçu lisible par les messageries).</param>
++public sealed record CreatedInvitation(InvitationInfo Invitation, string Link);
++
++/// <summary>Une personne entrée grâce à un lien.</summary>
++public sealed record InvitationMember(Guid InvitationId, string DisplayName, DateTimeOffset JoinedAt);
++
++/// <summary>Les liens d'une équipe ou d'un match, et ceux qui les ont utilisés.</summary>
++public sealed record InvitationList(
++    IReadOnlyList<InvitationInfo> Invitations, IReadOnlyList<InvitationMember> Members);
++
++/// <summary>Ce que voit une personne qui ouvre un lien, connectée ou non.</summary>
++public sealed record InvitationPreview(
++    InvitationTarget Target,
++    string Title,
++    DateTimeOffset? StartsAt,
++    string? Location,
++    int PlacesLeft,
++    DateTimeOffset ExpiresAt,
++    InvitationStatus Status);
++
++/// <summary>Ouvre ou accepte un lien : le jeton voyage dans le corps de la requête, jamais dans son adresse d'API.</summary>
++public sealed record InvitationTokenRequest(string Token);
++
++/// <summary>Accepte un lien. Le nom est celui que l'organisateur verra.</summary>
++public sealed record AcceptInvitationRequest(string Token, string DisplayName);
++
++/// <summary>Une équipe ou un match que j'ai rejoint par un lien.</summary>
++/// <param name="Role">Mon rôle dans l'équipe (« Player ») ; null pour un match.</param>
++public sealed record JoinedInvitation(
++    Guid InvitationId,
++    InvitationTarget Target,
++    Guid TargetId,
++    string Title,
++    DateTimeOffset? StartsAt,
++    string? Location,
++    TeamRole? Role,
++    DateTimeOffset JoinedAt);
++
++/// <summary>Les adhésions d'un compte.</summary>
++public sealed record JoinedList(IReadOnlyList<JoinedInvitation> Items);
++
++/// <summary>Le résultat d'une acceptation.</summary>
++/// <param name="AlreadyMember">Vrai si la personne était déjà entrée : aucune place n'est prise.</param>
++public sealed record AcceptedInvitation(JoinedInvitation Joined, bool AlreadyMember);
+diff --git a/src/AlFariq.Domain/Invitations/InvitationRules.cs b/src/AlFariq.Domain/Invitations/InvitationRules.cs
+new file mode 100644
+index 0000000..a9e7942
+--- /dev/null
++++ b/src/AlFariq.Domain/Invitations/InvitationRules.cs
+@@ -0,0 +1,109 @@
++using System.Security.Cryptography;
++using System.Text;
++
++namespace AlFariq.Domain;
++
++/// <summary>Les règles des liens d'invitation (US-026, RG-INV-01 à RG-INV-04).</summary>
++public static class InvitationRules
++{
++    public const int MinValidityDays = 1;
++    public const int MaxValidityDays = 30;
++
++    /// <summary>RG-INV-01 : sept jours par défaut.</summary>
++    public const int DefaultValidityDays = 7;
++
++    public const int MinUses = 1;
++    public const int MaxUses = 200;
++    public const int MaxTitleLength = 80;
++    public const int MaxLocationLength = 100;
++    public const int MaxDisplayNameLength = 40;
++
++    /// <summary>Le jeton est de 32 octets aléatoires en base 64 sans remplissage : 43 caractères.</summary>
++    public const int TokenLength = 43;
++
++    /// <summary>Un nouveau jeton : 256 bits aléatoires, impossible à deviner.</summary>
++    public static string NewToken() => Base64Url(RandomNumberGenerator.GetBytes(32));
++
++    /// <summary>
++    /// L'empreinte gardée par le serveur à la place du jeton : une fuite de la base ne donne aucun lien utilisable.
++    /// </summary>
++    public static string HashToken(string token) =>
++        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
++
++    /// <summary>Vrai si le texte a la forme d'un jeton ; évite d'interroger la base pour n'importe quoi.</summary>
++    public static bool LooksLikeToken(string? token) =>
++        token is { Length: TokenLength } && token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
++
++    /// <summary>L'état d'un lien à un instant donné. La révocation l'emporte, puis l'expiration, puis les places.</summary>
++    public static InvitationStatus StatusOf(
++        DateTimeOffset now, DateTimeOffset expiresAt, DateTimeOffset? revokedAt, int uses, int maxUses)
++    {
++        if (revokedAt is not null)
++        {
++            return InvitationStatus.Revoked;
++        }
++
++        if (now >= expiresAt)
++        {
++            return InvitationStatus.Expired;
++        }
++
++        return uses >= maxUses ? InvitationStatus.Full : InvitationStatus.Active;
++    }
++
++    /// <summary>Le premier défaut de la demande, ou null si elle est valable.</summary>
++    public static string? Validate(CreateInvitationRequest request)
++    {
++        ArgumentNullException.ThrowIfNull(request);
++
++        if (!Enum.IsDefined(request.Target))
++        {
++            return "Cible inconnue.";
++        }
++
++        if (request.TargetId == Guid.Empty)
++        {
++            return "Identifiant de la cible manquant.";
++        }
++
++        var title = request.Title?.Trim() ?? "";
++        if (title.Length is 0 or > MaxTitleLength)
++        {
++            return $"Le titre doit contenir de 1 à {MaxTitleLength} caractères.";
++        }
++
++        if (request.Location is { } location && location.Trim().Length > MaxLocationLength)
++        {
++            return $"Le lieu ne peut pas dépasser {MaxLocationLength} caractères.";
++        }
++
++        if (request.Target == InvitationTarget.Team && request.StartsAt is not null)
++        {
++            return "Une équipe n'a pas de date.";
++        }
++
++        if (request.MaxUses is < MinUses or > MaxUses)
++        {
++            return $"Le nombre de places va de {MinUses} à {MaxUses}.";
++        }
++
++        return request.ValidityDays is < MinValidityDays or > MaxValidityDays
++            ? $"La durée va de {MinValidityDays} à {MaxValidityDays} jours."
++            : null;
++    }
++
++    /// <summary>Le nom montré à l'organisateur : nettoyé et borné, jamais vide.</summary>
++    public static string CleanDisplayName(string? name)
++    {
++        var cleaned = string.Join(' ', (name ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
++        if (cleaned.Length > MaxDisplayNameLength)
++        {
++            cleaned = cleaned[..MaxDisplayNameLength].TrimEnd();
++        }
++
++        return cleaned.Length == 0 ? "?" : cleaned;
++    }
++
++    private static string Base64Url(byte[] bytes) =>
++        Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
++}
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index 4ed4875..82b6025 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.33.0",
++      "date": "2026-12-19",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Tu peux inviter des personnes à une équipe ou à un match par un lien à partager sur WhatsApp, par SMS ou par e-mail. Le lien expire (durée réglable), se révoque et ne dépasse pas le nombre de places. La personne invitée voit un aperçu, crée un compte en quelques secondes puis rejoint. Il faut un compte et du réseau.",
++            "en": "You can invite people to a team or a match with a link to share on WhatsApp, by SMS or by e-mail. The link expires (adjustable), can be revoked and never goes past the number of places. The invited person sees a preview, creates an account in a few seconds and joins. An account and a connection are needed.",
++            "ar": "يمكنك دعوة أشخاص إلى فريق أو مباراة برابط يُشارَك عبر واتساب أو رسالة نصية أو بريد إلكتروني. تنتهي صلاحية الرابط (بمدة قابلة للضبط) ويمكن إلغاؤه ولا يتجاوز عدد الأماكن. يرى المدعو معاينة وينشئ حسابًا في ثوانٍ ثم ينضم. يلزم حساب واتصال بالشبكة."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.32.0",
+       "date": "2026-12-18",
+diff --git a/src/AlFariq.Domain/Teams/TeamRole.cs b/src/AlFariq.Domain/Teams/TeamRole.cs
+index bcb1f0c..b523ea6 100644
+--- a/src/AlFariq.Domain/Teams/TeamRole.cs
++++ b/src/AlFariq.Domain/Teams/TeamRole.cs
+@@ -26,6 +26,9 @@ public readonly record struct TeamAccess(bool HasPresident, TeamRole? MyRole)
+     /// <summary>Modifier la composition de l'équipe : le président et l'entraîneur.</summary>
+     public bool CanEditSquad => !HasPresident || MyRole is TeamRole.President or TeamRole.Coach;
+ 
++    /// <summary>Inviter par lien : le président, l'entraîneur et l'organisateur.</summary>
++    public bool CanInvite => !HasPresident || MyRole is TeamRole.President or TeamRole.Coach or TeamRole.Organizer;
++
+     /// <summary>Modifier l'équipe, les rôles, l'archiver ou la supprimer : le président.</summary>
+     public bool CanManageTeam => !HasPresident || MyRole is TeamRole.President;
+ }
+diff --git a/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs b/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs
+index bcaf43f..d741346 100644
+--- a/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs
++++ b/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs
+@@ -41,6 +41,7 @@ public static class DatabaseServiceCollectionExtensions
+         {
+             services.AddDbContext<AlFariqDbContext>(options => options.UseAlFariqDatabase(urlOrConnectionString));
+             services.AddScoped<ISyncStore, PostgresSyncStore>();
++            services.AddScoped<IInvitationStore, PostgresInvitationStore>();
+         }
+ 
+         return services;
+diff --git a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+new file mode 100644
+index 0000000..41b6d97
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+@@ -0,0 +1,75 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Infrastructure;
++
++/// <summary>Un lien d'invitation tel que la base le garde : l'empreinte du jeton, jamais le jeton.</summary>
++public sealed record InvitationRecord(
++    Guid Id,
++    Guid OwnerId,
++    string TokenHash,
++    InvitationTarget Target,
++    Guid TargetId,
++    string Title,
++    DateTimeOffset? StartsAt,
++    string? Location,
++    int MaxUses,
++    int Uses,
++    DateTimeOffset ExpiresAt,
++    DateTimeOffset CreatedAt,
++    DateTimeOffset? RevokedAt);
++
++/// <summary>Une personne entrée par un lien.</summary>
++public sealed record InvitationMemberRecord(Guid InvitationId, Guid UserId, string DisplayName, DateTimeOffset JoinedAt);
++
++/// <summary>Comment s'est passée une acceptation.</summary>
++public enum AcceptOutcome
++{
++    /// <summary>La personne est entrée et une place est prise.</summary>
++    Joined,
++
++    /// <summary>La personne était déjà entrée : rien ne change, aucune place n'est reprise.</summary>
++    AlreadyMember,
++
++    /// <summary>Le lien n'existe pas.</summary>
++    NotFound,
++
++    Revoked,
++    Expired,
++    Full,
++
++    /// <summary>C'est l'organisateur lui-même : il n'a pas à rejoindre son propre lien.</summary>
++    Own,
++}
++
++/// <param name="Invitation">Le lien concerné ; null s'il n'existe pas.</param>
++public sealed record AcceptResult(AcceptOutcome Outcome, InvitationRecord? Invitation, DateTimeOffset? JoinedAt);
++
++/// <summary>Les liens d'invitation et leurs adhésions (US-026).</summary>
++public interface IInvitationStore
++{
++    Task AddAsync(InvitationRecord invitation, CancellationToken cancellationToken);
++
++    Task<InvitationRecord?> FindByHashAsync(string tokenHash, CancellationToken cancellationToken);
++
++    /// <summary>Les liens d'un organisateur pour une équipe ou un match, du plus récent au plus ancien.</summary>
++    Task<IReadOnlyList<InvitationRecord>> ListAsync(
++        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken);
++
++    /// <summary>Ceux qui sont entrés par les liens d'un organisateur pour cette équipe ou ce match.</summary>
++    Task<IReadOnlyList<InvitationMemberRecord>> MembersAsync(
++        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken);
++
++    /// <summary>Révoque le lien ; faux s'il n'existe pas ou n'est pas à cet organisateur. Sans effet s'il l'est déjà.</summary>
++    Task<bool> RevokeAsync(Guid ownerId, Guid id, DateTimeOffset now, CancellationToken cancellationToken);
++
++    /// <summary>
++    /// Fait entrer une personne. Tout se joue en une transaction qui verrouille le lien : deux personnes qui arrivent
++    /// ensemble ne peuvent pas prendre la dernière place toutes les deux.
++    /// </summary>
++    Task<AcceptResult> AcceptAsync(
++        string tokenHash, Guid userId, string displayName, DateTimeOffset now, CancellationToken cancellationToken);
++
++    /// <summary>Les équipes et matchs qu'une personne a rejoints, du plus récent au plus ancien.</summary>
++    Task<IReadOnlyList<(InvitationRecord Invitation, DateTimeOffset JoinedAt)>> JoinedAsync(
++        Guid userId, CancellationToken cancellationToken);
++}
+diff --git a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+new file mode 100644
+index 0000000..2c43e50
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+@@ -0,0 +1,255 @@
++using System.Data;
++using System.Data.Common;
++using AlFariq.Domain;
++using Microsoft.EntityFrameworkCore;
++
++namespace AlFariq.Infrastructure;
++
++/// <summary><see cref="IInvitationStore"/> sur PostgreSQL, en SQL direct comme <see cref="PostgresSyncStore"/>.</summary>
++public sealed class PostgresInvitationStore : IInvitationStore
++{
++    private const string Columns =
++        "id, owner_id, token_hash, target, target_id, title, starts_at, location, max_uses, uses, expires_at, " +
++        "created_at, revoked_at";
++
++    private readonly AlFariqDbContext _db;
++
++    public PostgresInvitationStore(AlFariqDbContext db) => _db = db;
++
++    public Task AddAsync(InvitationRecord invitation, CancellationToken cancellationToken) =>
++        WithConnectionAsync(
++            async connection =>
++            {
++                await using var command = PostgresSyncStore.Command(
++                    connection,
++                    null,
++                    "INSERT INTO alfariq.invitations " +
++                    "(id, owner_id, token_hash, target, target_id, title, starts_at, location, max_uses, uses, " +
++                    "expires_at, created_at, revoked_at) " +
++                    "VALUES (@id, @owner, @hash, @target, @targetId, @title, @starts, @location, @max, @uses, " +
++                    "@expires, @created, @revoked)",
++                    ("id", invitation.Id),
++                    ("owner", invitation.OwnerId),
++                    ("hash", invitation.TokenHash),
++                    ("target", invitation.Target.ToString()),
++                    ("targetId", invitation.TargetId),
++                    ("title", invitation.Title),
++                    ("starts", invitation.StartsAt),
++                    ("location", invitation.Location),
++                    ("max", invitation.MaxUses),
++                    ("uses", invitation.Uses),
++                    ("expires", invitation.ExpiresAt),
++                    ("created", invitation.CreatedAt),
++                    ("revoked", invitation.RevokedAt));
++                await command.ExecuteNonQueryAsync(cancellationToken);
++                return 0;
++            });
++
++    public Task<InvitationRecord?> FindByHashAsync(string tokenHash, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                $"SELECT {Columns} FROM alfariq.invitations WHERE token_hash = @hash",
++                ("hash", tokenHash));
++            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++            return await reader.ReadAsync(cancellationToken) ? Read(reader) : null;
++        });
++
++    public Task<IReadOnlyList<InvitationRecord>> ListAsync(
++        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
++        WithConnectionAsync<IReadOnlyList<InvitationRecord>>(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                $"SELECT {Columns} FROM alfariq.invitations " +
++                "WHERE owner_id = @owner AND target = @target AND target_id = @targetId " +
++                "ORDER BY created_at DESC, id LIMIT 50",
++                ("owner", ownerId),
++                ("target", target.ToString()),
++                ("targetId", targetId));
++            var list = new List<InvitationRecord>();
++            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++            while (await reader.ReadAsync(cancellationToken))
++            {
++                list.Add(Read(reader));
++            }
++
++            return list;
++        });
++
++    public Task<IReadOnlyList<InvitationMemberRecord>> MembersAsync(
++        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
++        WithConnectionAsync<IReadOnlyList<InvitationMemberRecord>>(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "SELECT m.invitation_id, m.user_id, m.display_name, m.joined_at " +
++                "FROM alfariq.invitation_members m JOIN alfariq.invitations i ON i.id = m.invitation_id " +
++                "WHERE i.owner_id = @owner AND i.target = @target AND i.target_id = @targetId " +
++                "ORDER BY m.joined_at DESC, m.user_id LIMIT 500",
++                ("owner", ownerId),
++                ("target", target.ToString()),
++                ("targetId", targetId));
++            var list = new List<InvitationMemberRecord>();
++            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++            while (await reader.ReadAsync(cancellationToken))
++            {
++                list.Add(new InvitationMemberRecord(
++                    reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetFieldValue<DateTimeOffset>(3)));
++            }
++
++            return list;
++        });
++
++    public Task<bool> RevokeAsync(Guid ownerId, Guid id, DateTimeOffset now, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "UPDATE alfariq.invitations SET revoked_at = COALESCE(revoked_at, @now) " +
++                "WHERE id = @id AND owner_id = @owner",
++                ("now", now),
++                ("id", id),
++                ("owner", ownerId));
++            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
++        });
++
++    public Task<AcceptResult> AcceptAsync(
++        string tokenHash, Guid userId, string displayName, DateTimeOffset now, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var transaction = await connection.BeginTransactionAsync(
++                IsolationLevel.ReadCommitted, cancellationToken);
++
++            // Le verrou de la ligne tient jusqu'à la fin de la transaction : une autre personne qui arrive en même
++            // temps attend ici, puis voit le compteur à jour.
++            InvitationRecord? invitation;
++            await using (var find = PostgresSyncStore.Command(
++                connection,
++                transaction,
++                $"SELECT {Columns} FROM alfariq.invitations WHERE token_hash = @hash FOR UPDATE",
++                ("hash", tokenHash)))
++            await using (var reader = await find.ExecuteReaderAsync(cancellationToken))
++            {
++                invitation = await reader.ReadAsync(cancellationToken) ? Read(reader) : null;
++            }
++
++            if (invitation is null)
++            {
++                return new AcceptResult(AcceptOutcome.NotFound, null, null);
++            }
++
++            if (invitation.OwnerId == userId)
++            {
++                return new AcceptResult(AcceptOutcome.Own, invitation, null);
++            }
++
++            await using (var existing = PostgresSyncStore.Command(
++                connection,
++                transaction,
++                "SELECT joined_at FROM alfariq.invitation_members WHERE invitation_id = @id AND user_id = @user",
++                ("id", invitation.Id),
++                ("user", userId)))
++            await using (var joined = await existing.ExecuteReaderAsync(cancellationToken))
++            {
++                if (await joined.ReadAsync(cancellationToken))
++                {
++                    return new AcceptResult(
++                        AcceptOutcome.AlreadyMember, invitation, joined.GetFieldValue<DateTimeOffset>(0));
++                }
++            }
++
++            var refusal = InvitationRules.StatusOf(
++                now, invitation.ExpiresAt, invitation.RevokedAt, invitation.Uses, invitation.MaxUses) switch
++            {
++                InvitationStatus.Revoked => AcceptOutcome.Revoked,
++                InvitationStatus.Expired => AcceptOutcome.Expired,
++                InvitationStatus.Full => AcceptOutcome.Full,
++                _ => AcceptOutcome.Joined,
++            };
++            if (refusal != AcceptOutcome.Joined)
++            {
++                return new AcceptResult(refusal, invitation, null);
++            }
++
++            await using (var insert = PostgresSyncStore.Command(
++                connection,
++                transaction,
++                "INSERT INTO alfariq.invitation_members (invitation_id, user_id, display_name, joined_at) " +
++                "VALUES (@id, @user, @name, @now)",
++                ("id", invitation.Id),
++                ("user", userId),
++                ("name", displayName),
++                ("now", now)))
++            {
++                await insert.ExecuteNonQueryAsync(cancellationToken);
++            }
++
++            await using (var count = PostgresSyncStore.Command(
++                connection,
++                transaction,
++                "UPDATE alfariq.invitations SET uses = uses + 1 WHERE id = @id",
++                ("id", invitation.Id)))
++            {
++                await count.ExecuteNonQueryAsync(cancellationToken);
++            }
++
++            await transaction.CommitAsync(cancellationToken);
++            return new AcceptResult(AcceptOutcome.Joined, invitation with { Uses = invitation.Uses + 1 }, now);
++        });
++
++    public Task<IReadOnlyList<(InvitationRecord Invitation, DateTimeOffset JoinedAt)>> JoinedAsync(
++        Guid userId, CancellationToken cancellationToken) =>
++        WithConnectionAsync<IReadOnlyList<(InvitationRecord, DateTimeOffset)>>(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "SELECT i.id, i.owner_id, i.token_hash, i.target, i.target_id, i.title, i.starts_at, i.location, " +
++                "i.max_uses, i.uses, i.expires_at, i.created_at, i.revoked_at, m.joined_at " +
++                "FROM alfariq.invitation_members m JOIN alfariq.invitations i ON i.id = m.invitation_id " +
++                "WHERE m.user_id = @user ORDER BY m.joined_at DESC, i.id LIMIT 200",
++                ("user", userId));
++            var list = new List<(InvitationRecord, DateTimeOffset)>();
++            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++            while (await reader.ReadAsync(cancellationToken))
++            {
++                list.Add((Read(reader), reader.GetFieldValue<DateTimeOffset>(13)));
++            }
++
++            return list;
++        });
++
++    private static InvitationRecord Read(DbDataReader reader) => new(
++        reader.GetGuid(0),
++        reader.GetGuid(1),
++        reader.GetString(2),
++        Enum.Parse<InvitationTarget>(reader.GetString(3)),
++        reader.GetGuid(4),
++        reader.GetString(5),
++        reader.IsDBNull(6) ? null : reader.GetFieldValue<DateTimeOffset>(6),
++        reader.IsDBNull(7) ? null : reader.GetString(7),
++        reader.GetInt32(8),
++        reader.GetInt32(9),
++        reader.GetFieldValue<DateTimeOffset>(10),
++        reader.GetFieldValue<DateTimeOffset>(11),
++        reader.IsDBNull(12) ? null : reader.GetFieldValue<DateTimeOffset>(12));
++
++    private async Task<T> WithConnectionAsync<T>(Func<DbConnection, Task<T>> action)
++    {
++        await _db.Database.OpenConnectionAsync();
++        try
++        {
++            return await action(_db.Database.GetDbConnection());
++        }
++        finally
++        {
++            await _db.Database.CloseConnectionAsync();
++        }
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261218000000_Invitations.Designer.cs b/src/AlFariq.Infrastructure/Migrations/20261218000000_Invitations.Designer.cs
+new file mode 100644
+index 0000000..40e0c60
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261218000000_Invitations.Designer.cs
+@@ -0,0 +1,28 @@
++// <auto-generated />
++using AlFariq.Infrastructure;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Infrastructure;
++using Microsoft.EntityFrameworkCore.Migrations;
++using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++[DbContext(typeof(AlFariqDbContext))]
++[Migration("20261218000000_Invitations")]
++partial class Invitations
++{
++    /// <inheritdoc />
++    protected override void BuildTargetModel(ModelBuilder modelBuilder)
++    {
++#pragma warning disable 612, 618
++        modelBuilder
++            .HasDefaultSchema("alfariq")
++            .HasAnnotation("ProductVersion", "10.0.0")
++            .HasAnnotation("Relational:MaxIdentifierLength", 63);
++
++        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
++#pragma warning restore 612, 618
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261218000000_Invitations.cs b/src/AlFariq.Infrastructure/Migrations/20261218000000_Invitations.cs
+new file mode 100644
+index 0000000..0663650
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261218000000_Invitations.cs
+@@ -0,0 +1,78 @@
++using Microsoft.EntityFrameworkCore.Migrations;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++/// <summary>
++/// Les liens d'invitation et leurs adhésions (US-026), écrits en SQL et lus par <c>PostgresInvitationStore</c>.
++/// Le serveur ne garde que l'empreinte du jeton. Comme les tables de synchronisation, elles ont la sécurité au niveau
++/// des lignes (RLS) sans aucune politique : seule l'API y accède.
++/// </summary>
++public partial class Invitations : Migration
++{
++    private static readonly string[] Tables = ["invitations", "invitation_members"];
++
++    protected override void Up(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.Sql("""
++            CREATE TABLE alfariq.invitations (
++                id uuid NOT NULL PRIMARY KEY,
++                owner_id uuid NOT NULL,
++                token_hash text NOT NULL,
++                target text NOT NULL,
++                target_id uuid NOT NULL,
++                title text NOT NULL,
++                starts_at timestamptz NULL,
++                location text NULL,
++                max_uses integer NOT NULL,
++                uses integer NOT NULL DEFAULT 0,
++                expires_at timestamptz NOT NULL,
++                created_at timestamptz NOT NULL,
++                revoked_at timestamptz NULL,
++                CONSTRAINT ck_invitations_target CHECK (target IN ('Team', 'Match')),
++                CONSTRAINT ck_invitations_places CHECK (max_uses > 0 AND uses >= 0 AND uses <= max_uses)
++            )
++            """);
++        migrationBuilder.Sql(
++            "CREATE UNIQUE INDEX ux_invitations_token_hash ON alfariq.invitations (token_hash)");
++        migrationBuilder.Sql(
++            "CREATE INDEX ix_invitations_owner_target ON alfariq.invitations (owner_id, target, target_id, created_at DESC)");
++
++        // Une ligne par personne et par lien : la clé primaire empêche d'entrer deux fois par le même lien.
++        migrationBuilder.Sql("""
++            CREATE TABLE alfariq.invitation_members (
++                invitation_id uuid NOT NULL REFERENCES alfariq.invitations (id) ON DELETE CASCADE,
++                user_id uuid NOT NULL,
++                display_name text NOT NULL,
++                joined_at timestamptz NOT NULL,
++                CONSTRAINT pk_invitation_members PRIMARY KEY (invitation_id, user_id)
++            )
++            """);
++        migrationBuilder.Sql(
++            "CREATE INDEX ix_invitation_members_user ON alfariq.invitation_members (user_id, joined_at DESC)");
++
++        foreach (var table in Tables)
++        {
++            migrationBuilder.Sql($"ALTER TABLE alfariq.{table} ENABLE ROW LEVEL SECURITY");
++            migrationBuilder.Sql($$"""
++                DO $$
++                BEGIN
++                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
++                        REVOKE ALL ON alfariq.{{table}} FROM anon;
++                    END IF;
++                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
++                        REVOKE ALL ON alfariq.{{table}} FROM authenticated;
++                    END IF;
++                END
++                $$
++                """);
++        }
++    }
++
++    protected override void Down(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.Sql("DROP TABLE IF EXISTS alfariq.invitation_members");
++        migrationBuilder.Sql("DROP TABLE IF EXISTS alfariq.invitations");
++    }
++}
+diff --git a/src/AlFariq.UI/Components/InvitePanel.razor b/src/AlFariq.UI/Components/InvitePanel.razor
+new file mode 100644
+index 0000000..498a80f
+--- /dev/null
++++ b/src/AlFariq.UI/Components/InvitePanel.razor
+@@ -0,0 +1,243 @@
++@using AlFariq.Application
++@using AlFariq.Application.Invitations
++@inject IStringLocalizer<Strings> L
++@inject IInvitationService Invitations
++@inject IShareService Share
++@inject TimeProvider Clock
++
++@* US-026 : inviter par lien. Le serveur ne garde que l'empreinte du jeton : le lien n'est montré qu'à sa création. *@
++@if (Invitations.IsAvailable)
++{
++    <div class="card">
++        <h2>@L["Invite_Title"]</h2>
++        @if (!Invitations.IsSignedIn)
++        {
++            <p>@L["Invite_NeedAccount"]</p>
++            <div class="actions">
++                <a class="button button--small" href="compte">@L["Invite_OpenAccount"]</a>
++            </div>
++        }
++        else
++        {
++            <p class="hint">@L["Invite_NeedNetwork"]</p>
++            <form @onsubmit="CreateAsync" @onsubmit:preventDefault>
++                <div class="field">
++                    <label for="invite-places-@_uid">@L["Invite_Places"]</label>
++                    <input id="invite-places-@_uid" type="number" inputmode="numeric" min="@InvitationRules.MinUses"
++                           max="@InvitationRules.MaxUses" @bind="_places" />
++                </div>
++                <div class="field">
++                    <label for="invite-days-@_uid">@L["Invite_Validity"]</label>
++                    <select id="invite-days-@_uid" @bind="_days">
++                        @foreach (var days in ValidityChoices)
++                        {
++                            <option value="@days">@L["Invite_Days", days]</option>
++                        }
++                    </select>
++                </div>
++                <div class="actions">
++                    <button type="submit" class="button button--small" disabled="@_busy">@L["Invite_Create"]</button>
++                </div>
++            </form>
++
++            <div role="status">
++                @if (_error is not null)
++                {
++                    <p class="field__error" role="alert">@L[_error]</p>
++                }
++                @if (_copied)
++                {
++                    <p class="form-success">@L["Invite_Copied"]</p>
++                }
++            </div>
++
++            @if (_created is not null)
++            {
++                <div class="field">
++                    <label for="invite-link-@_uid">@L["Invite_LinkLabel"]</label>
++                    <input id="invite-link-@_uid" type="text" readonly dir="ltr" value="@_created.Link"
++                           @onfocus="SelectLink" />
++                </div>
++                <p class="hint">@L["Invite_LinkOnce"]</p>
++                <div class="actions">
++                    @if (_canShare)
++                    {
++                        <button type="button" class="button button--small" @onclick="ShareAsync">@L["Invite_Share"]</button>
++                    }
++                    <button type="button" class="button button--small button--ghost" @onclick="CopyAsync">@L["Invite_Copy"]</button>
++                    <a class="button button--small button--ghost" target="_blank" rel="noopener noreferrer"
++                       href="@WhatsAppLink">@L["Invite_WhatsApp"]</a>
++                    <a class="button button--small button--ghost" href="@SmsLink">@L["Invite_Sms"]</a>
++                    <a class="button button--small button--ghost" href="@MailLink">@L["Invite_Email"]</a>
++                </div>
++            }
++
++            @if (_list is { Invitations.Count: > 0 } list)
++            {
++                <h3>@L["Invite_Links"]</h3>
++                <ul class="player-list">
++                    @foreach (var link in list.Invitations)
++                    {
++                        <li @key="link.Id">
++                            <span class="player-list__name">
++                                <span class="badge">@L[StatusKey(link.Status)]</span>
++                                @L["Invite_Uses", link.Uses, link.MaxUses]
++                            </span>
++                            <span class="player-list__details">@L["Invite_Expires", Date(link.ExpiresAt)]</span>
++                            @if (link.Status == InvitationStatus.Active)
++                            {
++                                <div class="actions">
++                                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                                            @onclick="() => RevokeAsync(link.Id)">@L["Invite_Revoke"]</button>
++                                </div>
++                            }
++                        </li>
++                    }
++                </ul>
++            }
++
++            @if (_list is { Members.Count: > 0 } people)
++            {
++                <h3>@L["Invite_Members"]</h3>
++                <ul class="squad-names">
++                    @foreach (var member in people.Members)
++                    {
++                        <li><span dir="auto">@member.DisplayName</span></li>
++                    }
++                </ul>
++            }
++        }
++    </div>
++}
++
++@code {
++    private static readonly int[] ValidityChoices = [1, 3, 7, 14, 30];
++
++    private readonly string _uid = Guid.NewGuid().ToString("N")[..6];
++    private CreatedInvitation? _created;
++    private InvitationList? _list;
++    private int _places;
++    private int _days = InvitationRules.DefaultValidityDays;
++    private string? _error;
++    private bool _busy;
++    private bool _canShare;
++    private bool _copied;
++
++    [Parameter, EditorRequired] public InvitationTarget Target { get; set; }
++
++    [Parameter, EditorRequired] public Guid TargetId { get; set; }
++
++    /// <summary>Le nom de l'équipe, ou le titre du match, montré dans l'aperçu du lien.</summary>
++    [Parameter, EditorRequired] public string Title { get; set; } = "";
++
++    [Parameter] public DateTimeOffset? StartsAt { get; set; }
++
++    [Parameter] public string? Location { get; set; }
++
++    /// <summary>Le nombre de places proposé d'office.</summary>
++    [Parameter] public int DefaultPlaces { get; set; } = 10;
++
++    private string WhatsAppLink => "https://wa.me/?text=" + Uri.EscapeDataString(ShareText);
++
++    private string SmsLink => "sms:?&body=" + Uri.EscapeDataString(ShareText);
++
++    private string MailLink =>
++        "mailto:?subject=" + Uri.EscapeDataString(L["Invite_MailSubject", Title].Value)
++        + "&body=" + Uri.EscapeDataString(ShareText);
++
++    private string ShareText => L["Invite_ShareText", Title, _created?.Link ?? ""].Value;
++
++    protected override async Task OnInitializedAsync()
++    {
++        _places = Math.Clamp(DefaultPlaces, InvitationRules.MinUses, InvitationRules.MaxUses);
++        if (Invitations.IsAvailable && Invitations.IsSignedIn)
++        {
++            _canShare = await Share.CanShareAsync();
++            await LoadAsync();
++        }
++    }
++
++    private static string StatusKey(InvitationStatus status) => $"Invite_Status_{status}";
++
++    private string Date(DateTimeOffset value) =>
++        MatchLabels.LongDate(MatchSchedule.ToLocal(value, Clock.LocalTimeZone));
++
++    private async Task LoadAsync()
++    {
++        var result = await Invitations.ListAsync(Target, TargetId);
++        if (result.Succeeded)
++        {
++            _list = result.Value;
++        }
++        else if (_error is null)
++        {
++            _error = ProblemKey(result.Problem!.Value);
++        }
++    }
++
++    private async Task CreateAsync()
++    {
++        if (_busy)
++        {
++            return;
++        }
++
++        _busy = true;
++        _error = null;
++        _copied = false;
++        try
++        {
++            var result = await Invitations.CreateAsync(new CreateInvitationRequest(
++                Target, TargetId, Title, StartsAt, Location, _places, _days));
++            if (result.Succeeded)
++            {
++                _created = result.Value;
++                await LoadAsync();
++            }
++            else
++            {
++                _error = ProblemKey(result.Problem!.Value);
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    private async Task RevokeAsync(Guid id)
++    {
++        _busy = true;
++        _error = null;
++        try
++        {
++            var result = await Invitations.RevokeAsync(id);
++            if (!result.Succeeded)
++            {
++                _error = ProblemKey(result.Problem!.Value);
++            }
++            else if (_created is not null && _created.Invitation.Id == id)
++            {
++                _created = null;
++            }
++
++            await LoadAsync();
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    // Le partage natif ne s'ouvre que depuis un geste de l'utilisateur : on l'appelle sans rien attendre avant.
++    private async Task ShareAsync() => await Share.ShareTextAsync(ShareText);
++
++    private async Task CopyAsync() => _copied = _created is not null && await Share.CopyTextAsync(_created.Link);
++
++    private void SelectLink()
++    {
++        // Le champ est en lecture seule : le toucher sélectionne le lien, le navigateur fait le reste.
++    }
++
++    internal static string ProblemKey(InvitationProblem problem) => $"Invite_Problem_{problem}";
++}
+diff --git a/src/AlFariq.UI/Pages/Account.razor b/src/AlFariq.UI/Pages/Account.razor
+index 126fcb9..9d37c14 100644
+--- a/src/AlFariq.UI/Pages/Account.razor
++++ b/src/AlFariq.UI/Pages/Account.razor
+@@ -3,6 +3,7 @@
+ @using AlFariq.Application.Auth
+ @inject IStringLocalizer<Strings> L
+ @inject IAccountService AccountService
++@inject NavigationManager Navigation
+ 
+ <PageTitle>@L["Account_Title"] · @L["App_Name"]</PageTitle>
+ 
+@@ -144,9 +145,37 @@
+ 
+     private string SentKey => _mode == Mode.SignUpCode ? "Account_SignUpCodeSent" : "Account_CodeSent";
+ 
+-    protected override void OnInitialized() => AccountService.Changed += OnChanged;
++    /// <summary>Où revenir une fois connecté (US-026) : seul le lien d'une invitation est accepté.</summary>
++    [SupplyParameterFromQuery(Name = "retour")] public string? ReturnPath { get; set; }
+ 
+-    private void OnChanged() => InvokeAsync(StateHasChanged);
++    /// <summary>Ouvre d'abord la création de compte : la personne qui arrive par une invitation n'en a pas.</summary>
++    [SupplyParameterFromQuery(Name = "inscription")] public string? SignUpFirst { get; set; }
++
++    protected override void OnInitialized()
++    {
++        AccountService.Changed += OnChanged;
++        if (SignUpFirst == "1" && AccountService.Session is null)
++        {
++            _mode = Mode.SignUp;
++        }
++
++        ReturnIfSignedIn();
++    }
++
++    private void OnChanged() => InvokeAsync(() =>
++    {
++        ReturnIfSignedIn();
++        StateHasChanged();
++    });
++
++    // Une personne invitée qui vient de se connecter retrouve son invitation, sans rouvrir le lien reçu.
++    private void ReturnIfSignedIn()
++    {
++        if (AccountService.Session is not null && AccountLinks.IsInvitationPath(ReturnPath))
++        {
++            Navigation.NavigateTo(ReturnPath!, replace: true);
++        }
++    }
+ 
+     public void Dispose() => AccountService.Changed -= OnChanged;
+ 
+diff --git a/src/AlFariq.UI/Pages/InvitationJoin.razor b/src/AlFariq.UI/Pages/InvitationJoin.razor
+new file mode 100644
+index 0000000..7a1ebe4
+--- /dev/null
++++ b/src/AlFariq.UI/Pages/InvitationJoin.razor
+@@ -0,0 +1,183 @@
++@page "/invitation/{Token}"
++@using AlFariq.Application
++@using AlFariq.Application.Invitations
++@inject IStringLocalizer<Strings> L
++@inject IInvitationService Invitations
++@inject ProfileService Profiles
++@inject TimeProvider Clock
++
++<PageTitle>@L["Join_Title"] · @L["App_Name"]</PageTitle>
++
++<section class="page">
++    <h1>@L["Join_Title"]</h1>
++
++    @switch (_stage)
++    {
++        case Stage.Loading:
++            <div class="card">
++                <p role="status">@L["Join_Loading"]</p>
++            </div>
++            break;
++
++        case Stage.Problem:
++            <div class="card" role="alert">
++                <p>@L[InvitePanel.ProblemKey(_problem)]</p>
++            </div>
++            break;
++
++        case Stage.Joined when _accepted is { } accepted:
++            <div class="card">
++                <p role="status"><strong>@L[accepted.AlreadyMember ? "Join_AlreadyMember" : "Join_Joined", accepted.Joined.Title]</strong></p>
++                @if (accepted.Joined.Role is { } role)
++                {
++                    <p>@L["Join_YourRole", L[TeamLabels.RoleKey(role)].Value]</p>
++                }
++                <p class="hint">@L["Join_NoSharedDataYet"]</p>
++                <div class="actions">
++                    <a class="button" href="adhesions">@L["Memberships_Open"]</a>
++                </div>
++            </div>
++            break;
++
++        case Stage.Preview when _preview is { } preview:
++            <div class="card">
++                <h2 dir="auto">@L[preview.Target == InvitationTarget.Team ? "Join_Team" : "Join_Match", preview.Title]</h2>
++                <dl class="facts">
++                    @if (preview.StartsAt is { } start)
++                    {
++                        var local = MatchSchedule.ToLocal(start, Clock.LocalTimeZone);
++                        <dt>@L["Join_When"]</dt>
++                        <dd>@L["Home_MatchDate", MatchLabels.LongDate(local), MatchLabels.Time(local)]</dd>
++                    }
++                    @if (!string.IsNullOrWhiteSpace(preview.Location))
++                    {
++                        <dt>@L["Join_Where"]</dt>
++                        <dd class="user-text" dir="auto">@preview.Location</dd>
++                    }
++                    <dt>@L["Join_PlacesLeft"]</dt>
++                    <dd>@preview.PlacesLeft</dd>
++                </dl>
++
++                @if (preview.Status != InvitationStatus.Active)
++                {
++                    <p role="alert">@L[$"Join_Status_{preview.Status}"]</p>
++                }
++                else if (!Invitations.IsSignedIn)
++                {
++                    <p>@L["Join_NeedAccount"]</p>
++                    <p class="hint">@L["Join_AfterSignUp"]</p>
++                    <div class="actions">
++                        <a class="button" href="compte?retour=invitation/@Token&inscription=1">@L["Join_SignUp"]</a>
++                        <a class="button button--ghost" href="compte?retour=invitation/@Token">@L["Join_SignIn"]</a>
++                    </div>
++                }
++                else
++                {
++                    <form @onsubmit="JoinAsync" @onsubmit:preventDefault>
++                        <div class="field">
++                            <label for="join-name">@L["Join_Name"]</label>
++                            <input id="join-name" type="text" dir="auto" autocomplete="nickname" enterkeyhint="done"
++                                   maxlength="@InvitationRules.MaxDisplayNameLength" @bind="_name" @bind:event="oninput" />
++                            <p class="hint">@L["Join_NameHint"]</p>
++                        </div>
++                        <div class="actions">
++                            <button type="submit" class="button" disabled="@_busy">@L["Join_Action"]</button>
++                        </div>
++                    </form>
++                    @if (_error is not null)
++                    {
++                        <p class="field__error" role="alert">@L[InvitePanel.ProblemKey(_error.Value)]</p>
++                    }
++                }
++            </div>
++            break;
++    }
++</section>
++
++@code {
++    private enum Stage { Loading, Preview, Problem, Joined }
++
++    private Stage _stage = Stage.Loading;
++    private InvitationPreview? _preview;
++    private AcceptedInvitation? _accepted;
++    private InvitationProblem _problem;
++    private InvitationProblem? _error;
++    private string _name = "";
++    private bool _busy;
++
++    [Parameter] public string Token { get; set; } = "";
++
++    protected override async Task OnParametersSetAsync()
++    {
++        _stage = Stage.Loading;
++        _error = null;
++        _accepted = null;
++        if (!Invitations.IsAvailable)
++        {
++            Fail(InvitationProblem.Unavailable);
++            return;
++        }
++
++        var result = await Invitations.PreviewAsync(Token);
++        if (!result.Succeeded)
++        {
++            Fail(result.Problem!.Value);
++            return;
++        }
++
++        _preview = result.Value;
++        _stage = Stage.Preview;
++        if (_name.Length == 0)
++        {
++            try
++            {
++                _name = (await Profiles.GetAsync())?.Nickname ?? "";
++            }
++            catch (Exception exception)
++            {
++                // Le surnom n'est qu'une aide : sans lui, la personne tape son nom.
++                Console.Error.WriteLine(exception);
++            }
++        }
++    }
++
++    private void Fail(InvitationProblem problem)
++    {
++        _problem = problem;
++        _stage = Stage.Problem;
++    }
++
++    private async Task JoinAsync()
++    {
++        if (_busy)
++        {
++            return;
++        }
++
++        _busy = true;
++        _error = null;
++        try
++        {
++            var result = await Invitations.AcceptAsync(Token, _name);
++            if (result.Succeeded)
++            {
++                _accepted = result.Value;
++                _stage = Stage.Joined;
++            }
++            else if (result.Problem is InvitationProblem.Revoked or InvitationProblem.Expired or InvitationProblem.Full
++                or InvitationProblem.NotFound)
++            {
++                // Le lien a changé depuis l'aperçu : on relit son état pour le dire clairement.
++                await OnParametersSetAsync();
++            }
++            else
++            {
++                _error = result.Problem;
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++}
+diff --git a/src/AlFariq.UI/Pages/MatchDetails.razor b/src/AlFariq.UI/Pages/MatchDetails.razor
+index 5b9341a..ad935a5 100644
+--- a/src/AlFariq.UI/Pages/MatchDetails.razor
++++ b/src/AlFariq.UI/Pages/MatchDetails.razor
+@@ -104,6 +104,14 @@
+             </div>
+         </div>
+ 
++        if (_match.Status == MatchStatus.Planned)
++        {
++            <InvitePanel Target="InvitationTarget.Match" TargetId="_match.Id"
++                         Title="@L["Invite_MatchTitle", L[SportLabels.SportKey(_match.SportCode)].Value].Value"
++                         StartsAt="_match.StartsAt" Location="@_match.Location"
++                         DefaultPlaces="@(_match.PlayersPerSide * 2)" />
++        }
++
+         if (lineup.PlayerCount > 0)
+         {
+             <div class="card">
+diff --git a/src/AlFariq.UI/Pages/Memberships.razor b/src/AlFariq.UI/Pages/Memberships.razor
+new file mode 100644
+index 0000000..4b883c5
+--- /dev/null
++++ b/src/AlFariq.UI/Pages/Memberships.razor
+@@ -0,0 +1,93 @@
++@page "/adhesions"
++@using AlFariq.Application.Invitations
++@inject IStringLocalizer<Strings> L
++@inject IInvitationService Invitations
++@inject TimeProvider Clock
++
++<PageTitle>@L["Memberships_Title"] · @L["App_Name"]</PageTitle>
++
++<section class="page">
++    <h1>@L["Memberships_Title"]</h1>
++
++    @if (!Invitations.IsAvailable)
++    {
++        <div class="card">
++            <p>@L["Invite_Problem_Unavailable"]</p>
++        </div>
++    }
++    else if (!Invitations.IsSignedIn)
++    {
++        <div class="card">
++            <p>@L["Memberships_NeedAccount"]</p>
++            <div class="actions">
++                <a class="button button--small" href="compte">@L["Invite_OpenAccount"]</a>
++            </div>
++        </div>
++    }
++    else if (_problem is { } problem)
++    {
++        <div class="card" role="alert">
++            <p>@L[InvitePanel.ProblemKey(problem)]</p>
++        </div>
++    }
++    else if (_items is null)
++    {
++        <div class="card">
++            <p role="status">@L["Join_Loading"]</p>
++        </div>
++    }
++    else if (_items.Count == 0)
++    {
++        <div class="card card--empty">
++            <p>@L["Memberships_Empty"]</p>
++        </div>
++    }
++    else
++    {
++        <div class="card">
++            <p class="hint">@L["Join_NoSharedDataYet"]</p>
++            <ul class="player-list">
++                @foreach (var item in _items)
++                {
++                    <li @key="item.InvitationId">
++                        <span class="player-list__name" dir="auto">@item.Title</span>
++                        <span class="player-list__details">
++                            <span class="badge">@L[item.Target == InvitationTarget.Team ? "Memberships_Team" : "Memberships_Match"]</span>
++                            @if (item.Role is { } role)
++                            {
++                                <span class="badge">@L[TeamLabels.RoleKey(role)]</span>
++                            }
++                            @L["Memberships_Since", Date(item.JoinedAt)]
++                        </span>
++                    </li>
++                }
++            </ul>
++        </div>
++    }
++</section>
++
++@code {
++    private IReadOnlyList<JoinedInvitation>? _items;
++    private InvitationProblem? _problem;
++
++    protected override async Task OnInitializedAsync()
++    {
++        if (!Invitations.IsAvailable || !Invitations.IsSignedIn)
++        {
++            return;
++        }
++
++        var result = await Invitations.JoinedAsync();
++        if (result.Succeeded)
++        {
++            _items = result.Value!.Items;
++        }
++        else
++        {
++            _problem = result.Problem;
++        }
++    }
++
++    private string Date(DateTimeOffset value) =>
++        MatchLabels.LongDate(MatchSchedule.ToLocal(value, Clock.LocalTimeZone));
++}
+diff --git a/src/AlFariq.UI/Pages/More.razor b/src/AlFariq.UI/Pages/More.razor
+index 9460bb5..864bb2f 100644
+--- a/src/AlFariq.UI/Pages/More.razor
++++ b/src/AlFariq.UI/Pages/More.razor
+@@ -2,6 +2,7 @@
+ @implements IDisposable
+ @inject IStringLocalizer<Strings> L
+ @inject AlFariq.Application.Auth.IAccountService Account
++@inject AlFariq.Application.Invitations.IInvitationService Invitations
+ 
+ <PageTitle>@L["More_Title"] · @L["App_Name"]</PageTitle>
+ 
+@@ -29,6 +30,15 @@
+         </div>
+     }
+ 
++    @if (Invitations.IsAvailable && Account.Session is not null)
++    {
++        <div class="card">
++            <h2>@L["Memberships_Title"]</h2>
++            <p>@L["Memberships_MoreHint"]</p>
++            <a class="button button--small button--ghost" href="adhesions">@L["Memberships_Open"]</a>
++        </div>
++    }
++
+     <div class="card">
+         <h2>@L["Backup_Title"]</h2>
+         <p>@L["Backup_MoreHint"]</p>
+diff --git a/src/AlFariq.UI/Pages/TeamDetails.razor b/src/AlFariq.UI/Pages/TeamDetails.razor
+index 15f1f6b..958b35e 100644
+--- a/src/AlFariq.UI/Pages/TeamDetails.razor
++++ b/src/AlFariq.UI/Pages/TeamDetails.razor
+@@ -204,6 +204,12 @@
+             </div>
+         </div>
+ 
++        @if (sheet.Access.CanInvite && !team.IsArchived)
++        {
++            <InvitePanel Target="InvitationTarget.Team" TargetId="team.Id" Title="@team.Name"
++                         DefaultPlaces="@Math.Max(team.PlayersPerSide * 2, 10)" />
++        }
++
+         <div class="card">
+             <h2>@L["MyTeams_Matches"]</h2>
+             @if (sheet.Matches.Count == 0)
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index d05b8b5..222f4cf 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -747,4 +747,72 @@
+   <data name="MyTeams_SquadLocked" xml:space="preserve">
+     <value>الرئيس والمدرّب فقط يعدّلان تشكيلة الفريق.</value>
+   </data>
++  <data name="Invite_Title" xml:space="preserve"><value>الدعوة برابط</value></data>
++  <data name="Invite_NeedAccount" xml:space="preserve"><value>تحتاج إلى حساب لدعوة الأشخاص: الرابط يمر عبر الخادم.</value></data>
++  <data name="Invite_OpenAccount" xml:space="preserve"><value>فتح حسابي</value></data>
++  <data name="Invite_NeedNetwork" xml:space="preserve"><value>إنشاء الرابط أو إلغاؤه يتطلب اتصالًا بالشبكة.</value></data>
++  <data name="Invite_Places" xml:space="preserve"><value>عدد الأماكن</value></data>
++  <data name="Invite_Validity" xml:space="preserve"><value>مدة الرابط</value></data>
++  <data name="Invite_Days" xml:space="preserve"><value>{0} أيام</value></data>
++  <data name="Invite_Create" xml:space="preserve"><value>إنشاء رابط</value></data>
++  <data name="Invite_Copied" xml:space="preserve"><value>تم نسخ الرابط.</value></data>
++  <data name="Invite_LinkLabel" xml:space="preserve"><value>الرابط للمشاركة</value></data>
++  <data name="Invite_LinkOnce" xml:space="preserve"><value>يُعرض هذا الرابط مرة واحدة فقط: يحتفظ الخادم ببصمته فقط. لإعادة مشاركته، أنشئ رابطًا آخر.</value></data>
++  <data name="Invite_Share" xml:space="preserve"><value>مشاركة</value></data>
++  <data name="Invite_Copy" xml:space="preserve"><value>نسخ</value></data>
++  <data name="Invite_WhatsApp" xml:space="preserve"><value>واتساب</value></data>
++  <data name="Invite_Sms" xml:space="preserve"><value>رسالة نصية</value></data>
++  <data name="Invite_Email" xml:space="preserve"><value>بريد إلكتروني</value></data>
++  <data name="Invite_Links" xml:space="preserve"><value>روابطي</value></data>
++  <data name="Invite_Status_Active" xml:space="preserve"><value>نشط</value></data>
++  <data name="Invite_Status_Expired" xml:space="preserve"><value>منتهي</value></data>
++  <data name="Invite_Status_Revoked" xml:space="preserve"><value>ملغى</value></data>
++  <data name="Invite_Status_Full" xml:space="preserve"><value>مكتمل</value></data>
++  <data name="Invite_Uses" xml:space="preserve"><value>{0} من {1} أماكن مأخوذة</value></data>
++  <data name="Invite_Expires" xml:space="preserve"><value>ينتهي في {0}</value></data>
++  <data name="Invite_Revoke" xml:space="preserve"><value>إلغاء</value></data>
++  <data name="Invite_Members" xml:space="preserve"><value>من انضمّوا برابط</value></data>
++  <data name="Invite_MailSubject" xml:space="preserve"><value>دعوة: {0}</value></data>
++  <data name="Invite_ShareText" xml:space="preserve"><value>{0}: انضم إلينا على AlFariq. {1}</value></data>
++  <data name="Invite_MatchTitle" xml:space="preserve"><value>مباراة {0}</value></data>
++  <data name="Invite_Problem_Unavailable" xml:space="preserve"><value>الدعوات غير متاحة في هذا التثبيت.</value></data>
++  <data name="Invite_Problem_Offline" xml:space="preserve"><value>تعذّر الوصول إلى الخادم. أعد المحاولة عند توفر الاتصال.</value></data>
++  <data name="Invite_Problem_Unauthorized" xml:space="preserve"><value>لم تعد جلستك صالحة: سجّل الدخول من جديد.</value></data>
++  <data name="Invite_Problem_NotFound" xml:space="preserve"><value>هذا الرابط غير موجود أو لم يعد موجودًا.</value></data>
++  <data name="Invite_Problem_Revoked" xml:space="preserve"><value>ألغى المنظّم هذا الرابط.</value></data>
++  <data name="Invite_Problem_Expired" xml:space="preserve"><value>انتهت صلاحية هذا الرابط.</value></data>
++  <data name="Invite_Problem_Full" xml:space="preserve"><value>جميع الأماكن مأخوذة.</value></data>
++  <data name="Invite_Problem_Own" xml:space="preserve"><value>هذا رابط دعوتك أنت.</value></data>
++  <data name="Invite_Problem_TooMany" xml:space="preserve"><value>روابط نشطة أو طلبات كثيرة جدًا: ألغِ رابطًا أو انتظر دقيقة.</value></data>
++  <data name="Invite_Problem_Invalid" xml:space="preserve"><value>رفض الخادم الطلب. تحقق من عدد الأماكن والمدة.</value></data>
++  <data name="Invite_Problem_Server" xml:space="preserve"><value>واجه الخادم مشكلة. أعد المحاولة لاحقًا.</value></data>
++  <data name="Join_Title" xml:space="preserve"><value>دعوة</value></data>
++  <data name="Join_Loading" xml:space="preserve"><value>جارٍ تحميل الدعوة…</value></data>
++  <data name="Join_Team" xml:space="preserve"><value>أنت مدعو للانضمام إلى فريق {0}</value></data>
++  <data name="Join_Match" xml:space="preserve"><value>أنت مدعو إلى المباراة: {0}</value></data>
++  <data name="Join_When" xml:space="preserve"><value>متى</value></data>
++  <data name="Join_Where" xml:space="preserve"><value>أين</value></data>
++  <data name="Join_PlacesLeft" xml:space="preserve"><value>الأماكن المتبقية</value></data>
++  <data name="Join_Status_Revoked" xml:space="preserve"><value>ألغى المنظّم هذا الرابط.</value></data>
++  <data name="Join_Status_Expired" xml:space="preserve"><value>انتهت صلاحية هذا الرابط.</value></data>
++  <data name="Join_Status_Full" xml:space="preserve"><value>جميع الأماكن مأخوذة.</value></data>
++  <data name="Join_NeedAccount" xml:space="preserve"><value>للرد تحتاج إلى حساب. التسجيل قصير: بريد إلكتروني وكلمة مرور.</value></data>
++  <data name="Join_AfterSignUp" xml:space="preserve"><value>بعد تسجيل الدخول ستعود إلى هنا للانضمام.</value></data>
++  <data name="Join_SignUp" xml:space="preserve"><value>إنشاء حساب</value></data>
++  <data name="Join_SignIn" xml:space="preserve"><value>لدي حساب بالفعل</value></data>
++  <data name="Join_Name" xml:space="preserve"><value>اسمك للمنظّم</value></data>
++  <data name="Join_NameHint" xml:space="preserve"><value>هذا هو الاسم الذي سيراه المنظّم.</value></data>
++  <data name="Join_Action" xml:space="preserve"><value>انضمام</value></data>
++  <data name="Join_Joined" xml:space="preserve"><value>لقد انضممت إلى: {0}</value></data>
++  <data name="Join_AlreadyMember" xml:space="preserve"><value>كنت موجودًا بالفعل في: {0}</value></data>
++  <data name="Join_YourRole" xml:space="preserve"><value>دورك: {0}</value></data>
++  <data name="Join_NoSharedDataYet" xml:space="preserve"><value>مشاركة التشكيلة والمباريات مع الأعضاء ستأتي لاحقًا: حاليًا يعرف المنظّم أنك انضممت.</value></data>
++  <data name="Memberships_Title" xml:space="preserve"><value>عضوياتي</value></data>
++  <data name="Memberships_MoreHint" xml:space="preserve"><value>الفرق والمباريات التي انضممت إليها برابط.</value></data>
++  <data name="Memberships_Open" xml:space="preserve"><value>عرض عضوياتي</value></data>
++  <data name="Memberships_NeedAccount" xml:space="preserve"><value>سجّل الدخول لترى الفرق والمباريات التي انضممت إليها.</value></data>
++  <data name="Memberships_Empty" xml:space="preserve"><value>لم تنضم بعد إلى أي فريق أو مباراة برابط.</value></data>
++  <data name="Memberships_Team" xml:space="preserve"><value>فريق</value></data>
++  <data name="Memberships_Match" xml:space="preserve"><value>مباراة</value></data>
++  <data name="Memberships_Since" xml:space="preserve"><value>منذ {0}</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index 45e4c0d..f41a586 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -747,4 +747,72 @@
+   <data name="MyTeams_SquadLocked" xml:space="preserve">
+     <value>Only the president and the coach change the team’s squad.</value>
+   </data>
++  <data name="Invite_Title" xml:space="preserve"><value>Invite by link</value></data>
++  <data name="Invite_NeedAccount" xml:space="preserve"><value>You need an account to invite people: the link goes through the server.</value></data>
++  <data name="Invite_OpenAccount" xml:space="preserve"><value>Open my account</value></data>
++  <data name="Invite_NeedNetwork" xml:space="preserve"><value>Creating or revoking a link needs a connection.</value></data>
++  <data name="Invite_Places" xml:space="preserve"><value>Number of places</value></data>
++  <data name="Invite_Validity" xml:space="preserve"><value>Link duration</value></data>
++  <data name="Invite_Days" xml:space="preserve"><value>{0} days</value></data>
++  <data name="Invite_Create" xml:space="preserve"><value>Create a link</value></data>
++  <data name="Invite_Copied" xml:space="preserve"><value>Link copied.</value></data>
++  <data name="Invite_LinkLabel" xml:space="preserve"><value>Link to share</value></data>
++  <data name="Invite_LinkOnce" xml:space="preserve"><value>This link is shown only once: the server keeps just a fingerprint of it. To share it again, create another one.</value></data>
++  <data name="Invite_Share" xml:space="preserve"><value>Share</value></data>
++  <data name="Invite_Copy" xml:space="preserve"><value>Copy</value></data>
++  <data name="Invite_WhatsApp" xml:space="preserve"><value>WhatsApp</value></data>
++  <data name="Invite_Sms" xml:space="preserve"><value>SMS</value></data>
++  <data name="Invite_Email" xml:space="preserve"><value>E-mail</value></data>
++  <data name="Invite_Links" xml:space="preserve"><value>My links</value></data>
++  <data name="Invite_Status_Active" xml:space="preserve"><value>Active</value></data>
++  <data name="Invite_Status_Expired" xml:space="preserve"><value>Expired</value></data>
++  <data name="Invite_Status_Revoked" xml:space="preserve"><value>Revoked</value></data>
++  <data name="Invite_Status_Full" xml:space="preserve"><value>Full</value></data>
++  <data name="Invite_Uses" xml:space="preserve"><value>{0} of {1} places taken</value></data>
++  <data name="Invite_Expires" xml:space="preserve"><value>Expires on {0}</value></data>
++  <data name="Invite_Revoke" xml:space="preserve"><value>Revoke</value></data>
++  <data name="Invite_Members" xml:space="preserve"><value>Joined by a link</value></data>
++  <data name="Invite_MailSubject" xml:space="preserve"><value>Invitation: {0}</value></data>
++  <data name="Invite_ShareText" xml:space="preserve"><value>{0}: join us on AlFariq. {1}</value></data>
++  <data name="Invite_MatchTitle" xml:space="preserve"><value>{0} match</value></data>
++  <data name="Invite_Problem_Unavailable" xml:space="preserve"><value>Invitations are not available in this installation.</value></data>
++  <data name="Invite_Problem_Offline" xml:space="preserve"><value>The server cannot be reached. Try again when you have a connection.</value></data>
++  <data name="Invite_Problem_Unauthorized" xml:space="preserve"><value>Your session is no longer valid: sign in again.</value></data>
++  <data name="Invite_Problem_NotFound" xml:space="preserve"><value>This link does not exist or no longer exists.</value></data>
++  <data name="Invite_Problem_Revoked" xml:space="preserve"><value>The organizer revoked this link.</value></data>
++  <data name="Invite_Problem_Expired" xml:space="preserve"><value>This link has expired.</value></data>
++  <data name="Invite_Problem_Full" xml:space="preserve"><value>All the places are taken.</value></data>
++  <data name="Invite_Problem_Own" xml:space="preserve"><value>This is your own invitation link.</value></data>
++  <data name="Invite_Problem_TooMany" xml:space="preserve"><value>Too many active links or requests: revoke a link or wait a minute.</value></data>
++  <data name="Invite_Problem_Invalid" xml:space="preserve"><value>The server refused the request. Check the number of places and the duration.</value></data>
++  <data name="Invite_Problem_Server" xml:space="preserve"><value>The server ran into a problem. Try again later.</value></data>
++  <data name="Join_Title" xml:space="preserve"><value>Invitation</value></data>
++  <data name="Join_Loading" xml:space="preserve"><value>Loading the invitation…</value></data>
++  <data name="Join_Team" xml:space="preserve"><value>You are invited to join the team {0}</value></data>
++  <data name="Join_Match" xml:space="preserve"><value>You are invited to the match: {0}</value></data>
++  <data name="Join_When" xml:space="preserve"><value>When</value></data>
++  <data name="Join_Where" xml:space="preserve"><value>Where</value></data>
++  <data name="Join_PlacesLeft" xml:space="preserve"><value>Places left</value></data>
++  <data name="Join_Status_Revoked" xml:space="preserve"><value>The organizer revoked this link.</value></data>
++  <data name="Join_Status_Expired" xml:space="preserve"><value>This link has expired.</value></data>
++  <data name="Join_Status_Full" xml:space="preserve"><value>All the places are taken.</value></data>
++  <data name="Join_NeedAccount" xml:space="preserve"><value>To reply you need an account. Signing up is short: an e-mail address and a password.</value></data>
++  <data name="Join_AfterSignUp" xml:space="preserve"><value>Once signed in, you come back here to join.</value></data>
++  <data name="Join_SignUp" xml:space="preserve"><value>Create an account</value></data>
++  <data name="Join_SignIn" xml:space="preserve"><value>I already have an account</value></data>
++  <data name="Join_Name" xml:space="preserve"><value>Your name for the organizer</value></data>
++  <data name="Join_NameHint" xml:space="preserve"><value>This is the name the organizer will see.</value></data>
++  <data name="Join_Action" xml:space="preserve"><value>Join</value></data>
++  <data name="Join_Joined" xml:space="preserve"><value>You joined: {0}</value></data>
++  <data name="Join_AlreadyMember" xml:space="preserve"><value>You were already in: {0}</value></data>
++  <data name="Join_YourRole" xml:space="preserve"><value>Your role: {0}</value></data>
++  <data name="Join_NoSharedDataYet" xml:space="preserve"><value>Sharing the squad and matches with members comes later: for now, the organizer knows you joined.</value></data>
++  <data name="Memberships_Title" xml:space="preserve"><value>My memberships</value></data>
++  <data name="Memberships_MoreHint" xml:space="preserve"><value>The teams and matches you joined by a link.</value></data>
++  <data name="Memberships_Open" xml:space="preserve"><value>See my memberships</value></data>
++  <data name="Memberships_NeedAccount" xml:space="preserve"><value>Sign in to see the teams and matches you joined.</value></data>
++  <data name="Memberships_Empty" xml:space="preserve"><value>You have not joined any team or match by a link yet.</value></data>
++  <data name="Memberships_Team" xml:space="preserve"><value>Team</value></data>
++  <data name="Memberships_Match" xml:space="preserve"><value>Match</value></data>
++  <data name="Memberships_Since" xml:space="preserve"><value>since {0}</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index 82009a2..ed961ec 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -767,4 +767,72 @@
+   <data name="MyTeams_SquadLocked" xml:space="preserve">
+     <value>Seuls le président et l’entraîneur modifient la composition de l’équipe.</value>
+   </data>
++  <data name="Invite_Title" xml:space="preserve"><value>Inviter par lien</value></data>
++  <data name="Invite_NeedAccount" xml:space="preserve"><value>Pour inviter des personnes, il faut un compte : le lien passe par le serveur.</value></data>
++  <data name="Invite_OpenAccount" xml:space="preserve"><value>Ouvrir mon compte</value></data>
++  <data name="Invite_NeedNetwork" xml:space="preserve"><value>Créer ou révoquer un lien demande du réseau.</value></data>
++  <data name="Invite_Places" xml:space="preserve"><value>Nombre de places</value></data>
++  <data name="Invite_Validity" xml:space="preserve"><value>Durée du lien</value></data>
++  <data name="Invite_Days" xml:space="preserve"><value>{0} jours</value></data>
++  <data name="Invite_Create" xml:space="preserve"><value>Créer un lien</value></data>
++  <data name="Invite_Copied" xml:space="preserve"><value>Lien copié.</value></data>
++  <data name="Invite_LinkLabel" xml:space="preserve"><value>Lien à partager</value></data>
++  <data name="Invite_LinkOnce" xml:space="preserve"><value>Ce lien n'est affiché qu'une fois : le serveur n'en garde qu'une empreinte. Pour le repartager, crée-en un autre.</value></data>
++  <data name="Invite_Share" xml:space="preserve"><value>Partager</value></data>
++  <data name="Invite_Copy" xml:space="preserve"><value>Copier</value></data>
++  <data name="Invite_WhatsApp" xml:space="preserve"><value>WhatsApp</value></data>
++  <data name="Invite_Sms" xml:space="preserve"><value>SMS</value></data>
++  <data name="Invite_Email" xml:space="preserve"><value>E-mail</value></data>
++  <data name="Invite_Links" xml:space="preserve"><value>Mes liens</value></data>
++  <data name="Invite_Status_Active" xml:space="preserve"><value>Actif</value></data>
++  <data name="Invite_Status_Expired" xml:space="preserve"><value>Expiré</value></data>
++  <data name="Invite_Status_Revoked" xml:space="preserve"><value>Révoqué</value></data>
++  <data name="Invite_Status_Full" xml:space="preserve"><value>Complet</value></data>
++  <data name="Invite_Uses" xml:space="preserve"><value>{0} sur {1} places prises</value></data>
++  <data name="Invite_Expires" xml:space="preserve"><value>Expire le {0}</value></data>
++  <data name="Invite_Revoke" xml:space="preserve"><value>Révoquer</value></data>
++  <data name="Invite_Members" xml:space="preserve"><value>Entrés par un lien</value></data>
++  <data name="Invite_MailSubject" xml:space="preserve"><value>Invitation : {0}</value></data>
++  <data name="Invite_ShareText" xml:space="preserve"><value>{0} : rejoins-nous sur AlFariq. {1}</value></data>
++  <data name="Invite_MatchTitle" xml:space="preserve"><value>Match de {0}</value></data>
++  <data name="Invite_Problem_Unavailable" xml:space="preserve"><value>Les invitations ne sont pas disponibles dans cette installation.</value></data>
++  <data name="Invite_Problem_Offline" xml:space="preserve"><value>Le serveur n'est pas joignable. Réessaie quand tu as du réseau.</value></data>
++  <data name="Invite_Problem_Unauthorized" xml:space="preserve"><value>Ta session n'est plus valable : reconnecte-toi.</value></data>
++  <data name="Invite_Problem_NotFound" xml:space="preserve"><value>Ce lien n'existe pas ou n'existe plus.</value></data>
++  <data name="Invite_Problem_Revoked" xml:space="preserve"><value>L'organisateur a révoqué ce lien.</value></data>
++  <data name="Invite_Problem_Expired" xml:space="preserve"><value>Ce lien a expiré.</value></data>
++  <data name="Invite_Problem_Full" xml:space="preserve"><value>Toutes les places sont prises.</value></data>
++  <data name="Invite_Problem_Own" xml:space="preserve"><value>C'est ton propre lien d'invitation.</value></data>
++  <data name="Invite_Problem_TooMany" xml:space="preserve"><value>Trop de liens actifs ou trop de demandes : révoque un lien ou attends une minute.</value></data>
++  <data name="Invite_Problem_Invalid" xml:space="preserve"><value>Le serveur a refusé la demande. Vérifie le nombre de places et la durée.</value></data>
++  <data name="Invite_Problem_Server" xml:space="preserve"><value>Le serveur a rencontré un problème. Réessaie plus tard.</value></data>
++  <data name="Join_Title" xml:space="preserve"><value>Invitation</value></data>
++  <data name="Join_Loading" xml:space="preserve"><value>Chargement de l'invitation…</value></data>
++  <data name="Join_Team" xml:space="preserve"><value>Tu es invité à rejoindre l'équipe {0}</value></data>
++  <data name="Join_Match" xml:space="preserve"><value>Tu es invité au match : {0}</value></data>
++  <data name="Join_When" xml:space="preserve"><value>Quand</value></data>
++  <data name="Join_Where" xml:space="preserve"><value>Où</value></data>
++  <data name="Join_PlacesLeft" xml:space="preserve"><value>Places restantes</value></data>
++  <data name="Join_Status_Revoked" xml:space="preserve"><value>L'organisateur a révoqué ce lien.</value></data>
++  <data name="Join_Status_Expired" xml:space="preserve"><value>Ce lien a expiré.</value></data>
++  <data name="Join_Status_Full" xml:space="preserve"><value>Toutes les places sont prises.</value></data>
++  <data name="Join_NeedAccount" xml:space="preserve"><value>Pour répondre, il faut un compte. L'inscription est courte : une adresse e-mail et un mot de passe.</value></data>
++  <data name="Join_AfterSignUp" xml:space="preserve"><value>Une fois connecté, tu reviens ici pour rejoindre.</value></data>
++  <data name="Join_SignUp" xml:space="preserve"><value>Créer un compte</value></data>
++  <data name="Join_SignIn" xml:space="preserve"><value>J'ai déjà un compte</value></data>
++  <data name="Join_Name" xml:space="preserve"><value>Ton nom pour l'organisateur</value></data>
++  <data name="Join_NameHint" xml:space="preserve"><value>C'est le nom que l'organisateur verra.</value></data>
++  <data name="Join_Action" xml:space="preserve"><value>Rejoindre</value></data>
++  <data name="Join_Joined" xml:space="preserve"><value>Tu as rejoint : {0}</value></data>
++  <data name="Join_AlreadyMember" xml:space="preserve"><value>Tu étais déjà dans : {0}</value></data>
++  <data name="Join_YourRole" xml:space="preserve"><value>Ton rôle : {0}</value></data>
++  <data name="Join_NoSharedDataYet" xml:space="preserve"><value>Le partage de l'effectif et des matchs avec les membres arrive plus tard : pour l'instant, l'organisateur sait que tu as rejoint.</value></data>
++  <data name="Memberships_Title" xml:space="preserve"><value>Mes adhésions</value></data>
++  <data name="Memberships_MoreHint" xml:space="preserve"><value>Les équipes et les matchs que tu as rejoints par un lien.</value></data>
++  <data name="Memberships_Open" xml:space="preserve"><value>Voir mes adhésions</value></data>
++  <data name="Memberships_NeedAccount" xml:space="preserve"><value>Connecte-toi pour voir les équipes et les matchs que tu as rejoints.</value></data>
++  <data name="Memberships_Empty" xml:space="preserve"><value>Tu n'as encore rejoint aucune équipe ni aucun match par un lien.</value></data>
++  <data name="Memberships_Team" xml:space="preserve"><value>Équipe</value></data>
++  <data name="Memberships_Match" xml:space="preserve"><value>Match</value></data>
++  <data name="Memberships_Since" xml:space="preserve"><value>depuis le {0}</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Services/AccountLinks.cs b/src/AlFariq.UI/Services/AccountLinks.cs
+new file mode 100644
+index 0000000..05677cc
+--- /dev/null
++++ b/src/AlFariq.UI/Services/AccountLinks.cs
+@@ -0,0 +1,16 @@
++using System.Text.RegularExpressions;
++
++namespace AlFariq.UI.Services;
++
++/// <summary>Les adresses de retour que la page du compte accepte (US-026).</summary>
++public static partial class AccountLinks
++{
++    /// <summary>
++    /// Vrai pour « invitation/{jeton} » seulement : une adresse de retour venue d'un lien ne doit jamais mener
++    /// ailleurs que dans l'appli (pas de redirection ouverte).
++    /// </summary>
++    public static bool IsInvitationPath(string? path) => path is not null && InvitationPath().IsMatch(path);
++
++    [GeneratedRegex("^invitation/[A-Za-z0-9_-]{43}\\z")]
++    private static partial Regex InvitationPath();
++}
+diff --git a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+new file mode 100644
+index 0000000..0d49046
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+@@ -0,0 +1,138 @@
++using AlFariq.Domain;
++using AlFariq.Infrastructure;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>
++/// <see cref="IInvitationStore"/> en mémoire, avec la même règle que PostgreSQL : l'acceptation se fait sous un
++/// verrou, donc deux personnes qui arrivent ensemble ne prennent pas la dernière place toutes les deux.
++/// </summary>
++public sealed class InMemoryInvitationStore : IInvitationStore
++{
++    private readonly object _gate = new();
++    private readonly List<InvitationRecord> _links = [];
++    private readonly List<InvitationMemberRecord> _members = [];
++
++    public IReadOnlyList<InvitationRecord> Links
++    {
++        get
++        {
++            lock (_gate)
++            {
++                return _links.ToList();
++            }
++        }
++    }
++
++    public Task AddAsync(InvitationRecord invitation, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            _links.Add(invitation);
++        }
++
++        return Task.CompletedTask;
++    }
++
++    public Task<InvitationRecord?> FindByHashAsync(string tokenHash, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult(_links.FirstOrDefault(link => link.TokenHash == tokenHash));
++        }
++    }
++
++    public Task<IReadOnlyList<InvitationRecord>> ListAsync(
++        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult<IReadOnlyList<InvitationRecord>>(_links
++                .Where(link => link.OwnerId == ownerId && link.Target == target && link.TargetId == targetId)
++                .OrderByDescending(link => link.CreatedAt)
++                .ToList());
++        }
++    }
++
++    public Task<IReadOnlyList<InvitationMemberRecord>> MembersAsync(
++        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            var ids = _links
++                .Where(link => link.OwnerId == ownerId && link.Target == target && link.TargetId == targetId)
++                .Select(link => link.Id)
++                .ToHashSet();
++            return Task.FromResult<IReadOnlyList<InvitationMemberRecord>>(
++                _members.Where(member => ids.Contains(member.InvitationId)).ToList());
++        }
++    }
++
++    public Task<bool> RevokeAsync(Guid ownerId, Guid id, DateTimeOffset now, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            var index = _links.FindIndex(link => link.Id == id && link.OwnerId == ownerId);
++            if (index < 0)
++            {
++                return Task.FromResult(false);
++            }
++
++            _links[index] = _links[index] with { RevokedAt = _links[index].RevokedAt ?? now };
++            return Task.FromResult(true);
++        }
++    }
++
++    public Task<AcceptResult> AcceptAsync(
++        string tokenHash, Guid userId, string displayName, DateTimeOffset now, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            var index = _links.FindIndex(link => link.TokenHash == tokenHash);
++            if (index < 0)
++            {
++                return Task.FromResult(new AcceptResult(AcceptOutcome.NotFound, null, null));
++            }
++
++            var link = _links[index];
++            if (link.OwnerId == userId)
++            {
++                return Task.FromResult(new AcceptResult(AcceptOutcome.Own, link, null));
++            }
++
++            if (_members.FirstOrDefault(m => m.InvitationId == link.Id && m.UserId == userId) is { } before)
++            {
++                return Task.FromResult(new AcceptResult(AcceptOutcome.AlreadyMember, link, before.JoinedAt));
++            }
++
++            var refusal = InvitationRules.StatusOf(now, link.ExpiresAt, link.RevokedAt, link.Uses, link.MaxUses) switch
++            {
++                InvitationStatus.Revoked => AcceptOutcome.Revoked,
++                InvitationStatus.Expired => AcceptOutcome.Expired,
++                InvitationStatus.Full => AcceptOutcome.Full,
++                _ => AcceptOutcome.Joined,
++            };
++            if (refusal != AcceptOutcome.Joined)
++            {
++                return Task.FromResult(new AcceptResult(refusal, link, null));
++            }
++
++            _members.Add(new InvitationMemberRecord(link.Id, userId, displayName, now));
++            _links[index] = link with { Uses = link.Uses + 1 };
++            return Task.FromResult(new AcceptResult(AcceptOutcome.Joined, _links[index], now));
++        }
++    }
++
++    public Task<IReadOnlyList<(InvitationRecord Invitation, DateTimeOffset JoinedAt)>> JoinedAsync(
++        Guid userId, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult<IReadOnlyList<(InvitationRecord, DateTimeOffset)>>(_members
++                .Where(member => member.UserId == userId)
++                .OrderByDescending(member => member.JoinedAt)
++                .Select(member => (_links.First(link => link.Id == member.InvitationId), member.JoinedAt))
++                .ToList());
++        }
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/InvitationEndpointTests.cs b/tests/AlFariq.Api.Tests/InvitationEndpointTests.cs
+new file mode 100644
+index 0000000..439fea9
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/InvitationEndpointTests.cs
+@@ -0,0 +1,197 @@
++using System.Net;
++using System.Net.Http.Headers;
++using System.Net.Http.Json;
++using System.Text.Json;
++using AlFariq.Domain;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>US-026 : les invitations de bout en bout, de la création du lien à l'adhésion.</summary>
++public sealed class InvitationEndpointTests : IClassFixture<SyncApiFactory>
++{
++    private readonly HttpClient _client;
++    private readonly Guid _organizer = Guid.NewGuid();
++    private readonly Guid _teamId = Guid.NewGuid();
++
++    public InvitationEndpointTests(SyncApiFactory factory) => _client = factory.CreateClient();
++
++    private HttpRequestMessage Request(HttpMethod method, string url, Guid? user, object? body = null)
++    {
++        var message = new HttpRequestMessage(method, url);
++        if (body is not null)
++        {
++            message.Content = JsonContent.Create(body);
++        }
++
++        if (user is { } id)
++        {
++            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", SyncApiFactory.Token(id));
++        }
++
++        return message;
++    }
++
++    private async Task<CreatedInvitation> CreateTeamLinkAsync(int places = 3)
++    {
++        using var message = Request(
++            HttpMethod.Post,
++            "/invitations",
++            _organizer,
++            new CreateInvitationRequest(InvitationTarget.Team, _teamId, "Les Aigles", null, null, places, 7));
++        using var response = await _client.SendAsync(message);
++        response.StatusCode.Should().Be(HttpStatusCode.Created);
++        return (await response.Content.ReadFromJsonAsync<CreatedInvitation>())!;
++    }
++
++    private static string TokenOf(CreatedInvitation created) => created.Link[(created.Link.LastIndexOf('/') + 1)..];
++
++    private async Task<HttpResponseMessage> AcceptAsync(string token, Guid user)
++    {
++        using var message = Request(
++            HttpMethod.Post, "/invitations/accept", user, new AcceptInvitationRequest(token, "Sami"));
++        return await _client.SendAsync(message);
++    }
++
++    [Fact]
++    public async Task Creating_a_link_needs_an_account()
++    {
++        // Arrange
++        using var message = Request(
++            HttpMethod.Post,
++            "/invitations",
++            user: null,
++            new CreateInvitationRequest(InvitationTarget.Team, _teamId, "Les Aigles", null, null, 3, 7));
++
++        // Act
++        using var response = await _client.SendAsync(message);
++
++        // Assert
++        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
++    }
++
++    [Fact]
++    public async Task A_link_is_shared_previewed_without_an_account_then_joined_with_one()
++    {
++        // Arrange
++        var created = await CreateTeamLinkAsync();
++        var token = TokenOf(created);
++        var guest = Guid.NewGuid();
++
++        // Act
++        using var previewResponse = await _client.PostAsJsonAsync("/invitations/preview", new InvitationTokenRequest(token));
++        using var joinResponse = await AcceptAsync(token, guest);
++        using var listMessage = Request(HttpMethod.Get, $"/invitations?target=Team&targetId={_teamId}", _organizer);
++        using var listResponse = await _client.SendAsync(listMessage);
++        using var joinedMessage = Request(HttpMethod.Get, "/invitations/joined", guest);
++        using var joinedResponse = await _client.SendAsync(joinedMessage);
++
++        // Assert
++        created.Link.Should().StartWith($"{SyncApiFactory.InvitationPublicUrl}/i/");
++        previewResponse.StatusCode.Should().Be(HttpStatusCode.OK);
++        (await previewResponse.Content.ReadFromJsonAsync<InvitationPreview>())!.Title.Should().Be("Les Aigles");
++        joinResponse.StatusCode.Should().Be(HttpStatusCode.OK);
++        (await joinResponse.Content.ReadFromJsonAsync<AcceptedInvitation>())!.Joined.Role.Should().Be(TeamRole.Player);
++        var list = (await listResponse.Content.ReadFromJsonAsync<InvitationList>())!;
++        list.Members.Should().ContainSingle().Which.DisplayName.Should().Be("Sami");
++        (await joinedResponse.Content.ReadFromJsonAsync<JoinedList>())!.Items.Should().ContainSingle();
++    }
++
++    [Fact]
++    public async Task The_share_page_has_open_graph_tags_and_sends_people_to_the_app()
++    {
++        // Arrange
++        var created = await CreateTeamLinkAsync();
++        var token = TokenOf(created);
++
++        // Act
++        using var response = await _client.GetAsync($"/i/{token}");
++        var html = await response.Content.ReadAsStringAsync();
++
++        // Assert
++        response.StatusCode.Should().Be(HttpStatusCode.OK);
++        response.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
++        response.Headers.GetValues("X-Robots-Tag").Should().Contain("noindex, nofollow");
++        response.Headers.CacheControl!.NoStore.Should().BeTrue();
++        html.Should().Contain("og:title").And.Contain("Les Aigles");
++        html.Should().Contain($"{SyncApiFactory.InvitationAppUrl}/invitation/{token}");
++    }
++
++    [Fact]
++    public async Task An_unknown_link_page_is_a_not_found_that_reveals_nothing()
++    {
++        // Arrange
++        var token = InvitationRules.NewToken();
++
++        // Act
++        using var response = await _client.GetAsync($"/i/{token}");
++        using var preview = await _client.PostAsJsonAsync("/invitations/preview", new InvitationTokenRequest(token));
++
++        // Assert
++        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
++        preview.StatusCode.Should().Be(HttpStatusCode.NotFound);
++        (await response.Content.ReadAsStringAsync()).Should().NotContain("og:title");
++    }
++
++    [Fact]
++    public async Task A_full_link_answers_with_a_code_the_app_can_show()
++    {
++        // Arrange
++        var created = await CreateTeamLinkAsync(places: 1);
++        using var first = await AcceptAsync(TokenOf(created), Guid.NewGuid());
++
++        // Act
++        using var second = await AcceptAsync(TokenOf(created), Guid.NewGuid());
++
++        // Assert
++        second.StatusCode.Should().Be(HttpStatusCode.Conflict);
++        using var problem = JsonDocument.Parse(await second.Content.ReadAsStringAsync());
++        problem.RootElement.GetProperty("code").GetString().Should().Be("full");
++    }
++
++    [Fact]
++    public async Task A_revoked_link_answers_gone()
++    {
++        // Arrange
++        var created = await CreateTeamLinkAsync();
++        using var revoke = Request(HttpMethod.Delete, $"/invitations/{created.Invitation.Id}", _organizer);
++        using var revoked = await _client.SendAsync(revoke);
++
++        // Act
++        using var response = await AcceptAsync(TokenOf(created), Guid.NewGuid());
++
++        // Assert
++        revoked.StatusCode.Should().Be(HttpStatusCode.NoContent);
++        response.StatusCode.Should().Be(HttpStatusCode.Gone);
++    }
++
++    [Fact]
++    public async Task Someone_else_cannot_revoke_my_link()
++    {
++        // Arrange
++        var created = await CreateTeamLinkAsync();
++        using var revoke = Request(HttpMethod.Delete, $"/invitations/{created.Invitation.Id}", Guid.NewGuid());
++
++        // Act
++        using var response = await _client.SendAsync(revoke);
++
++        // Assert
++        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
++    }
++
++    [Fact]
++    public async Task An_invalid_request_is_a_bad_request()
++    {
++        // Arrange
++        using var message = Request(
++            HttpMethod.Post,
++            "/invitations",
++            _organizer,
++            new CreateInvitationRequest(InvitationTarget.Team, _teamId, "", null, null, 3, 7));
++
++        // Act
++        using var response = await _client.SendAsync(message);
++
++        // Assert
++        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/InvitationPageTests.cs b/tests/AlFariq.Api.Tests/InvitationPageTests.cs
+new file mode 100644
+index 0000000..7243589
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/InvitationPageTests.cs
+@@ -0,0 +1,109 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>US-026 : la page d'aperçu lue par les messageries.</summary>
++public class InvitationPageTests
++{
++    private const string AppLink = "https://app.example.test/alfariq/invitation/abc";
++    private const string PageLink = "https://api.example.test/i/abc";
++
++    private static InvitationPreview Match(
++        string title = "Jeudi soir",
++        InvitationStatus status = InvitationStatus.Active,
++        string? location = "Stade Nord") => new(
++            InvitationTarget.Match,
++            title,
++            new DateTimeOffset(2026, 12, 24, 19, 30, 0, TimeSpan.Zero),
++            location,
++            4,
++            new DateTimeOffset(2026, 12, 23, 0, 0, 0, TimeSpan.Zero),
++            status);
++
++    [Fact]
++    public void The_page_carries_the_open_graph_title_date_place_and_places()
++    {
++        // Arrange
++        var preview = Match();
++
++        // Act
++        var html = InvitationPage.Render(preview, AppLink, PageLink, "fr");
++
++        // Assert
++        html.Should().Contain("<meta property=\"og:title\" content=\"Invitation à un match : Jeudi soir\">");
++        html.Should().Contain("2026-12-24 19:30 UTC");
++        html.Should().Contain("Stade Nord");
++        html.Should().Contain("4 places restantes");
++        html.Should().Contain($"<meta property=\"og:url\" content=\"{PageLink}\">");
++        html.Should().Contain($"<meta http-equiv=\"refresh\" content=\"0;url={AppLink}\">");
++    }
++
++    [Fact]
++    public void What_an_organizer_typed_is_escaped()
++    {
++        // Arrange
++        var preview = Match(title: "<script>alert(1)</script>\"onload=\"x", location: "<b>Stade</b> & Cie");
++
++        // Act
++        var html = InvitationPage.Render(preview, AppLink, PageLink, "fr");
++
++        // Assert
++        html.Should().NotContain("<script>");
++        html.Should().NotContain("<b>Stade</b>");
++        html.Should().Contain("&lt;script&gt;");
++        html.Should().Contain("&amp; Cie");
++    }
++
++    [Theory]
++    [InlineData(InvitationStatus.Revoked, "L'organisateur a révoqué ce lien")]
++    [InlineData(InvitationStatus.Expired, "Ce lien a expiré")]
++    [InlineData(InvitationStatus.Full, "Plus de places")]
++    public void A_link_that_no_longer_works_says_so_instead_of_the_places(InvitationStatus status, string text)
++    {
++        // Arrange
++        var preview = Match(status: status);
++
++        // Act
++        var html = InvitationPage.Render(preview, AppLink, PageLink, "fr");
++
++        // Assert
++        html.Should().Contain(text.Replace("'", "&#39;"));
++        html.Should().NotContain("places restantes");
++    }
++
++    [Theory]
++    [InlineData("ar-TN,ar;q=0.9,fr;q=0.8", "ar", "rtl")]
++    [InlineData("en-US,en;q=0.9", "en", "ltr")]
++    [InlineData("fr-FR", "fr", "ltr")]
++    [InlineData("de-DE", "fr", "ltr")]
++    [InlineData(null, "fr", "ltr")]
++    public void The_page_follows_the_reader_language_and_direction(string? header, string language, string direction)
++    {
++        // Arrange
++        var chosen = InvitationPage.LanguageOf(header);
++
++        // Act
++        var html = InvitationPage.Render(Match(), AppLink, PageLink, chosen);
++
++        // Assert
++        chosen.Should().Be(language);
++        html.Should().Contain($"<html lang=\"{language}\" dir=\"{direction}\">");
++    }
++
++    [Fact]
++    public void The_page_keeps_search_engines_and_referrers_away_and_an_unknown_link_reveals_nothing()
++    {
++        // Arrange
++        var known = InvitationPage.Render(Match(), AppLink, PageLink, "en");
++
++        // Act
++        var unknown = InvitationPage.RenderUnknown(AppLink, "en");
++
++        // Assert
++        known.Should().Contain("noindex");
++        known.Should().Contain("name=\"referrer\" content=\"no-referrer\"");
++        unknown.Should().Contain("Unknown link");
++        unknown.Should().NotContain("og:title");
++        unknown.Should().NotContain("Jeudi");
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/InvitationServiceTests.cs b/tests/AlFariq.Api.Tests/InvitationServiceTests.cs
+new file mode 100644
+index 0000000..cad00db
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/InvitationServiceTests.cs
+@@ -0,0 +1,389 @@
++using AlFariq.Domain;
++using AlFariq.Infrastructure;
++using AutoFixture;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>US-026 : les liens d'invitation côté serveur.</summary>
++public class InvitationServiceTests
++{
++    private const string LinkBase = "https://api.example.test";
++
++    private static readonly DateTimeOffset Start = new(2026, 12, 18, 10, 0, 0, TimeSpan.Zero);
++
++    private readonly Fixture _fixture = new();
++    private readonly InMemoryInvitationStore _store = new();
++    private readonly MovingClock _clock = new(Start);
++    private readonly InvitationService _service;
++    private readonly Guid _organizer = Guid.NewGuid();
++    private readonly Guid _teamId = Guid.NewGuid();
++
++    public InvitationServiceTests() => _service = new InvitationService(_store, _clock);
++
++    private CreateInvitationRequest TeamLink(int places = 3, int days = 7) =>
++        new(InvitationTarget.Team, _teamId, "Les Aigles", null, null, places, days);
++
++    private static string TokenOf(CreatedInvitation created) => created.Link[(created.Link.LastIndexOf('/') + 1)..];
++
++    private Task<CreatedInvitation> CreateAsync(CreateInvitationRequest request, Guid? owner = null) =>
++        _service.CreateAsync(owner ?? _organizer, request, LinkBase, CancellationToken.None);
++
++    private Task<AcceptedInvitation> AcceptAsync(string token, Guid user, string name = "Sami") =>
++        _service.AcceptAsync(user, new AcceptInvitationRequest(token, name), CancellationToken.None);
++
++    [Fact]
++    public async Task A_link_is_created_with_a_shareable_address_and_the_server_keeps_only_a_hash()
++    {
++        // Arrange
++        var request = TeamLink();
++
++        // Act
++        var created = await CreateAsync(request);
++
++        // Assert
++        var token = TokenOf(created);
++        created.Link.Should().Be($"{LinkBase}/i/{token}");
++        InvitationRules.LooksLikeToken(token).Should().BeTrue();
++        created.Invitation.Status.Should().Be(InvitationStatus.Active);
++        created.Invitation.ExpiresAt.Should().Be(Start.AddDays(7));
++        var stored = _store.Links.Should().ContainSingle().Subject;
++        stored.TokenHash.Should().Be(InvitationRules.HashToken(token)).And.NotBe(token);
++        stored.OwnerId.Should().Be(_organizer);
++    }
++
++    [Fact]
++    public async Task A_trailing_slash_in_the_base_address_does_not_double_up()
++    {
++        // Arrange
++        var request = TeamLink();
++
++        // Act
++        var created = await _service.CreateAsync(_organizer, request, LinkBase + "/", CancellationToken.None);
++
++        // Assert
++        created.Link.Should().StartWith($"{LinkBase}/i/");
++    }
++
++    [Theory]
++    [InlineData("", 3, 7)]
++    [InlineData("Les Aigles", 0, 7)]
++    [InlineData("Les Aigles", 201, 7)]
++    [InlineData("Les Aigles", 3, 0)]
++    [InlineData("Les Aigles", 3, 31)]
++    public async Task An_invalid_request_is_refused(string title, int places, int days)
++    {
++        // Arrange
++        var request = new CreateInvitationRequest(InvitationTarget.Team, _teamId, title, null, null, places, days);
++
++        // Act
++        var create = () => CreateAsync(request);
++
++        // Assert
++        var error = (await create.Should().ThrowAsync<InvitationRequestException>()).Which;
++        error.Status.Should().Be(400);
++        error.Code.Should().Be("invalid");
++        _store.Links.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task A_team_link_cannot_carry_a_date_and_a_match_link_can()
++    {
++        // Arrange
++        var team = TeamLink() with { StartsAt = Start };
++        var match = new CreateInvitationRequest(
++            InvitationTarget.Match, Guid.NewGuid(), "Match du jeudi", Start.AddDays(2), "Stade Nord", 10, 3);
++
++        // Act
++        var refused = () => CreateAsync(team);
++        var created = await CreateAsync(match);
++
++        // Assert
++        await refused.Should().ThrowAsync<InvitationRequestException>();
++        created.Invitation.StartsAt.Should().Be(Start.AddDays(2));
++        created.Invitation.Location.Should().Be("Stade Nord");
++    }
++
++    [Fact]
++    public async Task Too_many_active_links_for_the_same_team_are_refused_until_one_is_revoked()
++    {
++        // Arrange
++        InvitationInfo? last = null;
++        for (var i = 0; i < InvitationService.MaxActiveLinks; i++)
++        {
++            last = (await CreateAsync(TeamLink())).Invitation;
++        }
++
++        // Act
++        var tooMany = () => CreateAsync(TeamLink());
++        await _service.RevokeAsync(_organizer, last!.Id, CancellationToken.None);
++        var afterRevoke = await CreateAsync(TeamLink());
++
++        // Assert
++        (await tooMany.Should().ThrowAsync<InvitationRequestException>()).Which.Code.Should().Be("too_many");
++        afterRevoke.Invitation.Status.Should().Be(InvitationStatus.Active);
++    }
++
++    [Fact]
++    public async Task Someone_joining_takes_a_place_and_the_organizer_sees_who()
++    {
++        // Arrange
++        var created = await CreateAsync(TeamLink(places: 3));
++        var user = Guid.NewGuid();
++
++        // Act
++        var accepted = await AcceptAsync(TokenOf(created), user, "  Sami   B  ");
++        var list = await _service.ListAsync(_organizer, InvitationTarget.Team, _teamId, CancellationToken.None);
++
++        // Assert
++        accepted.AlreadyMember.Should().BeFalse();
++        accepted.Joined.Role.Should().Be(TeamRole.Player);
++        accepted.Joined.TargetId.Should().Be(_teamId);
++        accepted.Joined.Title.Should().Be("Les Aigles");
++        list.Invitations.Should().ContainSingle().Which.Uses.Should().Be(1);
++        list.Members.Should().ContainSingle().Which.DisplayName.Should().Be("Sami B");
++    }
++
++    [Fact]
++    public async Task Joining_a_match_gives_no_team_role()
++    {
++        // Arrange
++        var match = new CreateInvitationRequest(InvitationTarget.Match, Guid.NewGuid(), "Jeudi", Start, null, 4, 2);
++        var created = await CreateAsync(match);
++
++        // Act
++        var accepted = await AcceptAsync(TokenOf(created), Guid.NewGuid());
++
++        // Assert
++        accepted.Joined.Target.Should().Be(InvitationTarget.Match);
++        accepted.Joined.Role.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task Using_the_same_link_twice_does_not_take_a_second_place()
++    {
++        // Arrange
++        var created = await CreateAsync(TeamLink(places: 2));
++        var user = Guid.NewGuid();
++        await AcceptAsync(TokenOf(created), user);
++
++        // Act
++        var again = await AcceptAsync(TokenOf(created), user);
++
++        // Assert
++        again.AlreadyMember.Should().BeTrue();
++        _store.Links.Single().Uses.Should().Be(1);
++    }
++
++    [Fact]
++    public async Task A_link_cannot_be_used_beyond_its_places()
++    {
++        // Arrange
++        var created = await CreateAsync(TeamLink(places: 2));
++        await AcceptAsync(TokenOf(created), Guid.NewGuid());
++        await AcceptAsync(TokenOf(created), Guid.NewGuid());
++
++        // Act
++        var third = () => AcceptAsync(TokenOf(created), Guid.NewGuid());
++        var preview = await _service.PreviewAsync(TokenOf(created), CancellationToken.None);
++
++        // Assert
++        (await third.Should().ThrowAsync<InvitationRequestException>()).Which.Code.Should().Be("full");
++        preview!.Status.Should().Be(InvitationStatus.Full);
++        preview.PlacesLeft.Should().Be(0);
++    }
++
++    [Fact]
++    public async Task People_arriving_together_never_take_more_places_than_there_are()
++    {
++        // Arrange
++        var created = await CreateAsync(TeamLink(places: 3));
++        var users = Enumerable.Range(0, 25).Select(_ => Guid.NewGuid()).ToList();
++
++        // Act
++        var results = await Task.WhenAll(users.Select(user => Task.Run(async () =>
++        {
++            try
++            {
++                await AcceptAsync(TokenOf(created), user);
++                return true;
++            }
++            catch (InvitationRequestException)
++            {
++                return false;
++            }
++        })));
++
++        // Assert
++        results.Count(joined => joined).Should().Be(3);
++        _store.Links.Single().Uses.Should().Be(3);
++    }
++
++    [Fact]
++    public async Task An_expired_link_refuses_newcomers_and_the_preview_says_so()
++    {
++        // Arrange
++        var created = await CreateAsync(TeamLink(days: 2));
++        _clock.Advance(TimeSpan.FromDays(2));
++
++        // Act
++        var join = () => AcceptAsync(TokenOf(created), Guid.NewGuid());
++        var preview = await _service.PreviewAsync(TokenOf(created), CancellationToken.None);
++
++        // Assert
++        (await join.Should().ThrowAsync<InvitationRequestException>()).Which.Status.Should().Be(410);
++        preview!.Status.Should().Be(InvitationStatus.Expired);
++    }
++
++    [Fact]
++    public async Task A_revoked_link_stops_working_at_once_but_keeps_those_who_already_joined()
++    {
++        // Arrange
++        var created = await CreateAsync(TeamLink());
++        var early = Guid.NewGuid();
++        await AcceptAsync(TokenOf(created), early);
++
++        // Act
++        var revoked = await _service.RevokeAsync(_organizer, created.Invitation.Id, CancellationToken.None);
++        var late = () => AcceptAsync(TokenOf(created), Guid.NewGuid());
++        var list = await _service.ListAsync(_organizer, InvitationTarget.Team, _teamId, CancellationToken.None);
++
++        // Assert
++        revoked.Should().BeTrue();
++        (await late.Should().ThrowAsync<InvitationRequestException>()).Which.Code.Should().Be("revoked");
++        list.Invitations.Single().Status.Should().Be(InvitationStatus.Revoked);
++        list.Members.Should().ContainSingle();
++    }
++
++    [Fact]
++    public async Task Only_the_owner_can_revoke_or_list_a_link()
++    {
++        // Arrange
++        var created = await CreateAsync(TeamLink());
++        var stranger = Guid.NewGuid();
++
++        // Act
++        var revoked = await _service.RevokeAsync(stranger, created.Invitation.Id, CancellationToken.None);
++        var list = await _service.ListAsync(stranger, InvitationTarget.Team, _teamId, CancellationToken.None);
++
++        // Assert
++        revoked.Should().BeFalse();
++        list.Invitations.Should().BeEmpty();
++        _store.Links.Single().RevokedAt.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task The_organizer_does_not_join_their_own_link()
++    {
++        // Arrange
++        var created = await CreateAsync(TeamLink());
++
++        // Act
++        var join = () => AcceptAsync(TokenOf(created), _organizer);
++
++        // Assert
++        (await join.Should().ThrowAsync<InvitationRequestException>()).Which.Code.Should().Be("own");
++        _store.Links.Single().Uses.Should().Be(0);
++    }
++
++    [Theory]
++    [InlineData(null)]
++    [InlineData("")]
++    [InlineData("trop-court")]
++    [InlineData("a b c d e f g h i j k l m n o p q r s t u v w x y z")]
++    public async Task A_token_with_the_wrong_shape_is_unknown_without_touching_the_store(string? token)
++    {
++        // Arrange
++        await CreateAsync(TeamLink());
++
++        // Act
++        var preview = await _service.PreviewAsync(token, CancellationToken.None);
++        var join = () => _service.AcceptAsync(
++            Guid.NewGuid(), new AcceptInvitationRequest(token!, "Sami"), CancellationToken.None);
++
++        // Assert
++        preview.Should().BeNull();
++        (await join.Should().ThrowAsync<InvitationRequestException>()).Which.Status.Should().Be(404);
++    }
++
++    [Fact]
++    public async Task A_well_formed_but_unknown_token_is_not_found()
++    {
++        // Arrange
++        var unknown = InvitationRules.NewToken();
++
++        // Act
++        var preview = await _service.PreviewAsync(unknown, CancellationToken.None);
++
++        // Assert
++        preview.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task The_preview_shows_what_the_organizer_gave_and_the_places_left()
++    {
++        // Arrange
++        var match = new CreateInvitationRequest(
++            InvitationTarget.Match, Guid.NewGuid(), "Jeudi soir", Start.AddDays(1), "Stade Nord", 5, 4);
++        var created = await CreateAsync(match);
++        await AcceptAsync(TokenOf(created), Guid.NewGuid());
++
++        // Act
++        var preview = await _service.PreviewAsync(TokenOf(created), CancellationToken.None);
++
++        // Assert
++        preview.Should().NotBeNull();
++        preview!.Title.Should().Be("Jeudi soir");
++        preview.Location.Should().Be("Stade Nord");
++        preview.PlacesLeft.Should().Be(4);
++        preview.ExpiresAt.Should().Be(Start.AddDays(4));
++        preview.Status.Should().Be(InvitationStatus.Active);
++    }
++
++    [Fact]
++    public async Task What_I_joined_is_listed_most_recent_first()
++    {
++        // Arrange
++        var user = Guid.NewGuid();
++        var first = await CreateAsync(TeamLink());
++        var second = await CreateAsync(
++            new CreateInvitationRequest(InvitationTarget.Match, Guid.NewGuid(), "Jeudi", Start, null, 4, 2));
++        await AcceptAsync(TokenOf(first), user);
++        _clock.Advance(TimeSpan.FromMinutes(5));
++        await AcceptAsync(TokenOf(second), user);
++
++        // Act
++        var joined = await _service.JoinedAsync(user, CancellationToken.None);
++
++        // Assert
++        joined.Items.Select(item => item.Target).Should().Equal(InvitationTarget.Match, InvitationTarget.Team);
++    }
++
++    [Fact]
++    public async Task A_name_that_is_empty_or_too_long_is_cleaned()
++    {
++        // Arrange
++        var created = await CreateAsync(TeamLink());
++        var longName = _fixture.Create<string>() + new string('x', 100);
++
++        // Act
++        await AcceptAsync(TokenOf(created), Guid.NewGuid(), "   ");
++        await AcceptAsync(TokenOf(created), Guid.NewGuid(), longName);
++
++        // Assert
++        var members = (await _service.ListAsync(_organizer, InvitationTarget.Team, _teamId, CancellationToken.None))
++            .Members;
++        members.Select(member => member.DisplayName.Length).Should().OnlyContain(
++            length => length > 0 && length <= InvitationRules.MaxDisplayNameLength);
++    }
++
++    private sealed class MovingClock : TimeProvider
++    {
++        private DateTimeOffset _now;
++
++        public MovingClock(DateTimeOffset now) => _now = now;
++
++        public void Advance(TimeSpan by) => _now += by;
++
++        public override DateTimeOffset GetUtcNow() => _now;
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/SyncApiFactory.cs b/tests/AlFariq.Api.Tests/SyncApiFactory.cs
+index 23dd135..c650598 100644
+--- a/tests/AlFariq.Api.Tests/SyncApiFactory.cs
++++ b/tests/AlFariq.Api.Tests/SyncApiFactory.cs
+@@ -24,15 +24,26 @@ public sealed class SyncApiFactory : WebApplicationFactory<Program>
+         Environment.SetEnvironmentVariable("DATABASE_URL", null);
+         Environment.SetEnvironmentVariable("Supabase__Url", Url);
+         Environment.SetEnvironmentVariable("Supabase__JwtSecret", Secret);
++
++        // US-026 : adresses publiques des liens d'invitation.
++        Environment.SetEnvironmentVariable("Invitations__PublicUrl", InvitationPublicUrl);
++        Environment.SetEnvironmentVariable("Invitations__AppUrl", InvitationAppUrl);
+     }
+ 
++    public const string InvitationPublicUrl = "https://api.example.test";
++    public const string InvitationAppUrl = "https://app.example.test/alfariq";
++
+     internal InMemorySyncStore Store { get; } = new();
+ 
++    internal InMemoryInvitationStore Invitations { get; } = new();
++
+     protected override void ConfigureWebHost(IWebHostBuilder builder) =>
+         builder.ConfigureTestServices(services =>
+         {
+             services.AddSingleton<ISyncStore>(Store);
+             services.AddScoped<SyncService>();
++            services.AddSingleton<IInvitationStore>(Invitations);
++            services.AddScoped<InvitationService>();
+         });
+ 
+     /// <summary>Un jeton comme Supabase en émet ; chaque paramètre permet de le rendre invalide.</summary>
+diff --git a/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs b/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
+new file mode 100644
+index 0000000..89f6526
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
+@@ -0,0 +1,207 @@
++using System.Net;
++using System.Text.Json;
++using AlFariq.Application.Invitations;
++using AlFariq.Client.Core.Invitations;
++using AlFariq.Client.Core.Sync;
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>US-026 : l'appel de l'API d'invitations depuis l'appli.</summary>
++public sealed class InvitationClientTests
++{
++    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
++    private static readonly DateTimeOffset Now = new(2026, 12, 19, 10, 0, 0, TimeSpan.Zero);
++
++    private readonly Fixture _fixture = new();
++    private readonly StubHttpHandler _server = new();
++    private readonly FakeAccount _account = new();
++
++    private InvitationClient Client(string? apiUrl = "https://api.example.test") =>
++        new(new HttpClient(_server), new SyncOptions { ApiUrl = apiUrl }, _account);
++
++    private CreateInvitationRequest TeamRequest() =>
++        new(InvitationTarget.Team, _fixture.Create<Guid>(), "Les Aigles", null, null, 5, 7);
++
++    private static InvitationInfo Info(Guid id, InvitationTarget target = InvitationTarget.Team) =>
++        new(id, target, Guid.NewGuid(), "Les Aigles", null, null, 5, 0, Now.AddDays(7), Now, InvitationStatus.Active);
++
++    private static string Problem(int status, string? code) =>
++        JsonSerializer.Serialize(new Dictionary<string, object?> { ["status"] = status, ["code"] = code });
++
++    [Fact]
++    public async Task Creating_a_link_posts_the_request_with_the_session_token_and_returns_the_link()
++    {
++        // Arrange
++        var created = new CreatedInvitation(Info(_fixture.Create<Guid>()), "https://api.example.test/i/abc");
++        _server.Respond = _ => StubHttpHandler.Json(HttpStatusCode.Created, JsonSerializer.Serialize(created, Web));
++        var request = TeamRequest();
++
++        // Act
++        var result = await Client().CreateAsync(request);
++
++        // Assert
++        result.Succeeded.Should().BeTrue();
++        result.Value!.Link.Should().Be("https://api.example.test/i/abc");
++        var sent = _server.Requests.Should().ContainSingle().Subject;
++        sent.Method.Should().Be(HttpMethod.Post);
++        sent.Uri.AbsoluteUri.Should().Be("https://api.example.test/invitations");
++        sent.Bearer.Should().Be("token");
++        sent.Body.Should().Contain("\"maxUses\":5").And.Contain("\"target\":\"Team\"");
++    }
++
++    [Fact]
++    public async Task The_preview_needs_no_account_and_sends_no_token()
++    {
++        // Arrange
++        _account.Session = null;
++        var preview = new InvitationPreview(
++            InvitationTarget.Match, "Jeudi", Now, "Stade Nord", 4, Now.AddDays(1), InvitationStatus.Active);
++        _server.Respond = _ => StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(preview, Web));
++
++        // Act
++        var result = await Client().PreviewAsync("abc");
++
++        // Assert
++        result.Value!.Title.Should().Be("Jeudi");
++        var sent = _server.Requests.Should().ContainSingle().Subject;
++        sent.Bearer.Should().BeNull();
++        sent.Uri.AbsoluteUri.Should().Be("https://api.example.test/invitations/preview");
++    }
++
++    [Fact]
++    public async Task Accepting_keeps_the_token_out_of_the_address()
++    {
++        // Arrange
++        var joined = new AcceptedInvitation(
++            new JoinedInvitation(Guid.NewGuid(), InvitationTarget.Team, Guid.NewGuid(), "Les Aigles", null, null, TeamRole.Player, Now),
++            false);
++        _server.Respond = _ => StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(joined, Web));
++
++        // Act
++        var result = await Client().AcceptAsync("secret-token", "Sami");
++
++        // Assert
++        result.Value!.Joined.Role.Should().Be(TeamRole.Player);
++        var sent = _server.Requests.Single();
++        sent.Uri.AbsoluteUri.Should().NotContain("secret-token");
++        sent.Body.Should().Contain("secret-token").And.Contain("Sami");
++    }
++
++    [Fact]
++    public async Task Listing_asks_for_one_team_or_match()
++    {
++        // Arrange
++        var targetId = _fixture.Create<Guid>();
++        _server.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.OK, JsonSerializer.Serialize(new InvitationList([], []), Web));
++
++        // Act
++        var result = await Client().ListAsync(InvitationTarget.Match, targetId);
++
++        // Assert
++        result.Succeeded.Should().BeTrue();
++        _server.Requests.Single().Uri.PathAndQuery.Should().Be($"/invitations?target=Match&targetId={targetId}");
++    }
++
++    [Fact]
++    public async Task Revoking_a_link_succeeds_on_no_content()
++    {
++        // Arrange
++        var id = _fixture.Create<Guid>();
++        _server.Respond = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
++
++        // Act
++        var result = await Client().RevokeAsync(id);
++
++        // Assert
++        result.Value.Should().BeTrue();
++        _server.Requests.Single().Method.Should().Be(HttpMethod.Delete);
++        _server.Requests.Single().Uri.AbsolutePath.Should().Be($"/invitations/{id}");
++    }
++
++    [Fact]
++    public async Task Without_an_api_nothing_is_sent_and_invitations_are_unavailable()
++    {
++        // Arrange
++        var client = Client(apiUrl: null);
++
++        // Act
++        var result = await client.CreateAsync(TeamRequest());
++
++        // Assert
++        client.IsAvailable.Should().BeFalse();
++        result.Problem.Should().Be(InvitationProblem.Unavailable);
++        _server.Requests.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task Signed_out_an_action_that_needs_an_account_is_not_sent()
++    {
++        // Arrange
++        _account.Session = null;
++
++        // Act
++        var result = await Client().CreateAsync(TeamRequest());
++
++        // Assert
++        result.Problem.Should().Be(InvitationProblem.Unauthorized);
++        _server.Requests.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task An_unreachable_server_is_reported_as_offline()
++    {
++        // Arrange
++        _server.Fail();
++
++        // Act
++        var result = await Client().CreateAsync(TeamRequest());
++
++        // Assert
++        result.Problem.Should().Be(InvitationProblem.Offline);
++    }
++
++    [Theory]
++    [InlineData(409, "full", InvitationProblem.Full)]
++    [InlineData(410, "revoked", InvitationProblem.Revoked)]
++    [InlineData(410, "expired", InvitationProblem.Expired)]
++    [InlineData(409, "own", InvitationProblem.Own)]
++    [InlineData(409, "too_many", InvitationProblem.TooMany)]
++    [InlineData(404, "not_found", InvitationProblem.NotFound)]
++    [InlineData(400, "invalid", InvitationProblem.Invalid)]
++    [InlineData(401, null, InvitationProblem.Unauthorized)]
++    [InlineData(404, null, InvitationProblem.NotFound)]
++    [InlineData(410, null, InvitationProblem.Expired)]
++    [InlineData(429, null, InvitationProblem.TooMany)]
++    [InlineData(503, null, InvitationProblem.Unavailable)]
++    [InlineData(500, null, InvitationProblem.Server)]
++    public async Task The_server_answer_becomes_a_problem_the_screen_can_explain(
++        int status, string? code, InvitationProblem expected)
++    {
++        // Arrange
++        _server.Respond = _ => StubHttpHandler.Json((HttpStatusCode)status, Problem(status, code));
++
++        // Act
++        var result = await Client().AcceptAsync("token", "Sami");
++
++        // Assert
++        result.Succeeded.Should().BeFalse();
++        result.Problem.Should().Be(expected);
++    }
++
++    [Fact]
++    public async Task An_answer_that_is_not_json_is_a_server_problem()
++    {
++        // Arrange
++        _server.Respond = _ => StubHttpHandler.Json(HttpStatusCode.OK, "<html>pas du json</html>");
++
++        // Act
++        var result = await Client().JoinedAsync();
++
++        // Assert
++        result.Problem.Should().Be(InvitationProblem.Server);
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/TeamRoleTests.cs b/tests/AlFariq.Client.Core.Tests/TeamRoleTests.cs
+index 3753f08..13449e9 100644
+--- a/tests/AlFariq.Client.Core.Tests/TeamRoleTests.cs
++++ b/tests/AlFariq.Client.Core.Tests/TeamRoleTests.cs
+@@ -212,4 +212,23 @@ public sealed class TeamRoleTests : IDisposable
+         roles.Should().Equal(TeamRole.President, TeamRole.Organizer);
+         me.ProfileId.Should().NotBeNull();
+     }
++
++    [Theory]
++    [InlineData(false, null, true)]
++    [InlineData(true, TeamRole.President, true)]
++    [InlineData(true, TeamRole.Coach, true)]
++    [InlineData(true, TeamRole.Organizer, true)]
++    [InlineData(true, TeamRole.Player, false)]
++    [InlineData(true, null, false)]
++    public void Who_can_invite_depends_on_the_role_in_the_team(bool hasPresident, TeamRole? role, bool expected)
++    {
++        // Arrange
++        var access = new TeamAccess(hasPresident, role);
++
++        // Act
++        var canInvite = access.CanInvite;
++
++        // Assert
++        canInvite.Should().Be(expected);
++    }
+ }
+diff --git a/tests/AlFariq.Domain.Tests/InvitationRulesTests.cs b/tests/AlFariq.Domain.Tests/InvitationRulesTests.cs
+new file mode 100644
+index 0000000..1a1c7bd
+--- /dev/null
++++ b/tests/AlFariq.Domain.Tests/InvitationRulesTests.cs
+@@ -0,0 +1,153 @@
++namespace AlFariq.Domain.Tests;
++
++public class InvitationRulesTests
++{
++    private static readonly DateTimeOffset Now = new(2026, 12, 18, 10, 0, 0, TimeSpan.Zero);
++
++    private static CreateInvitationRequest Valid() =>
++        new(InvitationTarget.Team, Guid.NewGuid(), "Les Aigles", null, null, 5, 7);
++
++    [Fact]
++    public void Tokens_are_long_unique_and_url_safe()
++    {
++        // Arrange
++        var tokens = Enumerable.Range(0, 200).Select(_ => InvitationRules.NewToken()).ToList();
++
++        // Act
++        var distinct = tokens.Distinct().Count();
++
++        // Assert
++        distinct.Should().Be(200);
++        tokens.Should().OnlyContain(token => InvitationRules.LooksLikeToken(token));
++        tokens.Should().OnlyContain(token => token.Length == InvitationRules.TokenLength);
++    }
++
++    [Fact]
++    public void The_hash_is_stable_hexadecimal_and_does_not_contain_the_token()
++    {
++        // Arrange
++        var token = InvitationRules.NewToken();
++
++        // Act
++        var first = InvitationRules.HashToken(token);
++        var second = InvitationRules.HashToken(token);
++
++        // Assert
++        first.Should().Be(second);
++        first.Should().HaveLength(64).And.MatchRegex("^[0-9a-f]+$");
++        first.Should().NotContain(token);
++        InvitationRules.HashToken(token + "x").Should().NotBe(first);
++    }
++
++    [Theory]
++    [InlineData(null, false)]
++    [InlineData("", false)]
++    [InlineData("abc", false)]
++    [InlineData("0123456789012345678901234567890123456789012", true)]
++    [InlineData("0123456789012345678901234567890123456789 12", false)]
++    [InlineData("0123456789012345678901234567890123456789+12", false)]
++    public void Only_the_shape_of_a_token_is_accepted(string? text, bool expected)
++    {
++        // Arrange
++        // Act
++        var result = InvitationRules.LooksLikeToken(text);
++
++        // Assert
++        result.Should().Be(expected);
++    }
++
++    [Fact]
++    public void Revoked_wins_over_expired_and_expired_over_full()
++    {
++        // Arrange
++        var expired = Now.AddMinutes(-1);
++        var later = Now.AddDays(1);
++
++        // Act
++        var revoked = InvitationRules.StatusOf(Now, expired, Now.AddDays(-1), 5, 5);
++        var timeUp = InvitationRules.StatusOf(Now, expired, null, 5, 5);
++        var full = InvitationRules.StatusOf(Now, later, null, 5, 5);
++        var active = InvitationRules.StatusOf(Now, later, null, 4, 5);
++
++        // Assert
++        revoked.Should().Be(InvitationStatus.Revoked);
++        timeUp.Should().Be(InvitationStatus.Expired);
++        full.Should().Be(InvitationStatus.Full);
++        active.Should().Be(InvitationStatus.Active);
++    }
++
++    [Fact]
++    public void A_link_expires_exactly_at_its_expiry_instant()
++    {
++        // Arrange
++        var expiry = Now.AddDays(7);
++
++        // Act
++        var before = InvitationRules.StatusOf(expiry.AddTicks(-1), expiry, null, 0, 5);
++        var at = InvitationRules.StatusOf(expiry, expiry, null, 0, 5);
++
++        // Assert
++        before.Should().Be(InvitationStatus.Active);
++        at.Should().Be(InvitationStatus.Expired);
++    }
++
++    [Fact]
++    public void A_valid_request_has_no_problem()
++    {
++        // Arrange
++        var request = Valid();
++
++        // Act
++        var problem = InvitationRules.Validate(request);
++
++        // Assert
++        problem.Should().BeNull();
++    }
++
++    [Theory]
++    [InlineData(0, 7)]
++    [InlineData(201, 7)]
++    [InlineData(5, 0)]
++    [InlineData(5, 31)]
++    public void Places_and_duration_stay_within_their_limits(int places, int days)
++    {
++        // Arrange
++        var request = Valid() with { MaxUses = places, ValidityDays = days };
++
++        // Act
++        var problem = InvitationRules.Validate(request);
++
++        // Assert
++        problem.Should().NotBeNull();
++    }
++
++    [Fact]
++    public void The_target_title_and_location_are_checked()
++    {
++        // Arrange
++        var empty = Valid() with { TargetId = Guid.Empty };
++        var longTitle = Valid() with { Title = new string('x', InvitationRules.MaxTitleLength + 1) };
++        var longPlace = Valid() with { Location = new string('x', InvitationRules.MaxLocationLength + 1) };
++        var unknown = Valid() with { Target = (InvitationTarget)42 };
++
++        // Act
++        var problems = new[] { empty, longTitle, longPlace, unknown }.Select(InvitationRules.Validate).ToList();
++
++        // Assert
++        problems.Should().OnlyContain(problem => problem != null);
++    }
++
++    [Theory]
++    [InlineData("  Sami   Ben  ", "Sami Ben")]
++    [InlineData("", "?")]
++    [InlineData(null, "?")]
++    public void The_display_name_is_cleaned(string? name, string expected)
++    {
++        // Arrange
++        // Act
++        var cleaned = InvitationRules.CleanDisplayName(name);
++
++        // Assert
++        cleaned.Should().Be(expected);
++    }
++}
+diff --git a/tests/AlFariq.Web.Tests/AccountLinksTests.cs b/tests/AlFariq.Web.Tests/AccountLinksTests.cs
+new file mode 100644
+index 0000000..fd331cf
+--- /dev/null
++++ b/tests/AlFariq.Web.Tests/AccountLinksTests.cs
+@@ -0,0 +1,27 @@
++using AlFariq.UI.Services;
++
++namespace AlFariq.Web.Tests;
++
++public class AccountLinksTests
++{
++    [Theory]
++    [InlineData("invitation/0123456789012345678901234567890123456789012", true)]
++    [InlineData("invitation/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN-_0", true)]
++    [InlineData(null, false)]
++    [InlineData("", false)]
++    [InlineData("invitation/trop-court", false)]
++    [InlineData("https://example.test/invitation/0123456789012345678901234567890123456789012", false)]
++    [InlineData("//example.test/x", false)]
++    [InlineData("equipes", false)]
++    [InlineData("invitation/0123456789012345678901234567890123456789012/../compte", false)]
++    [InlineData("invitation/0123456789012345678901234567890123456789012\n", false)]
++    public void Only_an_invitation_address_is_accepted_as_a_return_path(string? path, bool expected)
++    {
++        // Arrange
++        // Act
++        var accepted = AccountLinks.IsInvitationPath(path);
++
++        // Assert
++        accepted.Should().Be(expected);
++    }
++}

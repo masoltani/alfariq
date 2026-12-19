@@ -204,6 +204,12 @@
             </div>
         </div>
 
+        @if (sheet.Access.CanInvite && !team.IsArchived)
+        {
+            <InvitePanel Target="InvitationTarget.Team" TargetId="team.Id" Title="@team.Name"
+                         DefaultPlaces="@Math.Max(team.PlayersPerSide * 2, 10)" />
+        }
+
         <div class="card">
             <h2>@L["MyTeams_Matches"]</h2>
             @if (sheet.Matches.Count == 0)

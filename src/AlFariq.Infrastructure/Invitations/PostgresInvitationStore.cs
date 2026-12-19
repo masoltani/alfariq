@@ -1,0 +1,255 @@
+using System.Data;
+using System.Data.Common;
+using AlFariq.Domain;
+using Microsoft.EntityFrameworkCore;
+
+namespace AlFariq.Infrastructure;
+
+/// <summary><see cref="IInvitationStore"/> sur PostgreSQL, en SQL direct comme <see cref="PostgresSyncStore"/>.</summary>
+public sealed class PostgresInvitationStore : IInvitationStore
+{
+    private const string Columns =
+        "id, owner_id, token_hash, target, target_id, title, starts_at, location, max_uses, uses, expires_at, " +
+        "created_at, revoked_at";
+
+    private readonly AlFariqDbContext _db;
+
+    public PostgresInvitationStore(AlFariqDbContext db) => _db = db;
+
+    public Task AddAsync(InvitationRecord invitation, CancellationToken cancellationToken) =>
+        WithConnectionAsync(
+            async connection =>
+            {
+                await using var command = PostgresSyncStore.Command(
+                    connection,
+                    null,
+                    "INSERT INTO alfariq.invitations " +
+                    "(id, owner_id, token_hash, target, target_id, title, starts_at, location, max_uses, uses, " +
+                    "expires_at, created_at, revoked_at) " +
+                    "VALUES (@id, @owner, @hash, @target, @targetId, @title, @starts, @location, @max, @uses, " +
+                    "@expires, @created, @revoked)",
+                    ("id", invitation.Id),
+                    ("owner", invitation.OwnerId),
+                    ("hash", invitation.TokenHash),
+                    ("target", invitation.Target.ToString()),
+                    ("targetId", invitation.TargetId),
+                    ("title", invitation.Title),
+                    ("starts", invitation.StartsAt),
+                    ("location", invitation.Location),
+                    ("max", invitation.MaxUses),
+                    ("uses", invitation.Uses),
+                    ("expires", invitation.ExpiresAt),
+                    ("created", invitation.CreatedAt),
+                    ("revoked", invitation.RevokedAt));
+                await command.ExecuteNonQueryAsync(cancellationToken);
+                return 0;
+            });
+
+    public Task<InvitationRecord?> FindByHashAsync(string tokenHash, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                $"SELECT {Columns} FROM alfariq.invitations WHERE token_hash = @hash",
+                ("hash", tokenHash));
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            return await reader.ReadAsync(cancellationToken) ? Read(reader) : null;
+        });
+
+    public Task<IReadOnlyList<InvitationRecord>> ListAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
+        WithConnectionAsync<IReadOnlyList<InvitationRecord>>(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                $"SELECT {Columns} FROM alfariq.invitations " +
+                "WHERE owner_id = @owner AND target = @target AND target_id = @targetId " +
+                "ORDER BY created_at DESC, id LIMIT 50",
+                ("owner", ownerId),
+                ("target", target.ToString()),
+                ("targetId", targetId));
+            var list = new List<InvitationRecord>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                list.Add(Read(reader));
+            }
+
+            return list;
+        });
+
+    public Task<IReadOnlyList<InvitationMemberRecord>> MembersAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
+        WithConnectionAsync<IReadOnlyList<InvitationMemberRecord>>(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "SELECT m.invitation_id, m.user_id, m.display_name, m.joined_at " +
+                "FROM alfariq.invitation_members m JOIN alfariq.invitations i ON i.id = m.invitation_id " +
+                "WHERE i.owner_id = @owner AND i.target = @target AND i.target_id = @targetId " +
+                "ORDER BY m.joined_at DESC, m.user_id LIMIT 500",
+                ("owner", ownerId),
+                ("target", target.ToString()),
+                ("targetId", targetId));
+            var list = new List<InvitationMemberRecord>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                list.Add(new InvitationMemberRecord(
+                    reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetFieldValue<DateTimeOffset>(3)));
+            }
+
+            return list;
+        });
+
+    public Task<bool> RevokeAsync(Guid ownerId, Guid id, DateTimeOffset now, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "UPDATE alfariq.invitations SET revoked_at = COALESCE(revoked_at, @now) " +
+                "WHERE id = @id AND owner_id = @owner",
+                ("now", now),
+                ("id", id),
+                ("owner", ownerId));
+            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+        });
+
+    public Task<AcceptResult> AcceptAsync(
+        string tokenHash, Guid userId, string displayName, DateTimeOffset now, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var transaction = await connection.BeginTransactionAsync(
+                IsolationLevel.ReadCommitted, cancellationToken);
+
+            // Le verrou de la ligne tient jusqu'à la fin de la transaction : une autre personne qui arrive en même
+            // temps attend ici, puis voit le compteur à jour.
+            InvitationRecord? invitation;
+            await using (var find = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                $"SELECT {Columns} FROM alfariq.invitations WHERE token_hash = @hash FOR UPDATE",
+                ("hash", tokenHash)))
+            await using (var reader = await find.ExecuteReaderAsync(cancellationToken))
+            {
+                invitation = await reader.ReadAsync(cancellationToken) ? Read(reader) : null;
+            }
+
+            if (invitation is null)
+            {
+                return new AcceptResult(AcceptOutcome.NotFound, null, null);
+            }
+
+            if (invitation.OwnerId == userId)
+            {
+                return new AcceptResult(AcceptOutcome.Own, invitation, null);
+            }
+
+            await using (var existing = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                "SELECT joined_at FROM alfariq.invitation_members WHERE invitation_id = @id AND user_id = @user",
+                ("id", invitation.Id),
+                ("user", userId)))
+            await using (var joined = await existing.ExecuteReaderAsync(cancellationToken))
+            {
+                if (await joined.ReadAsync(cancellationToken))
+                {
+                    return new AcceptResult(
+                        AcceptOutcome.AlreadyMember, invitation, joined.GetFieldValue<DateTimeOffset>(0));
+                }
+            }
+
+            var refusal = InvitationRules.StatusOf(
+                now, invitation.ExpiresAt, invitation.RevokedAt, invitation.Uses, invitation.MaxUses) switch
+            {
+                InvitationStatus.Revoked => AcceptOutcome.Revoked,
+                InvitationStatus.Expired => AcceptOutcome.Expired,
+                InvitationStatus.Full => AcceptOutcome.Full,
+                _ => AcceptOutcome.Joined,
+            };
+            if (refusal != AcceptOutcome.Joined)
+            {
+                return new AcceptResult(refusal, invitation, null);
+            }
+
+            await using (var insert = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                "INSERT INTO alfariq.invitation_members (invitation_id, user_id, display_name, joined_at) " +
+                "VALUES (@id, @user, @name, @now)",
+                ("id", invitation.Id),
+                ("user", userId),
+                ("name", displayName),
+                ("now", now)))
+            {
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await using (var count = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                "UPDATE alfariq.invitations SET uses = uses + 1 WHERE id = @id",
+                ("id", invitation.Id)))
+            {
+                await count.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return new AcceptResult(AcceptOutcome.Joined, invitation with { Uses = invitation.Uses + 1 }, now);
+        });
+
+    public Task<IReadOnlyList<(InvitationRecord Invitation, DateTimeOffset JoinedAt)>> JoinedAsync(
+        Guid userId, CancellationToken cancellationToken) =>
+        WithConnectionAsync<IReadOnlyList<(InvitationRecord, DateTimeOffset)>>(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "SELECT i.id, i.owner_id, i.token_hash, i.target, i.target_id, i.title, i.starts_at, i.location, " +
+                "i.max_uses, i.uses, i.expires_at, i.created_at, i.revoked_at, m.joined_at " +
+                "FROM alfariq.invitation_members m JOIN alfariq.invitations i ON i.id = m.invitation_id " +
+                "WHERE m.user_id = @user ORDER BY m.joined_at DESC, i.id LIMIT 200",
+                ("user", userId));
+            var list = new List<(InvitationRecord, DateTimeOffset)>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                list.Add((Read(reader), reader.GetFieldValue<DateTimeOffset>(13)));
+            }
+
+            return list;
+        });
+
+    private static InvitationRecord Read(DbDataReader reader) => new(
+        reader.GetGuid(0),
+        reader.GetGuid(1),
+        reader.GetString(2),
+        Enum.Parse<InvitationTarget>(reader.GetString(3)),
+        reader.GetGuid(4),
+        reader.GetString(5),
+        reader.IsDBNull(6) ? null : reader.GetFieldValue<DateTimeOffset>(6),
+        reader.IsDBNull(7) ? null : reader.GetString(7),
+        reader.GetInt32(8),
+        reader.GetInt32(9),
+        reader.GetFieldValue<DateTimeOffset>(10),
+        reader.GetFieldValue<DateTimeOffset>(11),
+        reader.IsDBNull(12) ? null : reader.GetFieldValue<DateTimeOffset>(12));
+
+    private async Task<T> WithConnectionAsync<T>(Func<DbConnection, Task<T>> action)
+    {
+        await _db.Database.OpenConnectionAsync();
+        try
+        {
+            return await action(_db.Database.GetDbConnection());
+        }
+        finally
+        {
+            await _db.Database.CloseConnectionAsync();
+        }
+    }
+}
