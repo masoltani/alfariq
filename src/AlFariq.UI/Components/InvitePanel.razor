@@ -72,6 +72,34 @@
                 </div>
             }
 
+            @if (Snapshot is not null)
+            {
+                <h3>@L["TeamShare_Title"]</h3>
+                <p class="hint">@L["TeamShare_Hint"]</p>
+                @if (_list?.SharedAt is { } sharedAt)
+                {
+                    <p>@L["TeamShare_PublishedAt", Date(sharedAt)]</p>
+                }
+                else
+                {
+                    <p>@L["TeamShare_NotPublished"]</p>
+                }
+                <div class="actions">
+                    <button type="button" class="button button--small" disabled="@_busy" @onclick="PublishAsync">
+                        @L[_list?.SharedAt is null ? "TeamShare_Publish" : "TeamShare_Update"]
+                    </button>
+                    @if (_list?.SharedAt is not null)
+                    {
+                        <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                                @onclick="StopSharingAsync">@L["TeamShare_Stop"]</button>
+                    }
+                </div>
+                @if (_shared)
+                {
+                    <p class="form-success" role="status">@L["TeamShare_Done"]</p>
+                }
+            }
+
             @if (_list is { Invitations.Count: > 0 } list)
             {
                 <h3>@L["Invite_Links"]</h3>
@@ -122,6 +150,7 @@
     private bool _busy;
     private bool _canShare;
     private bool _copied;
+    private bool _shared;
 
     [Parameter, EditorRequired] public InvitationTarget Target { get; set; }
 
@@ -133,6 +162,12 @@
     [Parameter] public DateTimeOffset? StartsAt { get; set; }
 
     [Parameter] public string? Location { get; set; }
+
+    /// <summary>
+    /// US-067 : l'équipe telle que les membres la verront. Publiée à la création d'un lien, puis à la demande ;
+    /// seulement pour une équipe.
+    /// </summary>
+    [Parameter] public TeamSnapshot? Snapshot { get; set; }
 
     /// <summary>Le nombre de places proposé d'office.</summary>
     [Parameter] public int DefaultPlaces { get; set; } = 10;
@@ -192,12 +227,63 @@
             if (result.Succeeded)
             {
                 _created = result.Value;
+
+                // Un lien qui ne montre rien à ceux qui le suivent n'a guère d'intérêt : on publie en même temps.
+                if (Snapshot is not null)
+                {
+                    var published = await Invitations.PublishTeamAsync(TargetId, Snapshot);
+                    _shared = published.Succeeded;
+                    _error = published.Succeeded ? null : ProblemKey(published.Problem!.Value);
+                }
+
                 await LoadAsync();
             }
             else
             {
                 _error = ProblemKey(result.Problem!.Value);
             }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task PublishAsync()
+    {
+        if (_busy || Snapshot is null)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        _shared = false;
+        try
+        {
+            var result = await Invitations.PublishTeamAsync(TargetId, Snapshot);
+            _shared = result.Succeeded;
+            _error = result.Succeeded ? null : ProblemKey(result.Problem!.Value);
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task StopSharingAsync()
+    {
+        _busy = true;
+        _error = null;
+        _shared = false;
+        try
+        {
+            var result = await Invitations.StopSharingTeamAsync(TargetId);
+            _error = result.Succeeded || result.Problem == InvitationProblem.NotFound
+                ? null
+                : ProblemKey(result.Problem!.Value);
+            await LoadAsync();
         }
         finally
         {

@@ -12,6 +12,7 @@ public sealed class InMemoryInvitationStore : IInvitationStore
     private readonly object _gate = new();
     private readonly List<InvitationRecord> _links = [];
     private readonly List<InvitationMemberRecord> _members = [];
+    private readonly Dictionary<(Guid Owner, InvitationTarget Target, Guid TargetId), SnapshotRecord> _snapshots = [];
 
     public IReadOnlyList<InvitationRecord> Links
     {
@@ -133,6 +134,66 @@ public sealed class InMemoryInvitationStore : IInvitationStore
                 .OrderByDescending(member => member.JoinedAt)
                 .Select(member => (_links.First(link => link.Id == member.InvitationId), member.JoinedAt))
                 .ToList());
+        }
+    }
+
+    public Task SaveSnapshotAsync(SnapshotRecord snapshot, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            _snapshots[(snapshot.OwnerId, snapshot.Target, snapshot.TargetId)] = snapshot;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<DateTimeOffset?> SnapshotDateAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(
+                _snapshots.TryGetValue((ownerId, target, targetId), out var found) ? found.PublishedAt : (DateTimeOffset?)null);
+        }
+    }
+
+    public Task<bool> DeleteSnapshotAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_snapshots.Remove((ownerId, target, targetId)));
+        }
+    }
+
+    public Task<MemberView?> MemberViewAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (!_members.Any(member => member.InvitationId == invitationId && member.UserId == userId))
+            {
+                return Task.FromResult<MemberView?>(null);
+            }
+
+            var link = _links.First(candidate => candidate.Id == invitationId);
+            _snapshots.TryGetValue((link.OwnerId, link.Target, link.TargetId), out var snapshot);
+            return Task.FromResult<MemberView?>(new MemberView(link, snapshot));
+        }
+    }
+
+    public Task<bool> LeaveAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var removed = _members.RemoveAll(member => member.InvitationId == invitationId && member.UserId == userId);
+            if (removed == 0)
+            {
+                return Task.FromResult(false);
+            }
+
+            var index = _links.FindIndex(link => link.Id == invitationId);
+            _links[index] = _links[index] with { Uses = Math.Max(0, _links[index].Uses - 1) };
+            return Task.FromResult(true);
         }
     }
 }

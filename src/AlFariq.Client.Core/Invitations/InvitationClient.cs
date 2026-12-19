@@ -9,7 +9,7 @@ using AlFariq.Domain;
 
 namespace AlFariq.Client.Core.Invitations;
 
-/// <summary>Appelle les points d'entrée d'invitation de l'API (US-026).</summary>
+/// <summary>Appelle les points d'entrée d'invitation de l'API (US-026) et de partage de l'équipe (US-067).</summary>
 public sealed class InvitationClient : IInvitationService
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -63,6 +63,35 @@ public sealed class InvitationClient : IInvitationService
 
     public Task<InvitationResult<JoinedList>> JoinedAsync(CancellationToken cancellationToken = default) =>
         SendAsync<JoinedList>(HttpMethod.Get, "invitations/joined", null, signedIn: true, cancellationToken);
+
+    public Task<InvitationResult<SnapshotPublished>> PublishTeamAsync(
+        Guid teamId, TeamSnapshot snapshot, CancellationToken cancellationToken = default) =>
+        SendAsync<SnapshotPublished>(
+            HttpMethod.Put, $"invitations/shared/team/{teamId}", snapshot, signedIn: true, cancellationToken);
+
+    public async Task<InvitationResult<bool>> StopSharingTeamAsync(
+        Guid teamId, CancellationToken cancellationToken = default)
+    {
+        var result = await SendAsync<object>(
+            HttpMethod.Delete, $"invitations/shared/team/{teamId}", null, signedIn: true, cancellationToken);
+        return result.Succeeded
+            ? InvitationResult<bool>.Success(true)
+            : InvitationResult<bool>.Failure(result.Problem!.Value);
+    }
+
+    public Task<InvitationResult<SharedTeam>> GetSharedTeamAsync(
+        Guid invitationId, CancellationToken cancellationToken = default) =>
+        SendAsync<SharedTeam>(
+            HttpMethod.Get, $"invitations/joined/{invitationId}/team", null, signedIn: true, cancellationToken);
+
+    public async Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default)
+    {
+        var result = await SendAsync<object>(
+            HttpMethod.Delete, $"invitations/joined/{invitationId}", null, signedIn: true, cancellationToken);
+        return result.Succeeded
+            ? InvitationResult<bool>.Success(true)
+            : InvitationResult<bool>.Failure(result.Problem!.Value);
+    }
 
     private async Task<InvitationResult<T>> SendAsync<T>(
         HttpMethod method, string path, object? body, bool signedIn, CancellationToken cancellationToken)
@@ -155,6 +184,7 @@ public sealed class InvitationClient : IInvitationService
             "too_many" => InvitationProblem.TooMany,
             "invalid" => InvitationProblem.Invalid,
             "not_found" => InvitationProblem.NotFound,
+            "not_published" => InvitationProblem.NotPublished,
             _ => response.StatusCode switch
             {
                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => InvitationProblem.Unauthorized,

@@ -69,8 +69,11 @@ public sealed record CreatedInvitation(InvitationInfo Invitation, string Link);
 public sealed record InvitationMember(Guid InvitationId, string DisplayName, DateTimeOffset JoinedAt);
 
 /// <summary>Les liens d'une équipe ou d'un match, et ceux qui les ont utilisés.</summary>
+/// <param name="SharedAt">Quand l'équipe a été publiée pour ses membres (US-067) ; null si elle ne l'est pas.</param>
 public sealed record InvitationList(
-    IReadOnlyList<InvitationInfo> Invitations, IReadOnlyList<InvitationMember> Members);
+    IReadOnlyList<InvitationInfo> Invitations,
+    IReadOnlyList<InvitationMember> Members,
+    DateTimeOffset? SharedAt = null);
 
 /// <summary>Ce que voit une personne qui ouvre un lien, connectée ou non.</summary>
 public sealed record InvitationPreview(

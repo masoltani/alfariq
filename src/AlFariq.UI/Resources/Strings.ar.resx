@@ -806,7 +806,7 @@
   <data name="Join_Joined" xml:space="preserve"><value>لقد انضممت إلى: {0}</value></data>
   <data name="Join_AlreadyMember" xml:space="preserve"><value>كنت موجودًا بالفعل في: {0}</value></data>
   <data name="Join_YourRole" xml:space="preserve"><value>دورك: {0}</value></data>
-  <data name="Join_NoSharedDataYet" xml:space="preserve"><value>مشاركة التشكيلة والمباريات مع الأعضاء ستأتي لاحقًا: حاليًا يعرف المنظّم أنك انضممت.</value></data>
+  <data name="Join_NoSharedDataYet" xml:space="preserve"><value>مشاركة المباريات مع الأعضاء ستأتي لاحقًا: حاليًا يعرف المنظّم أنك انضممت.</value></data>
   <data name="Memberships_Title" xml:space="preserve"><value>عضوياتي</value></data>
   <data name="Memberships_MoreHint" xml:space="preserve"><value>الفرق والمباريات التي انضممت إليها برابط.</value></data>
   <data name="Memberships_Open" xml:space="preserve"><value>عرض عضوياتي</value></data>
@@ -815,4 +815,23 @@
   <data name="Memberships_Team" xml:space="preserve"><value>فريق</value></data>
   <data name="Memberships_Match" xml:space="preserve"><value>مباراة</value></data>
   <data name="Memberships_Since" xml:space="preserve"><value>منذ {0}</value></data>
+  <data name="TeamShare_Title" xml:space="preserve"><value>مشاركة الفريق</value></data>
+  <data name="TeamShare_Hint" xml:space="preserve"><value>يرى الأعضاء نسخة للقراءة فقط: الأسماء والأدوار والمركز الرئيسي والمباريات القادمة، دون مستويات أو ملاحظات. لا تتغير إلا عندما تحدّثها.</value></data>
+  <data name="TeamShare_PublishedAt" xml:space="preserve"><value>آخر نشر: {0}.</value></data>
+  <data name="TeamShare_NotPublished" xml:space="preserve"><value>لم يُنشر الفريق بعد: لا يرى الأعضاء شيئًا.</value></data>
+  <data name="TeamShare_Publish" xml:space="preserve"><value>نشر الفريق</value></data>
+  <data name="TeamShare_Update" xml:space="preserve"><value>تحديث النسخة</value></data>
+  <data name="TeamShare_Stop" xml:space="preserve"><value>إيقاف المشاركة</value></data>
+  <data name="TeamShare_Done" xml:space="preserve"><value>تم نشر الفريق.</value></data>
+  <data name="Shared_ReadOnly" xml:space="preserve"><value>ترى الفريق كما نشره المنظّم: لا يمكنك تعديله.</value></data>
+  <data name="Shared_PublishedAt" xml:space="preserve"><value>نسخة بتاريخ {0}.</value></data>
+  <data name="Shared_Offline" xml:space="preserve"><value>لا يوجد اتصال: هذه آخر نسخة وصلت.</value></data>
+  <data name="Shared_Upcoming" xml:space="preserve"><value>المباريات القادمة</value></data>
+  <data name="Shared_NoMatch" xml:space="preserve"><value>لا توجد مباراة قادمة منشورة.</value></data>
+  <data name="Shared_Format" xml:space="preserve"><value>{0} لاعبين في كل فريق</value></data>
+  <data name="Shared_Leave" xml:space="preserve"><value>مغادرة الفريق</value></data>
+  <data name="Shared_LeaveConfirm" xml:space="preserve"><value>نعم، مغادرة الفريق</value></data>
+  <data name="Shared_LeaveHint" xml:space="preserve"><value>يمكنك المغادرة في أي وقت. للعودة ستحتاج إلى رابط دعوة.</value></data>
+  <data name="Join_SeeTeam" xml:space="preserve"><value>ستجد الفريق وتشكيلته ومبارياته القادمة في «انضماماتي».</value></data>
+  <data name="Invite_Problem_NotPublished" xml:space="preserve"><value>لم ينشر المنظّم الفريق بعد.</value></data>
 </root>

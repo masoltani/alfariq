@@ -1,0 +1,177 @@
+@page "/adhesions/{InvitationId:guid}"
+@using AlFariq.Application.Invitations
+@inject IStringLocalizer<Strings> L
+@inject ISharedViewService Shared
+@inject TimeProvider Clock
+@inject NavigationManager Navigation
+
+<PageTitle>@(_view?.Value?.Team.Name ?? L["Memberships_Title"]) · @L["App_Name"]</PageTitle>
+
+@* US-067 : l'équipe que j'ai rejointe, telle que l'organisateur l'a publiée. Lecture seule. *@
+<section class="page">
+    @if (_problem is { } problem)
+    {
+        <h1>@L["Memberships_Title"]</h1>
+        <div class="card" role="alert">
+            <p>@L[ProblemKey(problem)]</p>
+            <div class="actions">
+                <a class="button button--small" href="adhesions">@L["Memberships_Title"]</a>
+            </div>
+        </div>
+    }
+    else if (_view?.Value is not { } shared)
+    {
+        <h1>@L["Memberships_Title"]</h1>
+        <div class="card">
+            <p role="status">@L["Join_Loading"]</p>
+        </div>
+    }
+    else
+    {
+        var team = shared.Team;
+        <h1 dir="auto">@team.Name</h1>
+
+        <div class="card">
+            <p>
+                <span class="swatch team-color--@team.ColorCode" aria-hidden="true"><span class="swatch__dot"></span></span>
+                @L[TeamLabels.ColorKey(team.ColorCode)] ·
+                @L["MyTeams_Summary", L[SportLabels.SportKey(team.SportCode)].Value, team.PlayersPerSide]
+            </p>
+            <p class="hint">@L["Shared_ReadOnly"]</p>
+            <p class="hint">@L["Shared_PublishedAt", Date(shared.PublishedAt)]</p>
+            @if (_view.FromCache)
+            {
+                <p class="hint" role="status">@L["Shared_Offline"]</p>
+            }
+        </div>
+
+        <div class="card">
+            <h2>@L["MyTeams_Roster"]</h2>
+            @if (team.Members.Count == 0)
+            {
+                <p class="hint">@L["MyTeams_RosterEmpty"]</p>
+            }
+            else
+            {
+                <ul class="player-list">
+                    @foreach (var member in team.Members)
+                    {
+                        <li>
+                            <span class="player-list__name" dir="auto">@member.Name</span>
+                            <span class="player-list__details">
+                                <span class="badge">@L[TeamLabels.RoleKey(member.Role)]</span>
+                                @if (member.PositionCode is { } code)
+                                {
+                                    <span>@L[SportLabels.PositionKey(code)]</span>
+                                }
+                            </span>
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+
+        <div class="card">
+            <h2>@L["Shared_Upcoming"]</h2>
+            @if (team.Matches.Count == 0)
+            {
+                <p class="hint">@L["Shared_NoMatch"]</p>
+            }
+            else
+            {
+                <ul class="player-list">
+                    @foreach (var match in team.Matches)
+                    {
+                        var local = MatchSchedule.ToLocal(match.StartsAt, Clock.LocalTimeZone);
+                        <li>
+                            <span class="player-list__name">@L["Home_MatchDate", MatchLabels.LongDate(local), MatchLabels.Time(local)]</span>
+                            <span class="player-list__details">
+                                @if (!string.IsNullOrWhiteSpace(match.Location))
+                                {
+                                    <span class="user-text" dir="auto">@match.Location</span>
+                                }
+                                <span>@L["Shared_Format", match.PlayersPerSide]</span>
+                            </span>
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+
+        <div class="card">
+            <p class="hint">@L["Shared_LeaveHint"]</p>
+            <div class="actions">
+                @if (_confirmLeave)
+                {
+                    <button type="button" class="button button--small" disabled="@_busy" @onclick="LeaveAsync">
+                        @L["Shared_LeaveConfirm"]
+                    </button>
+                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                            @onclick="() => _confirmLeave = false">@L["Match_Cancel"]</button>
+                }
+                else
+                {
+                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                            @onclick="() => _confirmLeave = true">@L["Shared_Leave"]</button>
+                }
+            </div>
+            @if (_leaveError is { } leaveError)
+            {
+                <p class="field__error" role="alert">@L[ProblemKey(leaveError)]</p>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    private SharedResult<SharedTeam>? _view;
+    private InvitationProblem? _problem;
+    private InvitationProblem? _leaveError;
+    private bool _confirmLeave;
+    private bool _busy;
+
+    [Parameter] public Guid InvitationId { get; set; }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _view = null;
+        _problem = null;
+        var result = await Shared.TeamAsync(InvitationId);
+        if (result.Succeeded)
+        {
+            _view = result;
+        }
+        else
+        {
+            _problem = result.Problem;
+        }
+    }
+
+    private async Task LeaveAsync()
+    {
+        _busy = true;
+        _leaveError = null;
+        try
+        {
+            var result = await Shared.LeaveAsync(InvitationId);
+            if (result.Succeeded || result.Problem == InvitationProblem.NotFound)
+            {
+                Navigation.NavigateTo("adhesions");
+            }
+            else
+            {
+                _leaveError = result.Problem;
+                _confirmLeave = false;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private string Date(DateTimeOffset value) =>
+        MatchLabels.LongDate(MatchSchedule.ToLocal(value, Clock.LocalTimeZone));
+
+    private static string ProblemKey(InvitationProblem problem) => InvitePanel.ProblemKey(problem);
+}

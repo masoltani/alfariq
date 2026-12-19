@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.34.0",
+      "date": "2026-12-19",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Une équipe que tu as rejointe par un lien s'affiche dans « Mes adhésions » : effectif avec rôles et poste principal, matchs à venir. L'organisateur publie cette copie en lecture seule (sans niveaux ni notes) et peut la mettre à jour ou arrêter de la partager. Tu peux quitter l'équipe, et la dernière copie reçue reste visible hors ligne.",
+            "en": "A team you joined by a link now appears in “My memberships”: squad with roles and main position, upcoming matches. The organizer publishes this read-only copy (without levels or notes) and can update it or stop sharing it. You can leave the team, and the last copy received stays visible offline.",
+            "ar": "يظهر الفريق الذي انضممت إليه برابط الآن في «انضماماتي»: التشكيلة مع الأدوار والمركز الرئيسي والمباريات القادمة. ينشر المنظّم هذه النسخة للقراءة فقط (دون مستويات أو ملاحظات) ويمكنه تحديثها أو إيقاف مشاركتها. يمكنك مغادرة الفريق، وتبقى آخر نسخة وصلت ظاهرة دون اتصال."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.33.0",
       "date": "2026-12-19",
       "changes": [

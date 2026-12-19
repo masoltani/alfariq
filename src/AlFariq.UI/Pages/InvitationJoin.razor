@@ -32,7 +32,7 @@
                 {
                     <p>@L["Join_YourRole", L[TeamLabels.RoleKey(role)].Value]</p>
                 }
-                <p class="hint">@L["Join_NoSharedDataYet"]</p>
+                <p class="hint">@L[accepted.Joined.Target == InvitationTarget.Team ? "Join_SeeTeam" : "Join_NoSharedDataYet"]</p>
                 <div class="actions">
                     <a class="button" href="adhesions">@L["Memberships_Open"]</a>
                 </div>

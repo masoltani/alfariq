@@ -207,7 +207,8 @@
         @if (sheet.Access.CanInvite && !team.IsArchived)
         {
             <InvitePanel Target="InvitationTarget.Team" TargetId="team.Id" Title="@team.Name"
-                         DefaultPlaces="@Math.Max(team.PlayersPerSide * 2, 10)" />
+                         DefaultPlaces="@Math.Max(team.PlayersPerSide * 2, 10)"
+                         Snapshot="TeamSnapshotBuilder.Build(sheet, Clock.GetUtcNow())" />
         }
 
         <div class="card">

@@ -2,7 +2,7 @@ using AlFariq.Domain;
 
 namespace AlFariq.Api;
 
-/// <summary>Les points d'entrée des invitations (US-026).</summary>
+/// <summary>Les points d'entrée des invitations (US-026) et du partage de l'équipe aux membres (US-067).</summary>
 public static class InvitationEndpoints
 {
     /// <summary>Limite de débit : les liens servent à inviter des inconnus, on évite qu'on les essaie un à un.</summary>
@@ -21,6 +21,20 @@ public static class InvitationEndpoints
             .RequireAuthorization()
             .RequireRateLimiting(RateLimitPolicy);
         endpoints.MapGet("/invitations/joined", JoinedAsync).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+
+        // US-067 : l'organisateur publie l'équipe, les membres la lisent et peuvent se retirer.
+        endpoints.MapPut("/invitations/shared/team/{teamId:guid}", PublishTeamAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapDelete("/invitations/shared/team/{teamId:guid}", StopSharingTeamAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapGet("/invitations/joined/{invitationId:guid}/team", SharedTeamAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapDelete("/invitations/joined/{invitationId:guid}", LeaveAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
 
         // Sans compte : la personne voit l'aperçu avant de s'inscrire (RG-INV-03).
         endpoints.MapPost("/invitations/preview", PreviewAsync).RequireRateLimiting(RateLimitPolicy);
@@ -54,6 +68,34 @@ public static class InvitationEndpoints
 
     private static async Task<IResult> JoinedAsync(HttpContext http, CancellationToken cancellationToken) =>
         await RunAsync(http, async (service, userId) => Results.Ok(await service.JoinedAsync(userId, cancellationToken)));
+
+    private static async Task<IResult> PublishTeamAsync(
+        Guid teamId, TeamSnapshot snapshot, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            Results.Ok(await service.PublishTeamAsync(userId, teamId, snapshot, cancellationToken)));
+
+    private static async Task<IResult> StopSharingTeamAsync(
+        Guid teamId, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            await service.StopSharingTeamAsync(userId, teamId, cancellationToken)
+                ? Results.NoContent()
+                : Problem(404, "not_found", "Cette équipe n'est pas partagée."));
+
+    private static async Task<IResult> SharedTeamAsync(
+        Guid invitationId, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+        {
+            var team = await service.SharedTeamAsync(userId, invitationId, cancellationToken);
+            http.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(team);
+        });
+
+    private static async Task<IResult> LeaveAsync(
+        Guid invitationId, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            await service.LeaveAsync(userId, invitationId, cancellationToken)
+                ? Results.NoContent()
+                : Problem(404, "not_found", "Cette adhésion n'existe pas."));
 
     private static async Task<IResult> PreviewAsync(
         InvitationTokenRequest request, HttpContext http, CancellationToken cancellationToken)

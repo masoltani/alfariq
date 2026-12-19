@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AlFariq.Domain;
 using AlFariq.Infrastructure;
 
@@ -39,6 +40,8 @@ public sealed class InvitationService
 {
     /// <summary>Liens actifs d'une même équipe ou d'un même match : au-delà, il faut en révoquer.</summary>
     public const int MaxActiveLinks = 20;
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private readonly IInvitationStore _store;
     private readonly TimeProvider _clock;
@@ -100,8 +103,81 @@ public sealed class InvitationService
         return new InvitationList(
             links.Select(link => ToInfo(link, now)).ToList(),
             members.Select(member => new InvitationMember(member.InvitationId, member.DisplayName, member.JoinedAt))
-                .ToList());
+                .ToList(),
+            await _store.SnapshotDateAsync(ownerId, target, targetId, cancellationToken));
     }
+
+    /// <summary>
+    /// Publie l'instantané d'une équipe pour ses membres (US-067), ou le remplace. Le serveur ne connaît pas l'équipe :
+    /// il vérifie la forme de ce que l'organisateur envoie et le garde sous son identifiant, rien d'autre.
+    /// </summary>
+    /// <exception cref="InvitationRequestException">Instantané invalide ou trop gros.</exception>
+    public async Task<SnapshotPublished> PublishTeamAsync(
+        Guid ownerId, Guid teamId, TeamSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        if (SharedTeamRules.Validate(snapshot) is { } problem)
+        {
+            throw new InvitationRequestException(400, "invalid", problem);
+        }
+
+        var content = JsonSerializer.Serialize(SharedTeamRules.Clean(snapshot), Json);
+        if (content.Length > SharedTeamRules.MaxJsonLength)
+        {
+            throw new InvitationRequestException(400, "invalid", "Instantané trop gros.");
+        }
+
+        var now = _clock.GetUtcNow();
+        await _store.SaveSnapshotAsync(
+            new SnapshotRecord(ownerId, InvitationTarget.Team, teamId, content, now), cancellationToken);
+        return new SnapshotPublished(now);
+    }
+
+    /// <summary>Arrête de partager l'équipe : les membres ne la voient plus. Faux si elle n'était pas publiée.</summary>
+    public Task<bool> StopSharingTeamAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken) =>
+        _store.DeleteSnapshotAsync(ownerId, InvitationTarget.Team, teamId, cancellationToken);
+
+    /// <summary>L'équipe telle que l'organisateur l'a publiée, pour quelqu'un qui est entré par ce lien.</summary>
+    /// <exception cref="InvitationRequestException">
+    /// <c>not_found</c> si la personne n'est pas membre ou si le lien n'est pas celui d'une équipe ;
+    /// <c>not_published</c> si l'organisateur n'a rien publié.
+    /// </exception>
+    public async Task<SharedTeam> SharedTeamAsync(
+        Guid userId, Guid invitationId, CancellationToken cancellationToken)
+    {
+        var view = await _store.MemberViewAsync(userId, invitationId, cancellationToken);
+        if (view is null || view.Invitation.Target != InvitationTarget.Team)
+        {
+            throw new InvitationRequestException(404, "not_found", "Cette adhésion n'existe pas.");
+        }
+
+        if (view.Snapshot is null)
+        {
+            throw new InvitationRequestException(
+                404, "not_published", "L'organisateur n'a pas encore publié l'équipe.");
+        }
+
+        TeamSnapshot? team;
+        try
+        {
+            team = JsonSerializer.Deserialize<TeamSnapshot>(view.Snapshot.Content, Json);
+        }
+        catch (JsonException)
+        {
+            team = null;
+        }
+
+        if (team is null || SharedTeamRules.Validate(team) is not null)
+        {
+            throw new InvitationRequestException(
+                404, "not_published", "L'organisateur n'a pas encore publié l'équipe.");
+        }
+
+        return new SharedTeam(invitationId, team, view.Snapshot.PublishedAt);
+    }
+
+    /// <summary>Le membre se retire ; sa place est rendue au lien. Faux s'il n'était pas membre.</summary>
+    public Task<bool> LeaveAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken) =>
+        _store.LeaveAsync(userId, invitationId, cancellationToken);
 
     /// <summary>Révoque le lien ; faux s'il n'existe pas ou n'est pas à cette personne.</summary>
     public Task<bool> RevokeAsync(Guid ownerId, Guid id, CancellationToken cancellationToken) =>

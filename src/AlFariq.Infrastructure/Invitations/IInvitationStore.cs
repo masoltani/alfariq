@@ -21,6 +21,15 @@ public sealed record InvitationRecord(
 /// <summary>Une personne entrée par un lien.</summary>
 public sealed record InvitationMemberRecord(Guid InvitationId, Guid UserId, string DisplayName, DateTimeOffset JoinedAt);
 
+/// <summary>L'instantané publié par un organisateur pour une équipe (US-067), tel que la base le garde.</summary>
+/// <param name="Content">Le JSON d'un <see cref="TeamSnapshot"/>.</param>
+public sealed record SnapshotRecord(
+    Guid OwnerId, InvitationTarget Target, Guid TargetId, string Content, DateTimeOffset PublishedAt);
+
+/// <summary>Ce qu'un membre peut lire par un lien qu'il a utilisé.</summary>
+/// <param name="Snapshot">L'instantané ; null si l'organisateur n'en a pas (ou plus) publié.</param>
+public sealed record MemberView(InvitationRecord Invitation, SnapshotRecord? Snapshot);
+
 /// <summary>Comment s'est passée une acceptation.</summary>
 public enum AcceptOutcome
 {
@@ -72,4 +81,26 @@ public interface IInvitationStore
     /// <summary>Les équipes et matchs qu'une personne a rejoints, du plus récent au plus ancien.</summary>
     Task<IReadOnlyList<(InvitationRecord Invitation, DateTimeOffset JoinedAt)>> JoinedAsync(
         Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>Publie, ou remplace, l'instantané d'une équipe ou d'un match de cet organisateur (US-067).</summary>
+    Task SaveSnapshotAsync(SnapshotRecord snapshot, CancellationToken cancellationToken);
+
+    /// <summary>Quand l'organisateur a publié cet instantané ; null s'il n'y en a pas.</summary>
+    Task<DateTimeOffset?> SnapshotDateAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken);
+
+    /// <summary>Retire l'instantané ; faux s'il n'y en avait pas.</summary>
+    Task<bool> DeleteSnapshotAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Ce que voit un membre : le lien qu'il a utilisé et l'instantané de l'organisateur. Null si cette personne n'est
+    /// pas entrée par ce lien : rien ne distingue alors un lien inconnu d'un lien qui n'est pas le sien.
+    /// </summary>
+    Task<MemberView?> MemberViewAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Un membre se retire : sa ligne disparaît et sa place est rendue au lien. Faux s'il n'était pas membre.
+    /// </summary>
+    Task<bool> LeaveAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken);
 }
