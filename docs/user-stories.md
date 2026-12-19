@@ -9,7 +9,7 @@ Statut : brouillon à valider
 
 ### 1.1 Principes de découpage
 
-- Les user stories (US) sont **numérotées et classées dans l'ordre de développement prévu**. Une US ne dépend que d'US de numéro inférieur (sauf mention contraire). Exception : les US-033 à US-039 (équipe, convocations, saisons) puis les US-048, US-049 et US-066 (postes notés et formations) ont reçu les premiers numéros libres mais se développent en R0, avant R1 ; l'US-025 dépend des premières.
+- Les user stories (US) sont **numérotées et classées dans l'ordre de développement prévu**. Une US ne dépend que d'US de numéro inférieur (sauf mention contraire). Exception : les US-033 à US-039 (équipe, convocations, saisons) puis les US-048, US-049 et US-066 (postes notés et formations) ont reçu les premiers numéros libres mais se développent en R0, avant R1 ; l'US-025 dépend des premières. De même, les US-067 à US-071 (partage des données après invitation) ont reçu les premiers numéros libres mais se développent en R1 juste après l'US-026 et avant l'US-027, qui dépend de l'US-068.
 - Le développement avance par **releases (R0 à R6)**. Chaque release est utilisable seule et apporte de la valeur.
 - **R0 est un MVP 100 % hors ligne** : aucun compte, aucun serveur, les données restent sur l'appareil. Il permet de tester l'utilité réelle du produit auprès de vrais utilisateurs sans dépendre de l'infrastructure.
 - **R1 ajoute les comptes, la synchronisation et les invitations de joueurs réels** : c'est le vrai début du côté « social » de l'appli.
@@ -55,7 +55,7 @@ Les rôles ne sont pas des types de compte fixes mais des **rôles contextuels**
 | Release | Thème | Contenu principal | Connexion requise |
 |---|---|---|---|
 | **R0** | MVP hors ligne « Match entre potes » | Joueurs, match, équipes, score, historique, stats simples, partage WhatsApp, sauvegarde, langues (français, anglais, arabe), cartons, remplacements, buts contre son camp et chronomètre facultatif, match d'une seule équipe, équipe locale avec convocations, composition, statistiques, saison et calendrier (US-033 à US-039), postes favoris notés, attribution automatique et formations recommandées (US-048, US-049, US-066) | Non |
-| **R1** | Comptes et invitations | Compte, synchronisation, équipes, invitations, RSVP, liste d'attente, remplaçants | Oui (avec repli hors ligne) |
+| **R1** | Comptes et invitations | Compte, synchronisation, équipes, invitations, partage lecture seule des équipes et matchs (US-067 à US-071), RSVP, liste d'attente, remplaçants | Oui (avec repli hors ligne) |
 | **R2** | Organisation | Terrains, réservations, matchs privés/publics, rappels | Oui |
 | **R3** | Évaluations et retours | Postes, compétences, notes et commentaires, retours entre joueurs | Oui |
 | **R4** | Entraînements et compétitions | Séances, ligues/coupes, classements, statistiques avancées | Oui |
@@ -586,16 +586,19 @@ Critères d'acceptation :
 
 ### US-027 — Répondre à une invitation (RSVP)
 En tant que joueur invité, je veux répondre « Je viens », « Je ne viens pas » ou « Peut-être » afin que l'organisateur sache sur qui compter.
-Priorité : M — Taille : M — Dépend de : US-026
+Priorité : M — Taille : M — Dépend de : US-026, US-068
 Critères d'acceptation :
-- La réponse peut être modifiée jusqu'à une date limite définie par l'organisateur.
+- Un joueur qui a répondu « Je viens » peut se retirer ; la place est libérée et proposée à la liste d'attente (US-029). Cette règle pourra être revue si d'autres contraintes apparaissent.
+- Un joueur qui a répondu « Je ne viens pas » ne peut plus changer d'avis : il faut une nouvelle invitation de l'organisateur.
+- Un joueur qui a répondu « Peut-être » doit confirmer ou se retirer avant un délai avant le match, configuré par l'organisateur (24 h par défaut).
+- L'organisateur choisit ce qui se passe à l'approche du délai : rappeler le joueur (notification dans l'appli, US-031 ; push en R5), le retirer automatiquement, ou ne rien faire.
+- Le retrait automatique est évalué à la lecture et à la synchronisation, sans tâche planifiée.
 - L'organisateur voit en temps réel qui a répondu quoi.
-- Une réponse tardive (après la date limite) est signalée à l'organisateur.
 - Les réponses sont visibles pour tous les participants si l'organisateur l'a décidé.
 
 ### US-028 — Lier un joueur local à un compte réel
 En tant qu'organisateur, je veux relier un joueur de mon répertoire (créé sans compte) au compte de la personne quand elle s'inscrit afin de conserver son historique.
-Priorité : S — Taille : M — Dépend de : US-026
+Priorité : S — Taille : M — Dépend de : US-026, US-067
 Critères d'acceptation :
 - Une personne qui rejoint par invitation peut être associée à un joueur existant.
 - L'historique du joueur (matchs, statistiques) suit le compte après liaison.
@@ -627,6 +630,49 @@ Critères d'acceptation :
 - Un badge indique le nombre de non-lues.
 - Une notification renvoie vers l'écran concerné.
 - Les notifications reçues hors ligne apparaissent à la prochaine synchronisation.
+
+### US-067 — Voir l'équipe que j'ai rejointe
+En tant que joueur ayant rejoint une équipe par invitation, je veux voir cette équipe (nom, effectif, rôles, matchs à venir) afin de savoir ce qui m'attend.
+Priorité : M — Taille : M — Dépend de : US-025, US-026
+Critères d'acceptation :
+- L'organisateur publie un instantané en lecture seule : équipe, noms de l'effectif, rôles, poste principal, matchs à venir.
+- Aucune note privée ni niveau n'est partagé (RG-JOU-06).
+- Un membre peut se retirer de l'équipe.
+- Le dernier instantané reçu reste consultable hors ligne.
+
+### US-068 — Voir le match auquel on m'a invité
+En tant que joueur invité à un match, je veux voir ce match (date, lieu, format, statut, places restantes, noms des confirmés) afin de décider de ma réponse.
+Priorité : M — Taille : M — Dépend de : US-026, US-067
+Critères d'acceptation :
+- Même principe que l'US-067 : instantané publié par l'organisateur, en lecture seule.
+- Aucune donnée privée n'est partagée.
+- Le dernier instantané reçu reste consultable hors ligne.
+- À réaliser avant l'US-027.
+
+### US-069 — Droits côté serveur selon le rôle
+En tant que propriétaire d'une équipe, je veux que le serveur applique les rôles (président, entraîneur, organisateur, joueur) afin que personne ne dépasse ses droits.
+Priorité : M — Taille : M — Dépend de : US-067
+Critères d'acceptation :
+- Les rôles sont conservés dans une table d'adhésion côté serveur et jamais repris du contenu envoyé par le client.
+- Toute publication ou modification est refusée si le rôle ne l'autorise pas.
+- Les règles reprennent celles de l'US-025.
+
+### US-070 — Espace d'équipe modifiable à plusieurs
+En tant que membre autorisé, je veux modifier l'effectif et les matchs d'une équipe partagée afin de travailler à plusieurs.
+Priorité : C — Taille : L (à découper avant de commencer) — Dépend de : US-069
+Critères d'acceptation :
+- Plusieurs auteurs peuvent modifier les mêmes données, selon leur rôle.
+- Les conflits de modification sont résolus de façon prévisible et visible.
+- Le mode hors ligne reste utilisable et se synchronise à la reconnexion.
+
+### US-071 — Finitions des invitations
+En tant qu'organisateur, je veux des liens d'invitation plus complets afin de mieux les gérer.
+Priorité : C — Taille : S — Dépend de : US-026
+Critères d'acceptation :
+- Les liens expirés ou révoqués sont purgés.
+- La date de l'aperçu est affichée dans le fuseau horaire de l'organisateur.
+- Le rôle de la personne invitée peut être choisi à la création du lien.
+- Un lien encore actif peut être recopié depuis l'appareil qui l'a créé.
 
 ### US-032 — Données personnelles : export et suppression du compte
 En tant qu'utilisateur, je veux exporter mes données et supprimer mon compte afin de garder le contrôle de ma vie privée.
