@@ -24,6 +24,9 @@ public enum InvitationProblem
     /// <summary>C'est son propre lien.</summary>
     Own,
 
+    /// <summary>L'organisateur n'a pas (ou plus) publié l'équipe (US-067).</summary>
+    NotPublished,
+
     /// <summary>Trop de liens actifs, ou trop de demandes en peu de temps.</summary>
     TooMany,
 
@@ -70,4 +73,18 @@ public interface IInvitationService
         string token, string displayName, CancellationToken cancellationToken = default);
 
     Task<InvitationResult<JoinedList>> JoinedAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Publie l'instantané de l'équipe pour ceux qui l'ont rejointe (US-067), ou le remplace.</summary>
+    Task<InvitationResult<SnapshotPublished>> PublishTeamAsync(
+        Guid teamId, TeamSnapshot snapshot, CancellationToken cancellationToken = default);
+
+    /// <summary>Arrête de partager l'équipe : les membres ne la voient plus.</summary>
+    Task<InvitationResult<bool>> StopSharingTeamAsync(Guid teamId, CancellationToken cancellationToken = default);
+
+    /// <summary>L'équipe que j'ai rejointe, telle que l'organisateur l'a publiée.</summary>
+    Task<InvitationResult<SharedTeam>> GetSharedTeamAsync(
+        Guid invitationId, CancellationToken cancellationToken = default);
+
+    /// <summary>Je me retire de l'équipe ou du match que j'ai rejoint ; la place est rendue au lien.</summary>
+    Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default);
 }

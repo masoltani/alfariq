@@ -806,7 +806,7 @@
   <data name="Join_Joined" xml:space="preserve"><value>You joined: {0}</value></data>
   <data name="Join_AlreadyMember" xml:space="preserve"><value>You were already in: {0}</value></data>
   <data name="Join_YourRole" xml:space="preserve"><value>Your role: {0}</value></data>
-  <data name="Join_NoSharedDataYet" xml:space="preserve"><value>Sharing the squad and matches with members comes later: for now, the organizer knows you joined.</value></data>
+  <data name="Join_NoSharedDataYet" xml:space="preserve"><value>Sharing matches with members comes later: for now, the organizer knows you joined.</value></data>
   <data name="Memberships_Title" xml:space="preserve"><value>My memberships</value></data>
   <data name="Memberships_MoreHint" xml:space="preserve"><value>The teams and matches you joined by a link.</value></data>
   <data name="Memberships_Open" xml:space="preserve"><value>See my memberships</value></data>
@@ -815,4 +815,23 @@
   <data name="Memberships_Team" xml:space="preserve"><value>Team</value></data>
   <data name="Memberships_Match" xml:space="preserve"><value>Match</value></data>
   <data name="Memberships_Since" xml:space="preserve"><value>since {0}</value></data>
+  <data name="TeamShare_Title" xml:space="preserve"><value>Sharing the team</value></data>
+  <data name="TeamShare_Hint" xml:space="preserve"><value>Members see a read-only copy: names, roles, main position and upcoming matches, with no levels or notes. It only changes when you update it.</value></data>
+  <data name="TeamShare_PublishedAt" xml:space="preserve"><value>Last published: {0}.</value></data>
+  <data name="TeamShare_NotPublished" xml:space="preserve"><value>The team is not published yet: members see nothing.</value></data>
+  <data name="TeamShare_Publish" xml:space="preserve"><value>Publish the team</value></data>
+  <data name="TeamShare_Update" xml:space="preserve"><value>Update the copy</value></data>
+  <data name="TeamShare_Stop" xml:space="preserve"><value>Stop sharing</value></data>
+  <data name="TeamShare_Done" xml:space="preserve"><value>Team published.</value></data>
+  <data name="Shared_ReadOnly" xml:space="preserve"><value>You see the team as the organizer published it: you cannot edit it.</value></data>
+  <data name="Shared_PublishedAt" xml:space="preserve"><value>Copy from {0}.</value></data>
+  <data name="Shared_Offline" xml:space="preserve"><value>No connection: this is the last copy received.</value></data>
+  <data name="Shared_Upcoming" xml:space="preserve"><value>Upcoming matches</value></data>
+  <data name="Shared_NoMatch" xml:space="preserve"><value>No upcoming match published.</value></data>
+  <data name="Shared_Format" xml:space="preserve"><value>{0} per side</value></data>
+  <data name="Shared_Leave" xml:space="preserve"><value>Leave the team</value></data>
+  <data name="Shared_LeaveConfirm" xml:space="preserve"><value>Yes, leave the team</value></data>
+  <data name="Shared_LeaveHint" xml:space="preserve"><value>You can leave at any time. To come back you will need an invitation link.</value></data>
+  <data name="Join_SeeTeam" xml:space="preserve"><value>Find the team, its squad and its upcoming matches in “My memberships”.</value></data>
+  <data name="Invite_Problem_NotPublished" xml:space="preserve"><value>The organizer has not published the team yet.</value></data>
 </root>

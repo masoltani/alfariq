@@ -2,6 +2,7 @@
 @using AlFariq.Application.Invitations
 @inject IStringLocalizer<Strings> L
 @inject IInvitationService Invitations
+@inject ISharedViewService Shared
 @inject TimeProvider Clock
 
 <PageTitle>@L["Memberships_Title"] · @L["App_Name"]</PageTitle>
@@ -45,23 +46,33 @@
     else
     {
         <div class="card">
-            <p class="hint">@L["Join_NoSharedDataYet"]</p>
+            @if (_fromCache)
+            {
+                <p class="hint" role="status">@L["Shared_Offline"]</p>
+            }
             <ul class="player-list">
                 @foreach (var item in _items)
                 {
                     <li @key="item.InvitationId">
-                        <span class="player-list__name" dir="auto">@item.Title</span>
-                        <span class="player-list__details">
-                            <span class="badge">@L[item.Target == InvitationTarget.Team ? "Memberships_Team" : "Memberships_Match"]</span>
-                            @if (item.Role is { } role)
-                            {
-                                <span class="badge">@L[TeamLabels.RoleKey(role)]</span>
-                            }
-                            @L["Memberships_Since", Date(item.JoinedAt)]
-                        </span>
+                        @if (item.Target == InvitationTarget.Team)
+                        {
+                            <a class="player-list__link" href="adhesions/@item.InvitationId">
+                                <span class="player-list__name" dir="auto">@item.Title</span>
+                                @Details(item)
+                            </a>
+                        }
+                        else
+                        {
+                            <span class="player-list__name" dir="auto">@item.Title</span>
+                            @Details(item)
+                        }
                     </li>
                 }
             </ul>
+            @if (_items.Any(item => item.Target == InvitationTarget.Match))
+            {
+                <p class="hint">@L["Join_NoSharedDataYet"]</p>
+            }
         </div>
     }
 </section>
@@ -69,6 +80,7 @@
 @code {
     private IReadOnlyList<JoinedInvitation>? _items;
     private InvitationProblem? _problem;
+    private bool _fromCache;
 
     protected override async Task OnInitializedAsync()
     {
@@ -77,16 +89,26 @@
             return;
         }
 
-        var result = await Invitations.JoinedAsync();
+        var result = await Shared.JoinedAsync();
         if (result.Succeeded)
         {
             _items = result.Value!.Items;
+            _fromCache = result.FromCache;
         }
         else
         {
             _problem = result.Problem;
         }
     }
+
+    private RenderFragment Details(JoinedInvitation item) => @<span class="player-list__details">
+        <span class="badge">@L[item.Target == InvitationTarget.Team ? "Memberships_Team" : "Memberships_Match"]</span>
+        @if (item.Role is { } role)
+        {
+            <span class="badge">@L[TeamLabels.RoleKey(role)]</span>
+        }
+        @L["Memberships_Since", Date(item.JoinedAt)]
+    </span>;
 
     private string Date(DateTimeOffset value) =>
         MatchLabels.LongDate(MatchSchedule.ToLocal(value, Clock.LocalTimeZone));

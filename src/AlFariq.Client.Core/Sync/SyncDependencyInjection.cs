@@ -35,6 +35,12 @@ public static class SyncDependencyInjection
             new HttpClient { Timeout = TimeSpan.FromSeconds(90) },
             sp.GetRequiredService<SyncOptions>(),
             sp.GetRequiredService<IAccountService>()));
+
+        // US-067 : ce que je vois des équipes rejointes, gardé sur l'appareil pour le hors ligne.
+        services.TryAddSingleton<ISharedViewService>(sp => new SharedViewService(
+            sp.GetRequiredService<IInvitationService>(),
+            sp.GetRequiredService<IDocumentStore>(),
+            sp.GetRequiredService<IAccountService>()));
         return services;
     }
 }

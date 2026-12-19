@@ -225,6 +225,152 @@ public sealed class PostgresInvitationStore : IInvitationStore
             return list;
         });
 
+    public Task SaveSnapshotAsync(SnapshotRecord snapshot, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "INSERT INTO alfariq.shared_snapshots (owner_id, target, target_id, content, published_at) " +
+                "VALUES (@owner, @target, @targetId, @content, @published) " +
+                "ON CONFLICT (owner_id, target, target_id) " +
+                "DO UPDATE SET content = EXCLUDED.content, published_at = EXCLUDED.published_at",
+                ("owner", snapshot.OwnerId),
+                ("target", snapshot.Target.ToString()),
+                ("targetId", snapshot.TargetId),
+                ("content", snapshot.Content),
+                ("published", snapshot.PublishedAt));
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        });
+
+    public Task<DateTimeOffset?> SnapshotDateAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "SELECT published_at FROM alfariq.shared_snapshots " +
+                "WHERE owner_id = @owner AND target = @target AND target_id = @targetId",
+                ("owner", ownerId),
+                ("target", target.ToString()),
+                ("targetId", targetId));
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            return await reader.ReadAsync(cancellationToken)
+                ? reader.GetFieldValue<DateTimeOffset>(0)
+                : (DateTimeOffset?)null;
+        });
+
+    public Task<bool> DeleteSnapshotAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "DELETE FROM alfariq.shared_snapshots " +
+                "WHERE owner_id = @owner AND target = @target AND target_id = @targetId",
+                ("owner", ownerId),
+                ("target", target.ToString()),
+                ("targetId", targetId));
+            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+        });
+
+    public Task<MemberView?> MemberViewAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            // Le lien n'est rendu que si cette personne y est entrée : elle ne lit rien d'autre.
+            InvitationRecord? invitation;
+            await using (var find = PostgresSyncStore.Command(
+                connection,
+                null,
+                "SELECT i.id, i.owner_id, i.token_hash, i.target, i.target_id, i.title, i.starts_at, i.location, " +
+                "i.max_uses, i.uses, i.expires_at, i.created_at, i.revoked_at " +
+                "FROM alfariq.invitations i JOIN alfariq.invitation_members m ON m.invitation_id = i.id " +
+                "WHERE i.id = @id AND m.user_id = @user",
+                ("id", invitationId),
+                ("user", userId)))
+            await using (var reader = await find.ExecuteReaderAsync(cancellationToken))
+            {
+                invitation = await reader.ReadAsync(cancellationToken) ? Read(reader) : null;
+            }
+
+            if (invitation is null)
+            {
+                return null;
+            }
+
+            await using var snapshot = PostgresSyncStore.Command(
+                connection,
+                null,
+                "SELECT content, published_at FROM alfariq.shared_snapshots " +
+                "WHERE owner_id = @owner AND target = @target AND target_id = @targetId",
+                ("owner", invitation.OwnerId),
+                ("target", invitation.Target.ToString()),
+                ("targetId", invitation.TargetId));
+            await using var snapshotReader = await snapshot.ExecuteReaderAsync(cancellationToken);
+            var record = await snapshotReader.ReadAsync(cancellationToken)
+                ? new SnapshotRecord(
+                    invitation.OwnerId,
+                    invitation.Target,
+                    invitation.TargetId,
+                    snapshotReader.GetString(0),
+                    snapshotReader.GetFieldValue<DateTimeOffset>(1))
+                : null;
+            return (MemberView?)new MemberView(invitation, record);
+        });
+
+    public Task<bool> LeaveAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var transaction = await connection.BeginTransactionAsync(
+                IsolationLevel.ReadCommitted, cancellationToken);
+
+            // Le même verrou que l'acceptation : le compteur de places reste juste si l'on part et l'on arrive en
+            // même temps.
+            await using (var lockRow = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                "SELECT id FROM alfariq.invitations WHERE id = @id FOR UPDATE",
+                ("id", invitationId)))
+            await using (var locked = await lockRow.ExecuteReaderAsync(cancellationToken))
+            {
+                if (!await locked.ReadAsync(cancellationToken))
+                {
+                    return false;
+                }
+            }
+
+            int removed;
+            await using (var delete = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                "DELETE FROM alfariq.invitation_members WHERE invitation_id = @id AND user_id = @user",
+                ("id", invitationId),
+                ("user", userId)))
+            {
+                removed = await delete.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            if (removed == 0)
+            {
+                return false;
+            }
+
+            await using (var count = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                "UPDATE alfariq.invitations SET uses = uses - 1 WHERE id = @id AND uses > 0",
+                ("id", invitationId)))
+            {
+                await count.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return true;
+        });
+
     private static InvitationRecord Read(DbDataReader reader) => new(
         reader.GetGuid(0),
         reader.GetGuid(1),
