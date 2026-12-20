@@ -109,7 +109,8 @@
             <InvitePanel Target="InvitationTarget.Match" TargetId="_match.Id"
                          Title="@L["Invite_MatchTitle", L[SportLabels.SportKey(_match.SportCode)].Value].Value"
                          StartsAt="_match.StartsAt" Location="@_match.Location"
-                         DefaultPlaces="@(_match.PlayersPerSide * 2)" />
+                         DefaultPlaces="@(_match.PlayersPerSide * 2)"
+                         MatchSnapshot="TeamSnapshotBuilder.Build(lineup)" />
         }
 
         if (lineup.PlayerCount > 0)

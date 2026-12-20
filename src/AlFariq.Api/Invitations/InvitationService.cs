@@ -175,6 +175,65 @@ public sealed class InvitationService
         return new SharedTeam(invitationId, team, view.Snapshot.PublishedAt);
     }
 
+    /// <summary>Publie la copie d'un match pour ses invités (US-068), ou la remplace.</summary>
+    /// <exception cref="InvitationRequestException">Copie invalide ou trop grosse.</exception>
+    public async Task<SnapshotPublished> PublishMatchAsync(
+        Guid ownerId, Guid matchId, MatchSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        if (SharedMatchRules.Validate(snapshot) is { } problem)
+        {
+            throw new InvitationRequestException(400, "invalid", problem);
+        }
+
+        var content = JsonSerializer.Serialize(SharedMatchRules.Clean(snapshot), Json);
+        if (content.Length > SharedTeamRules.MaxJsonLength)
+        {
+            throw new InvitationRequestException(400, "invalid", "Copie trop grosse.");
+        }
+
+        var now = _clock.GetUtcNow();
+        await _store.SaveSnapshotAsync(
+            new SnapshotRecord(ownerId, InvitationTarget.Match, matchId, content, now), cancellationToken);
+        return new SnapshotPublished(now);
+    }
+
+    /// <summary>Arrête de partager le match. Faux s'il n'était pas publié.</summary>
+    public Task<bool> StopSharingMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken) =>
+        _store.DeleteSnapshotAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken);
+
+    /// <summary>Le match tel que l'organisateur l'a publié, pour quelqu'un qui est entré par ce lien.</summary>
+    /// <exception cref="InvitationRequestException"><c>not_found</c> ou <c>not_published</c>, comme pour l'équipe.</exception>
+    public async Task<SharedMatchView> SharedMatchAsync(
+        Guid userId, Guid invitationId, CancellationToken cancellationToken)
+    {
+        var view = await _store.MemberViewAsync(userId, invitationId, cancellationToken);
+        if (view is null || view.Invitation.Target != InvitationTarget.Match)
+        {
+            throw new InvitationRequestException(404, "not_found", "Cette adhésion n'existe pas.");
+        }
+
+        MatchSnapshot? match = null;
+        if (view.Snapshot is not null)
+        {
+            try
+            {
+                match = JsonSerializer.Deserialize<MatchSnapshot>(view.Snapshot.Content, Json);
+            }
+            catch (JsonException)
+            {
+                match = null;
+            }
+        }
+
+        if (match is null || SharedMatchRules.Validate(match) is not null)
+        {
+            throw new InvitationRequestException(
+                404, "not_published", "L'organisateur n'a pas encore publié le match.");
+        }
+
+        return new SharedMatchView(invitationId, match, view.Snapshot!.PublishedAt);
+    }
+
     /// <summary>Le membre se retire ; sa place est rendue au lien. Faux s'il n'était pas membre.</summary>
     public Task<bool> LeaveAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken) =>
         _store.LeaveAsync(userId, invitationId, cancellationToken);

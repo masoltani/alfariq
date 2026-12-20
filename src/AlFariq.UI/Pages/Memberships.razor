@@ -54,25 +54,13 @@
                 @foreach (var item in _items)
                 {
                     <li @key="item.InvitationId">
-                        @if (item.Target == InvitationTarget.Team)
-                        {
-                            <a class="player-list__link" href="adhesions/@item.InvitationId">
-                                <span class="player-list__name" dir="auto">@item.Title</span>
-                                @Details(item)
-                            </a>
-                        }
-                        else
-                        {
+                        <a class="player-list__link" href="@Link(item)">
                             <span class="player-list__name" dir="auto">@item.Title</span>
                             @Details(item)
-                        }
+                        </a>
                     </li>
                 }
             </ul>
-            @if (_items.Any(item => item.Target == InvitationTarget.Match))
-            {
-                <p class="hint">@L["Join_NoSharedDataYet"]</p>
-            }
         </div>
     }
 </section>
@@ -100,6 +88,10 @@
             _problem = result.Problem;
         }
     }
+
+    private static string Link(JoinedInvitation item) => item.Target == InvitationTarget.Team
+        ? $"adhesions/{item.InvitationId}"
+        : $"adhesions/match/{item.InvitationId}";
 
     private RenderFragment Details(JoinedInvitation item) => @<span class="player-list__details">
         <span class="badge">@L[item.Target == InvitationTarget.Team ? "Memberships_Team" : "Memberships_Match"]</span>

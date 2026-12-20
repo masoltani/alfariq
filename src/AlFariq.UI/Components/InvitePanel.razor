@@ -72,21 +72,21 @@
                 </div>
             }
 
-            @if (Snapshot is not null)
+            @if (HasSnapshot)
             {
-                <h3>@L["TeamShare_Title"]</h3>
-                <p class="hint">@L["TeamShare_Hint"]</p>
+                <h3>@L[ShareKey("Title")]</h3>
+                <p class="hint">@L[ShareKey("Hint")]</p>
                 @if (_list?.SharedAt is { } sharedAt)
                 {
                     <p>@L["TeamShare_PublishedAt", Date(sharedAt)]</p>
                 }
                 else
                 {
-                    <p>@L["TeamShare_NotPublished"]</p>
+                    <p>@L[ShareKey("NotPublished")]</p>
                 }
                 <div class="actions">
                     <button type="button" class="button button--small" disabled="@_busy" @onclick="PublishAsync">
-                        @L[_list?.SharedAt is null ? "TeamShare_Publish" : "TeamShare_Update"]
+                        @L[_list?.SharedAt is null ? ShareKey("Publish") : "TeamShare_Update"]
                     </button>
                     @if (_list?.SharedAt is not null)
                     {
@@ -169,6 +169,21 @@
     /// </summary>
     [Parameter] public TeamSnapshot? Snapshot { get; set; }
 
+    /// <summary>US-068 : le match tel que les invités le verront ; seulement pour un match.</summary>
+    [Parameter] public MatchSnapshot? MatchSnapshot { get; set; }
+
+    private bool HasSnapshot => Target == InvitationTarget.Team ? Snapshot is not null : MatchSnapshot is not null;
+
+    private string ShareKey(string name) => (Target == InvitationTarget.Team ? "TeamShare_" : "MatchShare_") + name;
+
+    private Task<InvitationResult<SnapshotPublished>> PublishCoreAsync() => Target == InvitationTarget.Team
+        ? Invitations.PublishTeamAsync(TargetId, Snapshot!)
+        : Invitations.PublishMatchAsync(TargetId, MatchSnapshot!);
+
+    private Task<InvitationResult<bool>> StopCoreAsync() => Target == InvitationTarget.Team
+        ? Invitations.StopSharingTeamAsync(TargetId)
+        : Invitations.StopSharingMatchAsync(TargetId);
+
     /// <summary>Le nombre de places proposé d'office.</summary>
     [Parameter] public int DefaultPlaces { get; set; } = 10;
 
@@ -229,9 +244,9 @@
                 _created = result.Value;
 
                 // Un lien qui ne montre rien à ceux qui le suivent n'a guère d'intérêt : on publie en même temps.
-                if (Snapshot is not null)
+                if (HasSnapshot)
                 {
-                    var published = await Invitations.PublishTeamAsync(TargetId, Snapshot);
+                    var published = await PublishCoreAsync();
                     _shared = published.Succeeded;
                     _error = published.Succeeded ? null : ProblemKey(published.Problem!.Value);
                 }
@@ -251,7 +266,7 @@
 
     private async Task PublishAsync()
     {
-        if (_busy || Snapshot is null)
+        if (_busy || !HasSnapshot)
         {
             return;
         }
@@ -261,7 +276,7 @@
         _shared = false;
         try
         {
-            var result = await Invitations.PublishTeamAsync(TargetId, Snapshot);
+            var result = await PublishCoreAsync();
             _shared = result.Succeeded;
             _error = result.Succeeded ? null : ProblemKey(result.Problem!.Value);
             await LoadAsync();
@@ -279,7 +294,7 @@
         _shared = false;
         try
         {
-            var result = await Invitations.StopSharingTeamAsync(TargetId);
+            var result = await StopCoreAsync();
             _error = result.Succeeded || result.Problem == InvitationProblem.NotFound
                 ? null
                 : ProblemKey(result.Problem!.Value);

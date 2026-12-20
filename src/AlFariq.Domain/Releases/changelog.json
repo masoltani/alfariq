@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.35.0",
+      "date": "2026-12-19",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Un match auquel tu as été invité s'affiche dans « Mes adhésions » : date, lieu, format, statut, places restantes et joueurs inscrits. L'organisateur publie cette copie en lecture seule (sans notes ni niveaux), la met à jour ou arrête de la partager. Tu peux quitter le match, et la dernière copie reçue reste visible hors ligne.",
+            "en": "A match you were invited to now appears in “My memberships”: date, place, format, status, places left and registered players. The organizer publishes this read-only copy (without notes or levels), updates it or stops sharing it. You can leave the match, and the last copy received stays visible offline.",
+            "ar": "تظهر المباراة التي دُعيت إليها الآن في «انضماماتي»: التاريخ والمكان والصيغة والحالة والأماكن المتبقية واللاعبون المسجلون. ينشر المنظّم هذه النسخة للقراءة فقط (دون ملاحظات أو مستويات) ويحدّثها أو يوقف مشاركتها. يمكنك مغادرة المباراة، وتبقى آخر نسخة وصلت ظاهرة دون اتصال."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.34.0",
       "date": "2026-12-19",
       "changes": [

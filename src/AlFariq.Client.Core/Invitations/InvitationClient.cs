@@ -84,6 +84,26 @@ public sealed class InvitationClient : IInvitationService
         SendAsync<SharedTeam>(
             HttpMethod.Get, $"invitations/joined/{invitationId}/team", null, signedIn: true, cancellationToken);
 
+    public Task<InvitationResult<SnapshotPublished>> PublishMatchAsync(
+        Guid matchId, MatchSnapshot snapshot, CancellationToken cancellationToken = default) =>
+        SendAsync<SnapshotPublished>(
+            HttpMethod.Put, $"invitations/shared/match/{matchId}", snapshot, signedIn: true, cancellationToken);
+
+    public async Task<InvitationResult<bool>> StopSharingMatchAsync(
+        Guid matchId, CancellationToken cancellationToken = default)
+    {
+        var result = await SendAsync<object>(
+            HttpMethod.Delete, $"invitations/shared/match/{matchId}", null, signedIn: true, cancellationToken);
+        return result.Succeeded
+            ? InvitationResult<bool>.Success(true)
+            : InvitationResult<bool>.Failure(result.Problem!.Value);
+    }
+
+    public Task<InvitationResult<SharedMatchView>> GetSharedMatchAsync(
+        Guid invitationId, CancellationToken cancellationToken = default) =>
+        SendAsync<SharedMatchView>(
+            HttpMethod.Get, $"invitations/joined/{invitationId}/match", null, signedIn: true, cancellationToken);
+
     public async Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default)
     {
         var result = await SendAsync<object>(

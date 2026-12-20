@@ -826,7 +826,6 @@
   <data name="Join_Joined" xml:space="preserve"><value>Tu as rejoint : {0}</value></data>
   <data name="Join_AlreadyMember" xml:space="preserve"><value>Tu étais déjà dans : {0}</value></data>
   <data name="Join_YourRole" xml:space="preserve"><value>Ton rôle : {0}</value></data>
-  <data name="Join_NoSharedDataYet" xml:space="preserve"><value>Le partage des matchs avec les membres arrive plus tard : pour l'instant, l'organisateur sait que tu as rejoint.</value></data>
   <data name="Memberships_Title" xml:space="preserve"><value>Mes adhésions</value></data>
   <data name="Memberships_MoreHint" xml:space="preserve"><value>Les équipes et les matchs que tu as rejoints par un lien.</value></data>
   <data name="Memberships_Open" xml:space="preserve"><value>Voir mes adhésions</value></data>
@@ -842,7 +841,7 @@
   <data name="TeamShare_Publish" xml:space="preserve"><value>Publier l'équipe</value></data>
   <data name="TeamShare_Update" xml:space="preserve"><value>Mettre à jour la copie</value></data>
   <data name="TeamShare_Stop" xml:space="preserve"><value>Arrêter de partager</value></data>
-  <data name="TeamShare_Done" xml:space="preserve"><value>Équipe publiée.</value></data>
+  <data name="TeamShare_Done" xml:space="preserve"><value>Copie publiée.</value></data>
   <data name="Shared_ReadOnly" xml:space="preserve"><value>Tu vois l'équipe telle que l'organisateur l'a publiée : tu ne peux pas la modifier.</value></data>
   <data name="Shared_PublishedAt" xml:space="preserve"><value>Copie du {0}.</value></data>
   <data name="Shared_Offline" xml:space="preserve"><value>Pas de réseau : c'est la dernière copie reçue.</value></data>
@@ -852,6 +851,18 @@
   <data name="Shared_Leave" xml:space="preserve"><value>Quitter l'équipe</value></data>
   <data name="Shared_LeaveConfirm" xml:space="preserve"><value>Oui, quitter l'équipe</value></data>
   <data name="Shared_LeaveHint" xml:space="preserve"><value>Tu peux te retirer quand tu veux. Pour revenir, il faudra un lien d'invitation.</value></data>
+  <data name="MatchShare_Title" xml:space="preserve"><value>Partage du match</value></data>
+  <data name="MatchShare_Hint" xml:space="preserve"><value>Les invités voient une copie en lecture seule : date, lieu, format, statut, places restantes et noms des joueurs inscrits, sans notes ni niveaux. Elle ne change que lorsque tu la mets à jour.</value></data>
+  <data name="MatchShare_NotPublished" xml:space="preserve"><value>Le match n'est pas encore publié : les invités ne voient rien.</value></data>
+  <data name="MatchShare_Publish" xml:space="preserve"><value>Publier le match</value></data>
+  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>Tu vois le match tel que l'organisateur l'a publié : tu ne peux pas le modifier. Les réponses « Je viens » arriveront plus tard ; pour l'instant, ce sont les joueurs inscrits par l'organisateur.</value></data>
+  <data name="Shared_Registered" xml:space="preserve"><value>Joueurs inscrits</value></data>
+  <data name="Shared_NoPlayers" xml:space="preserve"><value>Aucun joueur inscrit pour l'instant.</value></data>
+  <data name="Shared_PlacesLeft" xml:space="preserve"><value>{0} (sur {1} attendus)</value></data>
+  <data name="Shared_LeaveMatch" xml:space="preserve"><value>Quitter le match</value></data>
+  <data name="Shared_LeaveMatchConfirm" xml:space="preserve"><value>Oui, quitter le match</value></data>
+  <data name="Shared_LeaveMatchHint" xml:space="preserve"><value>Tu peux te retirer quand tu veux. Pour revenir, il faudra un lien d'invitation.</value></data>
+  <data name="Join_SeeMatch" xml:space="preserve"><value>Retrouve la date, le lieu et les joueurs inscrits dans « Mes adhésions ».</value></data>
   <data name="Join_SeeTeam" xml:space="preserve"><value>Retrouve l'équipe, son effectif et ses matchs à venir dans « Mes adhésions ».</value></data>
   <data name="Invite_Problem_NotPublished" xml:space="preserve"><value>L'organisateur n'a pas encore publié l'équipe.</value></data>
 </root>

@@ -85,6 +85,17 @@ public interface IInvitationService
     Task<InvitationResult<SharedTeam>> GetSharedTeamAsync(
         Guid invitationId, CancellationToken cancellationToken = default);
 
+    /// <summary>Publie la copie du match pour ses invités (US-068), ou la remplace.</summary>
+    Task<InvitationResult<SnapshotPublished>> PublishMatchAsync(
+        Guid matchId, MatchSnapshot snapshot, CancellationToken cancellationToken = default);
+
+    /// <summary>Arrête de partager le match : les invités ne le voient plus.</summary>
+    Task<InvitationResult<bool>> StopSharingMatchAsync(Guid matchId, CancellationToken cancellationToken = default);
+
+    /// <summary>Le match auquel j'ai été invité, tel que l'organisateur l'a publié.</summary>
+    Task<InvitationResult<SharedMatchView>> GetSharedMatchAsync(
+        Guid invitationId, CancellationToken cancellationToken = default);
+
     /// <summary>Je me retire de l'équipe ou du match que j'ai rejoint ; la place est rendue au lien.</summary>
     Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default);
 }
