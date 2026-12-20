@@ -1,0 +1,1316 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 38e0318..0ad62e5 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.34.0</Version>
++    <Version>0.35.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/backend.md b/docs/backend.md
+index a9434fb..617c2e0 100644
+--- a/docs/backend.md
++++ b/docs/backend.md
+@@ -40,7 +40,7 @@ Ne jamais modifier une migration déjà appliquée dans un environnement.
+ 
+ - **Synchronisation (US-022)** : `POST /sync`, protégé par le jeton Supabase. Variables de l'API : `Supabase__Url` (obligatoire pour la synchronisation) et, pour un ancien projet à clé partagée, `Supabase__JwtSecret`. Voir `docs/sync.md`.
+ - **Invitations (US-026)** : `POST /invitations`, `GET /invitations`, `DELETE /invitations/{id}`, `POST /invitations/accept`, `GET /invitations/joined`, `POST /invitations/preview` et la page d'aperçu publique `GET /i/{jeton}`. Variables de l'API : `Invitations__PublicUrl` (adresse publique de l'API, celle que porte le lien partagé ; sinon l'adresse de la requête) et `Invitations__AppUrl` (adresse de la PWA, vers laquelle mène la page d'aperçu, par exemple `https://masoltani.github.io/alfariq`). Les jetons sont stockés hachés, ne sont jamais journalisés (ne pas ajouter de journal du chemin de `/i/…`) et les points d'entrée ont une limite de débit (30 par minute). La migration `Invitations` doit être appliquée avant le déploiement.
+-- **Partage de l'équipe (US-067)** : `PUT` et `DELETE /invitations/shared/team/{équipe}`, `GET /invitations/joined/{adhésion}/team` et `DELETE /invitations/joined/{adhésion}`. Table `shared_snapshots` (migration `SharedSnapshots`, à appliquer avant le déploiement) : une copie JSON de 64 Ko au plus par organisateur et par équipe, lue seulement par ceux qui sont entrés par un lien de cette équipe.
++- **Partage de l'équipe (US-067)** : `PUT` et `DELETE /invitations/shared/team/{équipe}`, `GET /invitations/joined/{adhésion}/team` et `DELETE /invitations/joined/{adhésion}`. Table `shared_snapshots` (migration `SharedSnapshots`, à appliquer avant le déploiement) : une copie JSON de 64 Ko au plus par organisateur et par équipe, lue seulement par ceux qui sont entrés par un lien de cette équipe. **US-068** : même table pour un match (`PUT` et `DELETE /invitations/shared/match/{match}`, `GET /invitations/joined/{adhésion}/match`), sans migration de plus.
+ - **Santé** : `GET /health` (processus vivant, version, commit) ; `GET /health/ready` (base joignable et à jour, 503 sinon).
+ - **Journaux** : Render → service → Logs (une ligne JSON par événement). Une réponse d'erreur contient `traceId` : le rechercher dans les journaux.
+ - **Retour arrière** : redéployer le commit précédent depuis Render ; une migration s'annule par une nouvelle migration corrective.
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 1e8c001..04b0db7 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -651,6 +651,8 @@ Critères d'acceptation :
+ - Le dernier instantané reçu reste consultable hors ligne.
+ - À réaliser avant l'US-027.
+ 
++**Note (US-068)** : même principe que l'US-067, pour un match. L'organisateur publie une **copie en lecture seule** du match (date, durée, sport, format, une ou deux équipes, lieu, statut, noms des joueurs inscrits par ordre alphabétique ; ni notes ni niveaux) ; le serveur la vérifie (`SharedMatchRules`) et la garde dans la même table `shared_snapshots`, sous la cible « Match » (aucune migration de plus). Points d'entrée : `PUT` et `DELETE /invitations/shared/match/{match}` et `GET /invitations/joined/{adhésion}/match` ; quitter reste `DELETE /invitations/joined/{adhésion}`. Un lien d'équipe ne se lit pas comme un match, ni l'inverse. L'appli : carte « Partage du match » dans le panneau d'invitation d'un match prévu (copie publiée avec le premier lien, puis à la demande), page `adhesions/match/{adhésion}` en lecture seule, copie hors ligne comme pour l'équipe. **Limite** : « noms des confirmés » n'existe pas avant les réponses de l'US-027 ; en attendant, la copie montre les joueurs inscrits par l'organisateur, et les places restantes se calculent sur eux. L'US-027 remplacera cette liste par les réponses.
++
+ ### US-069 — Droits côté serveur selon le rôle
+ En tant que propriétaire d'une équipe, je veux que le serveur applique les rôles (président, entraîneur, organisateur, joueur) afin que personne ne dépasse ses droits.
+ Priorité : M — Taille : M — Dépend de : US-067
+diff --git a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+index 87c1d7e..679ab90 100644
+--- a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
++++ b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+@@ -29,6 +29,15 @@ public static class InvitationEndpoints
+         endpoints.MapDelete("/invitations/shared/team/{teamId:guid}", StopSharingTeamAsync)
+             .RequireAuthorization()
+             .RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapPut("/invitations/shared/match/{matchId:guid}", PublishMatchAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapDelete("/invitations/shared/match/{matchId:guid}", StopSharingMatchAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapGet("/invitations/joined/{invitationId:guid}/match", SharedMatchAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(RateLimitPolicy);
+         endpoints.MapGet("/invitations/joined/{invitationId:guid}/team", SharedTeamAsync)
+             .RequireAuthorization()
+             .RequireRateLimiting(RateLimitPolicy);
+@@ -90,6 +99,27 @@ public static class InvitationEndpoints
+             return Results.Ok(team);
+         });
+ 
++    private static async Task<IResult> PublishMatchAsync(
++        Guid matchId, MatchSnapshot snapshot, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++            Results.Ok(await service.PublishMatchAsync(userId, matchId, snapshot, cancellationToken)));
++
++    private static async Task<IResult> StopSharingMatchAsync(
++        Guid matchId, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++            await service.StopSharingMatchAsync(userId, matchId, cancellationToken)
++                ? Results.NoContent()
++                : Problem(404, "not_found", "Ce match n'est pas partagé."));
++
++    private static async Task<IResult> SharedMatchAsync(
++        Guid invitationId, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++        {
++            var match = await service.SharedMatchAsync(userId, invitationId, cancellationToken);
++            http.Response.Headers.CacheControl = "no-store";
++            return Results.Ok(match);
++        });
++
+     private static async Task<IResult> LeaveAsync(
+         Guid invitationId, HttpContext http, CancellationToken cancellationToken) =>
+         await RunAsync(http, async (service, userId) =>
+diff --git a/src/AlFariq.Api/Invitations/InvitationService.cs b/src/AlFariq.Api/Invitations/InvitationService.cs
+index e505e30..7a5a8f6 100644
+--- a/src/AlFariq.Api/Invitations/InvitationService.cs
++++ b/src/AlFariq.Api/Invitations/InvitationService.cs
+@@ -175,6 +175,65 @@ public sealed class InvitationService
+         return new SharedTeam(invitationId, team, view.Snapshot.PublishedAt);
+     }
+ 
++    /// <summary>Publie la copie d'un match pour ses invités (US-068), ou la remplace.</summary>
++    /// <exception cref="InvitationRequestException">Copie invalide ou trop grosse.</exception>
++    public async Task<SnapshotPublished> PublishMatchAsync(
++        Guid ownerId, Guid matchId, MatchSnapshot snapshot, CancellationToken cancellationToken)
++    {
++        if (SharedMatchRules.Validate(snapshot) is { } problem)
++        {
++            throw new InvitationRequestException(400, "invalid", problem);
++        }
++
++        var content = JsonSerializer.Serialize(SharedMatchRules.Clean(snapshot), Json);
++        if (content.Length > SharedTeamRules.MaxJsonLength)
++        {
++            throw new InvitationRequestException(400, "invalid", "Copie trop grosse.");
++        }
++
++        var now = _clock.GetUtcNow();
++        await _store.SaveSnapshotAsync(
++            new SnapshotRecord(ownerId, InvitationTarget.Match, matchId, content, now), cancellationToken);
++        return new SnapshotPublished(now);
++    }
++
++    /// <summary>Arrête de partager le match. Faux s'il n'était pas publié.</summary>
++    public Task<bool> StopSharingMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken) =>
++        _store.DeleteSnapshotAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken);
++
++    /// <summary>Le match tel que l'organisateur l'a publié, pour quelqu'un qui est entré par ce lien.</summary>
++    /// <exception cref="InvitationRequestException"><c>not_found</c> ou <c>not_published</c>, comme pour l'équipe.</exception>
++    public async Task<SharedMatchView> SharedMatchAsync(
++        Guid userId, Guid invitationId, CancellationToken cancellationToken)
++    {
++        var view = await _store.MemberViewAsync(userId, invitationId, cancellationToken);
++        if (view is null || view.Invitation.Target != InvitationTarget.Match)
++        {
++            throw new InvitationRequestException(404, "not_found", "Cette adhésion n'existe pas.");
++        }
++
++        MatchSnapshot? match = null;
++        if (view.Snapshot is not null)
++        {
++            try
++            {
++                match = JsonSerializer.Deserialize<MatchSnapshot>(view.Snapshot.Content, Json);
++            }
++            catch (JsonException)
++            {
++                match = null;
++            }
++        }
++
++        if (match is null || SharedMatchRules.Validate(match) is not null)
++        {
++            throw new InvitationRequestException(
++                404, "not_published", "L'organisateur n'a pas encore publié le match.");
++        }
++
++        return new SharedMatchView(invitationId, match, view.Snapshot!.PublishedAt);
++    }
++
+     /// <summary>Le membre se retire ; sa place est rendue au lien. Faux s'il n'était pas membre.</summary>
+     public Task<bool> LeaveAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken) =>
+         _store.LeaveAsync(userId, invitationId, cancellationToken);
+diff --git a/src/AlFariq.Application/Invitations/IInvitationService.cs b/src/AlFariq.Application/Invitations/IInvitationService.cs
+index 1a03918..6bd6832 100644
+--- a/src/AlFariq.Application/Invitations/IInvitationService.cs
++++ b/src/AlFariq.Application/Invitations/IInvitationService.cs
+@@ -85,6 +85,17 @@ public interface IInvitationService
+     Task<InvitationResult<SharedTeam>> GetSharedTeamAsync(
+         Guid invitationId, CancellationToken cancellationToken = default);
+ 
++    /// <summary>Publie la copie du match pour ses invités (US-068), ou la remplace.</summary>
++    Task<InvitationResult<SnapshotPublished>> PublishMatchAsync(
++        Guid matchId, MatchSnapshot snapshot, CancellationToken cancellationToken = default);
++
++    /// <summary>Arrête de partager le match : les invités ne le voient plus.</summary>
++    Task<InvitationResult<bool>> StopSharingMatchAsync(Guid matchId, CancellationToken cancellationToken = default);
++
++    /// <summary>Le match auquel j'ai été invité, tel que l'organisateur l'a publié.</summary>
++    Task<InvitationResult<SharedMatchView>> GetSharedMatchAsync(
++        Guid invitationId, CancellationToken cancellationToken = default);
++
+     /// <summary>Je me retire de l'équipe ou du match que j'ai rejoint ; la place est rendue au lien.</summary>
+     Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default);
+ }
+diff --git a/src/AlFariq.Application/Invitations/ISharedViewService.cs b/src/AlFariq.Application/Invitations/ISharedViewService.cs
+index 6d39b4b..18d86e1 100644
+--- a/src/AlFariq.Application/Invitations/ISharedViewService.cs
++++ b/src/AlFariq.Application/Invitations/ISharedViewService.cs
+@@ -25,6 +25,9 @@ public interface ISharedViewService
+     /// <summary>L'équipe que j'ai rejointe ; le dernier instantané reçu si le serveur ne répond pas.</summary>
+     Task<SharedResult<SharedTeam>> TeamAsync(Guid invitationId, CancellationToken cancellationToken = default);
+ 
++    /// <summary>Le match auquel j'ai été invité ; la dernière copie reçue si le serveur ne répond pas.</summary>
++    Task<SharedResult<SharedMatchView>> MatchAsync(Guid invitationId, CancellationToken cancellationToken = default);
++
+     /// <summary>Je me retire ; ce qui était gardé sur l'appareil pour cette adhésion est effacé.</summary>
+     Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default);
+ }
+diff --git a/src/AlFariq.Application/TeamSnapshotBuilder.cs b/src/AlFariq.Application/TeamSnapshotBuilder.cs
+index 7f0c00d..1fe8ad0 100644
+--- a/src/AlFariq.Application/TeamSnapshotBuilder.cs
++++ b/src/AlFariq.Application/TeamSnapshotBuilder.cs
+@@ -42,6 +42,33 @@ public static class TeamSnapshotBuilder
+             matches);
+     }
+ 
++    /// <summary>
++    /// La copie d'un match pour ses invités (US-068) : date, lieu, format, statut et noms des joueurs inscrits. Rien de
++    /// privé n'y entre.
++    /// </summary>
++    public static MatchSnapshot Build(MatchLineup lineup)
++    {
++        ArgumentNullException.ThrowIfNull(lineup);
++
++        var match = lineup.Match;
++        var names = lineup.TeamA.Players
++            .Concat(lineup.TeamB.Players)
++            .Concat(lineup.Unassigned)
++            .Select(player => Shorten(player.Name, Player.MaxNameLength))
++            .Order(StringComparer.CurrentCultureIgnoreCase)
++            .Take(SharedMatchRules.MaxPlayers)
++            .ToList();
++        return new MatchSnapshot(
++            match.StartsAt,
++            match.DurationMinutes,
++            match.SportCode,
++            match.PlayersPerSide,
++            match.IsSingleTeam,
++            string.IsNullOrWhiteSpace(match.Location) ? null : Shorten(match.Location, Match.MaxLocationLength),
++            match.Status,
++            names);
++    }
++
+     private static string Shorten(string text, int max)
+     {
+         var trimmed = text.Trim();
+diff --git a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+index 2f7f4cd..97198ae 100644
+--- a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
++++ b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+@@ -84,6 +84,26 @@ public sealed class InvitationClient : IInvitationService
+         SendAsync<SharedTeam>(
+             HttpMethod.Get, $"invitations/joined/{invitationId}/team", null, signedIn: true, cancellationToken);
+ 
++    public Task<InvitationResult<SnapshotPublished>> PublishMatchAsync(
++        Guid matchId, MatchSnapshot snapshot, CancellationToken cancellationToken = default) =>
++        SendAsync<SnapshotPublished>(
++            HttpMethod.Put, $"invitations/shared/match/{matchId}", snapshot, signedIn: true, cancellationToken);
++
++    public async Task<InvitationResult<bool>> StopSharingMatchAsync(
++        Guid matchId, CancellationToken cancellationToken = default)
++    {
++        var result = await SendAsync<object>(
++            HttpMethod.Delete, $"invitations/shared/match/{matchId}", null, signedIn: true, cancellationToken);
++        return result.Succeeded
++            ? InvitationResult<bool>.Success(true)
++            : InvitationResult<bool>.Failure(result.Problem!.Value);
++    }
++
++    public Task<InvitationResult<SharedMatchView>> GetSharedMatchAsync(
++        Guid invitationId, CancellationToken cancellationToken = default) =>
++        SendAsync<SharedMatchView>(
++            HttpMethod.Get, $"invitations/joined/{invitationId}/match", null, signedIn: true, cancellationToken);
++
+     public async Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default)
+     {
+         var result = await SendAsync<object>(
+diff --git a/src/AlFariq.Client.Core/Invitations/SharedViewService.cs b/src/AlFariq.Client.Core/Invitations/SharedViewService.cs
+index 801a5b8..b105f0d 100644
+--- a/src/AlFariq.Client.Core/Invitations/SharedViewService.cs
++++ b/src/AlFariq.Client.Core/Invitations/SharedViewService.cs
+@@ -58,6 +58,26 @@ public sealed class SharedViewService : ISharedViewService
+         return await FallbackAsync<SharedTeam>(result.Problem!.Value, key);
+     }
+ 
++    public async Task<SharedResult<SharedMatchView>> MatchAsync(
++        Guid invitationId, CancellationToken cancellationToken = default)
++    {
++        var result = await _invitations.GetSharedMatchAsync(invitationId, cancellationToken);
++        var key = Key($"match:{invitationId}");
++        if (result.Succeeded)
++        {
++            await SaveAsync(key, result.Value!);
++            return SharedResult<SharedMatchView>.Success(result.Value!);
++        }
++
++        if (result.Problem == InvitationProblem.NotFound)
++        {
++            await ClearAsync(key);
++            return SharedResult<SharedMatchView>.Failure(InvitationProblem.NotFound);
++        }
++
++        return await FallbackAsync<SharedMatchView>(result.Problem!.Value, key);
++    }
++
+     public async Task<InvitationResult<bool>> LeaveAsync(
+         Guid invitationId, CancellationToken cancellationToken = default)
+     {
+@@ -67,6 +87,7 @@ public sealed class SharedViewService : ISharedViewService
+         if (result.Succeeded || result.Problem == InvitationProblem.NotFound)
+         {
+             await ClearAsync(Key($"team:{invitationId}"));
++            await ClearAsync(Key($"match:{invitationId}"));
+             var joinedKey = Key("joined");
+             if (await LoadAsync<JoinedList>(joinedKey) is { } joined)
+             {
+diff --git a/src/AlFariq.Domain/Invitations/SharedMatchContracts.cs b/src/AlFariq.Domain/Invitations/SharedMatchContracts.cs
+new file mode 100644
+index 0000000..778e97a
+--- /dev/null
++++ b/src/AlFariq.Domain/Invitations/SharedMatchContracts.cs
+@@ -0,0 +1,90 @@
++namespace AlFariq.Domain;
++
++/// <summary>
++/// Le match tel que les invités le voient (US-068) : une copie en lecture seule prise par l'organisateur. Comme pour
++/// l'équipe (US-067), rien de privé n'y entre : ni notes, ni niveaux, ni identifiants du répertoire (RG-JOU-06).
++/// </summary>
++/// <param name="StartsAt">Le début, avec le décalage du lieu de saisie.</param>
++/// <param name="SingleTeam">Vrai pour un match d'une seule équipe : une seule équipe de joueurs est attendue.</param>
++/// <param name="Status">Prévu, terminé ou annulé.</param>
++/// <param name="Players">
++/// Les noms des joueurs inscrits par l'organisateur, par ordre alphabétique. Les réponses « Je viens » viendront avec
++/// l'US-027 : en attendant, ce sont les joueurs inscrits qui comptent.
++/// </param>
++public sealed record MatchSnapshot(
++    DateTimeOffset StartsAt,
++    int DurationMinutes,
++    string SportCode,
++    int PlayersPerSide,
++    bool SingleTeam,
++    string? Location,
++    MatchStatus Status,
++    IReadOnlyList<string> Players)
++{
++    /// <summary>Le nombre de joueurs attendus.</summary>
++    public int Expected => (SingleTeam ? 1 : 2) * PlayersPerSide;
++
++    /// <summary>Les places qui restent ; jamais négatif.</summary>
++    public int PlacesLeft => Math.Max(0, Expected - Players.Count);
++}
++
++/// <summary>Le match que j'ai rejoint, vu par un invité.</summary>
++/// <param name="InvitationId">Le lien par lequel j'ai rejoint le match.</param>
++/// <param name="PublishedAt">Quand l'organisateur a publié cette copie.</param>
++public sealed record SharedMatchView(Guid InvitationId, MatchSnapshot Match, DateTimeOffset PublishedAt);
++
++/// <summary>Les règles d'une copie de match (US-068).</summary>
++public static class SharedMatchRules
++{
++    public const int MaxPlayers = Match.MaxPlayersPerSide * 2;
++
++    /// <summary>Pourquoi la copie est refusée ; null si elle est valable.</summary>
++    public static string? Validate(MatchSnapshot? snapshot)
++    {
++        if (snapshot is null)
++        {
++            return "Copie vide.";
++        }
++
++        if (SportCatalog.Find(snapshot.SportCode) is null)
++        {
++            return "Sport inconnu.";
++        }
++
++        if (snapshot.PlayersPerSide is < Match.MinPlayersPerSide or > Match.MaxPlayersPerSide)
++        {
++            return "Format hors limites.";
++        }
++
++        if (snapshot.DurationMinutes is < Match.MinDurationMinutes or > Match.MaxDurationMinutes)
++        {
++            return "Durée hors limites.";
++        }
++
++        if (!Enum.IsDefined(snapshot.Status))
++        {
++            return "Statut inconnu.";
++        }
++
++        if (snapshot.Location is { } location && location.Trim().Length > Match.MaxLocationLength)
++        {
++            return "Lieu trop long.";
++        }
++
++        if (snapshot.Players is null || snapshot.Players.Count > MaxPlayers)
++        {
++            return "Trop de joueurs.";
++        }
++
++        return snapshot.Players.Any(name => string.IsNullOrWhiteSpace(name) || name.Trim().Length > Player.MaxNameLength)
++            ? "Nom de joueur vide ou trop long."
++            : null;
++    }
++
++    /// <summary>La même copie avec les textes nettoyés.</summary>
++    public static MatchSnapshot Clean(MatchSnapshot snapshot) => snapshot with
++    {
++        Location = string.IsNullOrWhiteSpace(snapshot.Location) ? null : snapshot.Location.Trim(),
++        Players = snapshot.Players.Select(name => name.Trim()).ToList(),
++    };
++}
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index 3f2c9fb..16e6e15 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.35.0",
++      "date": "2026-12-19",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Un match auquel tu as été invité s'affiche dans « Mes adhésions » : date, lieu, format, statut, places restantes et joueurs inscrits. L'organisateur publie cette copie en lecture seule (sans notes ni niveaux), la met à jour ou arrête de la partager. Tu peux quitter le match, et la dernière copie reçue reste visible hors ligne.",
++            "en": "A match you were invited to now appears in “My memberships”: date, place, format, status, places left and registered players. The organizer publishes this read-only copy (without notes or levels), updates it or stops sharing it. You can leave the match, and the last copy received stays visible offline.",
++            "ar": "تظهر المباراة التي دُعيت إليها الآن في «انضماماتي»: التاريخ والمكان والصيغة والحالة والأماكن المتبقية واللاعبون المسجلون. ينشر المنظّم هذه النسخة للقراءة فقط (دون ملاحظات أو مستويات) ويحدّثها أو يوقف مشاركتها. يمكنك مغادرة المباراة، وتبقى آخر نسخة وصلت ظاهرة دون اتصال."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.34.0",
+       "date": "2026-12-19",
+diff --git a/src/AlFariq.UI/Components/InvitePanel.razor b/src/AlFariq.UI/Components/InvitePanel.razor
+index 1e446f2..b57bbf0 100644
+--- a/src/AlFariq.UI/Components/InvitePanel.razor
++++ b/src/AlFariq.UI/Components/InvitePanel.razor
+@@ -72,21 +72,21 @@
+                 </div>
+             }
+ 
+-            @if (Snapshot is not null)
++            @if (HasSnapshot)
+             {
+-                <h3>@L["TeamShare_Title"]</h3>
+-                <p class="hint">@L["TeamShare_Hint"]</p>
++                <h3>@L[ShareKey("Title")]</h3>
++                <p class="hint">@L[ShareKey("Hint")]</p>
+                 @if (_list?.SharedAt is { } sharedAt)
+                 {
+                     <p>@L["TeamShare_PublishedAt", Date(sharedAt)]</p>
+                 }
+                 else
+                 {
+-                    <p>@L["TeamShare_NotPublished"]</p>
++                    <p>@L[ShareKey("NotPublished")]</p>
+                 }
+                 <div class="actions">
+                     <button type="button" class="button button--small" disabled="@_busy" @onclick="PublishAsync">
+-                        @L[_list?.SharedAt is null ? "TeamShare_Publish" : "TeamShare_Update"]
++                        @L[_list?.SharedAt is null ? ShareKey("Publish") : "TeamShare_Update"]
+                     </button>
+                     @if (_list?.SharedAt is not null)
+                     {
+@@ -169,6 +169,21 @@
+     /// </summary>
+     [Parameter] public TeamSnapshot? Snapshot { get; set; }
+ 
++    /// <summary>US-068 : le match tel que les invités le verront ; seulement pour un match.</summary>
++    [Parameter] public MatchSnapshot? MatchSnapshot { get; set; }
++
++    private bool HasSnapshot => Target == InvitationTarget.Team ? Snapshot is not null : MatchSnapshot is not null;
++
++    private string ShareKey(string name) => (Target == InvitationTarget.Team ? "TeamShare_" : "MatchShare_") + name;
++
++    private Task<InvitationResult<SnapshotPublished>> PublishCoreAsync() => Target == InvitationTarget.Team
++        ? Invitations.PublishTeamAsync(TargetId, Snapshot!)
++        : Invitations.PublishMatchAsync(TargetId, MatchSnapshot!);
++
++    private Task<InvitationResult<bool>> StopCoreAsync() => Target == InvitationTarget.Team
++        ? Invitations.StopSharingTeamAsync(TargetId)
++        : Invitations.StopSharingMatchAsync(TargetId);
++
+     /// <summary>Le nombre de places proposé d'office.</summary>
+     [Parameter] public int DefaultPlaces { get; set; } = 10;
+ 
+@@ -229,9 +244,9 @@
+                 _created = result.Value;
+ 
+                 // Un lien qui ne montre rien à ceux qui le suivent n'a guère d'intérêt : on publie en même temps.
+-                if (Snapshot is not null)
++                if (HasSnapshot)
+                 {
+-                    var published = await Invitations.PublishTeamAsync(TargetId, Snapshot);
++                    var published = await PublishCoreAsync();
+                     _shared = published.Succeeded;
+                     _error = published.Succeeded ? null : ProblemKey(published.Problem!.Value);
+                 }
+@@ -251,7 +266,7 @@
+ 
+     private async Task PublishAsync()
+     {
+-        if (_busy || Snapshot is null)
++        if (_busy || !HasSnapshot)
+         {
+             return;
+         }
+@@ -261,7 +276,7 @@
+         _shared = false;
+         try
+         {
+-            var result = await Invitations.PublishTeamAsync(TargetId, Snapshot);
++            var result = await PublishCoreAsync();
+             _shared = result.Succeeded;
+             _error = result.Succeeded ? null : ProblemKey(result.Problem!.Value);
+             await LoadAsync();
+@@ -279,7 +294,7 @@
+         _shared = false;
+         try
+         {
+-            var result = await Invitations.StopSharingTeamAsync(TargetId);
++            var result = await StopCoreAsync();
+             _error = result.Succeeded || result.Problem == InvitationProblem.NotFound
+                 ? null
+                 : ProblemKey(result.Problem!.Value);
+diff --git a/src/AlFariq.UI/Pages/InvitationJoin.razor b/src/AlFariq.UI/Pages/InvitationJoin.razor
+index fab5407..d60285c 100644
+--- a/src/AlFariq.UI/Pages/InvitationJoin.razor
++++ b/src/AlFariq.UI/Pages/InvitationJoin.razor
+@@ -32,7 +32,7 @@
+                 {
+                     <p>@L["Join_YourRole", L[TeamLabels.RoleKey(role)].Value]</p>
+                 }
+-                <p class="hint">@L[accepted.Joined.Target == InvitationTarget.Team ? "Join_SeeTeam" : "Join_NoSharedDataYet"]</p>
++                <p class="hint">@L[accepted.Joined.Target == InvitationTarget.Team ? "Join_SeeTeam" : "Join_SeeMatch"]</p>
+                 <div class="actions">
+                     <a class="button" href="adhesions">@L["Memberships_Open"]</a>
+                 </div>
+diff --git a/src/AlFariq.UI/Pages/MatchDetails.razor b/src/AlFariq.UI/Pages/MatchDetails.razor
+index ad935a5..eefd261 100644
+--- a/src/AlFariq.UI/Pages/MatchDetails.razor
++++ b/src/AlFariq.UI/Pages/MatchDetails.razor
+@@ -109,7 +109,8 @@
+             <InvitePanel Target="InvitationTarget.Match" TargetId="_match.Id"
+                          Title="@L["Invite_MatchTitle", L[SportLabels.SportKey(_match.SportCode)].Value].Value"
+                          StartsAt="_match.StartsAt" Location="@_match.Location"
+-                         DefaultPlaces="@(_match.PlayersPerSide * 2)" />
++                         DefaultPlaces="@(_match.PlayersPerSide * 2)"
++                         MatchSnapshot="TeamSnapshotBuilder.Build(lineup)" />
+         }
+ 
+         if (lineup.PlayerCount > 0)
+diff --git a/src/AlFariq.UI/Pages/Memberships.razor b/src/AlFariq.UI/Pages/Memberships.razor
+index 7b0c0f6..b9f2c18 100644
+--- a/src/AlFariq.UI/Pages/Memberships.razor
++++ b/src/AlFariq.UI/Pages/Memberships.razor
+@@ -54,25 +54,13 @@
+                 @foreach (var item in _items)
+                 {
+                     <li @key="item.InvitationId">
+-                        @if (item.Target == InvitationTarget.Team)
+-                        {
+-                            <a class="player-list__link" href="adhesions/@item.InvitationId">
+-                                <span class="player-list__name" dir="auto">@item.Title</span>
+-                                @Details(item)
+-                            </a>
+-                        }
+-                        else
+-                        {
++                        <a class="player-list__link" href="@Link(item)">
+                             <span class="player-list__name" dir="auto">@item.Title</span>
+                             @Details(item)
+-                        }
++                        </a>
+                     </li>
+                 }
+             </ul>
+-            @if (_items.Any(item => item.Target == InvitationTarget.Match))
+-            {
+-                <p class="hint">@L["Join_NoSharedDataYet"]</p>
+-            }
+         </div>
+     }
+ </section>
+@@ -101,6 +89,10 @@
+         }
+     }
+ 
++    private static string Link(JoinedInvitation item) => item.Target == InvitationTarget.Team
++        ? $"adhesions/{item.InvitationId}"
++        : $"adhesions/match/{item.InvitationId}";
++
+     private RenderFragment Details(JoinedInvitation item) => @<span class="player-list__details">
+         <span class="badge">@L[item.Target == InvitationTarget.Team ? "Memberships_Team" : "Memberships_Match"]</span>
+         @if (item.Role is { } role)
+diff --git a/src/AlFariq.UI/Pages/SharedMatchPage.razor b/src/AlFariq.UI/Pages/SharedMatchPage.razor
+new file mode 100644
+index 0000000..89c463e
+--- /dev/null
++++ b/src/AlFariq.UI/Pages/SharedMatchPage.razor
+@@ -0,0 +1,156 @@
++@page "/adhesions/match/{InvitationId:guid}"
++@using AlFariq.Application.Invitations
++@inject IStringLocalizer<Strings> L
++@inject ISharedViewService Shared
++@inject TimeProvider Clock
++@inject NavigationManager Navigation
++
++<PageTitle>@L["Memberships_Title"] · @L["App_Name"]</PageTitle>
++
++@* US-068 : le match auquel j'ai été invité, tel que l'organisateur l'a publié. Lecture seule. *@
++<section class="page">
++    @if (_problem is { } problem)
++    {
++        <h1>@L["Memberships_Title"]</h1>
++        <div class="card" role="alert">
++            <p>@L[ProblemKey(problem)]</p>
++            <div class="actions">
++                <a class="button button--small" href="adhesions">@L["Memberships_Title"]</a>
++            </div>
++        </div>
++    }
++    else if (_view?.Value is not { } shared)
++    {
++        <h1>@L["Memberships_Title"]</h1>
++        <div class="card">
++            <p role="status">@L["Join_Loading"]</p>
++        </div>
++    }
++    else
++    {
++        var match = shared.Match;
++        var start = MatchSchedule.ToLocal(match.StartsAt, Clock.LocalTimeZone);
++        <h1>@L["Invite_MatchTitle", L[SportLabels.SportKey(match.SportCode)].Value]</h1>
++
++        <article class="card">
++            <p class="next-match__date">@L["Home_MatchDate", MatchLabels.LongDate(start), MatchLabels.Time(start)]</p>
++            <p>
++                <span class="badge @(match.Status == MatchStatus.Cancelled ? "badge--cancelled" : "")">
++                    @L[MatchLabels.StatusKey(match.Status)]
++                </span>
++            </p>
++            <dl class="facts">
++                <dt>@L["Match_Format"]</dt>
++                <dd>@L["Home_MatchFormat", match.PlayersPerSide]</dd>
++                <dt>@L["Match_Duration"]</dt>
++                <dd>@L["Match_DurationValue", match.DurationMinutes]</dd>
++                @if (!string.IsNullOrWhiteSpace(match.Location))
++                {
++                    <dt>@L["Match_LocationLabel"]</dt>
++                    <dd class="user-text" dir="auto">@match.Location</dd>
++                }
++                <dt>@L["Join_PlacesLeft"]</dt>
++                <dd>@L["Shared_PlacesLeft", match.PlacesLeft, match.Expected]</dd>
++            </dl>
++            <p class="hint">@L["Shared_MatchReadOnly"]</p>
++            <p class="hint">@L["Shared_PublishedAt", Date(shared.PublishedAt)]</p>
++            @if (_view.FromCache)
++            {
++                <p class="hint" role="status">@L["Shared_Offline"]</p>
++            }
++        </article>
++
++        <div class="card">
++            <h2>@L["Shared_Registered"]</h2>
++            @if (match.Players.Count == 0)
++            {
++                <p class="hint">@L["Shared_NoPlayers"]</p>
++            }
++            else
++            {
++                <ul class="squad-names">
++                    @foreach (var name in match.Players)
++                    {
++                        <li><span dir="auto">@name</span></li>
++                    }
++                </ul>
++            }
++        </div>
++
++        <div class="card">
++            <p class="hint">@L["Shared_LeaveMatchHint"]</p>
++            <div class="actions">
++                @if (_confirmLeave)
++                {
++                    <button type="button" class="button button--small" disabled="@_busy" @onclick="LeaveAsync">
++                        @L["Shared_LeaveMatchConfirm"]
++                    </button>
++                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                            @onclick="() => _confirmLeave = false">@L["Match_Cancel"]</button>
++                }
++                else
++                {
++                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                            @onclick="() => _confirmLeave = true">@L["Shared_LeaveMatch"]</button>
++                }
++            </div>
++            @if (_leaveError is { } leaveError)
++            {
++                <p class="field__error" role="alert">@L[ProblemKey(leaveError)]</p>
++            }
++        </div>
++    }
++</section>
++
++@code {
++    private SharedResult<SharedMatchView>? _view;
++    private InvitationProblem? _problem;
++    private InvitationProblem? _leaveError;
++    private bool _confirmLeave;
++    private bool _busy;
++
++    [Parameter] public Guid InvitationId { get; set; }
++
++    protected override async Task OnParametersSetAsync()
++    {
++        _view = null;
++        _problem = null;
++        var result = await Shared.MatchAsync(InvitationId);
++        if (result.Succeeded)
++        {
++            _view = result;
++        }
++        else
++        {
++            _problem = result.Problem;
++        }
++    }
++
++    private async Task LeaveAsync()
++    {
++        _busy = true;
++        _leaveError = null;
++        try
++        {
++            var result = await Shared.LeaveAsync(InvitationId);
++            if (result.Succeeded || result.Problem == InvitationProblem.NotFound)
++            {
++                Navigation.NavigateTo("adhesions");
++            }
++            else
++            {
++                _leaveError = result.Problem;
++                _confirmLeave = false;
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    private string Date(DateTimeOffset value) =>
++        MatchLabels.LongDate(MatchSchedule.ToLocal(value, Clock.LocalTimeZone));
++
++    private static string ProblemKey(InvitationProblem problem) => InvitePanel.ProblemKey(problem);
++}
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index b85722a..5102c1c 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -806,7 +806,6 @@
+   <data name="Join_Joined" xml:space="preserve"><value>لقد انضممت إلى: {0}</value></data>
+   <data name="Join_AlreadyMember" xml:space="preserve"><value>كنت موجودًا بالفعل في: {0}</value></data>
+   <data name="Join_YourRole" xml:space="preserve"><value>دورك: {0}</value></data>
+-  <data name="Join_NoSharedDataYet" xml:space="preserve"><value>مشاركة المباريات مع الأعضاء ستأتي لاحقًا: حاليًا يعرف المنظّم أنك انضممت.</value></data>
+   <data name="Memberships_Title" xml:space="preserve"><value>عضوياتي</value></data>
+   <data name="Memberships_MoreHint" xml:space="preserve"><value>الفرق والمباريات التي انضممت إليها برابط.</value></data>
+   <data name="Memberships_Open" xml:space="preserve"><value>عرض عضوياتي</value></data>
+@@ -822,7 +821,7 @@
+   <data name="TeamShare_Publish" xml:space="preserve"><value>نشر الفريق</value></data>
+   <data name="TeamShare_Update" xml:space="preserve"><value>تحديث النسخة</value></data>
+   <data name="TeamShare_Stop" xml:space="preserve"><value>إيقاف المشاركة</value></data>
+-  <data name="TeamShare_Done" xml:space="preserve"><value>تم نشر الفريق.</value></data>
++  <data name="TeamShare_Done" xml:space="preserve"><value>تم نشر النسخة.</value></data>
+   <data name="Shared_ReadOnly" xml:space="preserve"><value>ترى الفريق كما نشره المنظّم: لا يمكنك تعديله.</value></data>
+   <data name="Shared_PublishedAt" xml:space="preserve"><value>نسخة بتاريخ {0}.</value></data>
+   <data name="Shared_Offline" xml:space="preserve"><value>لا يوجد اتصال: هذه آخر نسخة وصلت.</value></data>
+@@ -832,6 +831,18 @@
+   <data name="Shared_Leave" xml:space="preserve"><value>مغادرة الفريق</value></data>
+   <data name="Shared_LeaveConfirm" xml:space="preserve"><value>نعم، مغادرة الفريق</value></data>
+   <data name="Shared_LeaveHint" xml:space="preserve"><value>يمكنك المغادرة في أي وقت. للعودة ستحتاج إلى رابط دعوة.</value></data>
++  <data name="MatchShare_Title" xml:space="preserve"><value>مشاركة المباراة</value></data>
++  <data name="MatchShare_Hint" xml:space="preserve"><value>يرى المدعوون نسخة للقراءة فقط: التاريخ والمكان والصيغة والحالة والأماكن المتبقية وأسماء اللاعبين المسجلين، دون ملاحظات أو مستويات. لا تتغير إلا عندما تحدّثها.</value></data>
++  <data name="MatchShare_NotPublished" xml:space="preserve"><value>لم تُنشر المباراة بعد: لا يرى المدعوون شيئًا.</value></data>
++  <data name="MatchShare_Publish" xml:space="preserve"><value>نشر المباراة</value></data>
++  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>ترى المباراة كما نشرها المنظّم: لا يمكنك تعديلها. ستأتي ردود «سآتي» لاحقًا؛ حاليًا هؤلاء هم اللاعبون الذين سجّلهم المنظّم.</value></data>
++  <data name="Shared_Registered" xml:space="preserve"><value>اللاعبون المسجلون</value></data>
++  <data name="Shared_NoPlayers" xml:space="preserve"><value>لا يوجد لاعب مسجل بعد.</value></data>
++  <data name="Shared_PlacesLeft" xml:space="preserve"><value>{0} (من {1} متوقعين)</value></data>
++  <data name="Shared_LeaveMatch" xml:space="preserve"><value>مغادرة المباراة</value></data>
++  <data name="Shared_LeaveMatchConfirm" xml:space="preserve"><value>نعم، مغادرة المباراة</value></data>
++  <data name="Shared_LeaveMatchHint" xml:space="preserve"><value>يمكنك المغادرة في أي وقت. للعودة ستحتاج إلى رابط دعوة.</value></data>
++  <data name="Join_SeeMatch" xml:space="preserve"><value>ستجد التاريخ والمكان واللاعبين المسجلين في «انضماماتي».</value></data>
+   <data name="Join_SeeTeam" xml:space="preserve"><value>ستجد الفريق وتشكيلته ومبارياته القادمة في «انضماماتي».</value></data>
+   <data name="Invite_Problem_NotPublished" xml:space="preserve"><value>لم ينشر المنظّم الفريق بعد.</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index a82ef3a..40d7c0b 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -806,7 +806,6 @@
+   <data name="Join_Joined" xml:space="preserve"><value>You joined: {0}</value></data>
+   <data name="Join_AlreadyMember" xml:space="preserve"><value>You were already in: {0}</value></data>
+   <data name="Join_YourRole" xml:space="preserve"><value>Your role: {0}</value></data>
+-  <data name="Join_NoSharedDataYet" xml:space="preserve"><value>Sharing matches with members comes later: for now, the organizer knows you joined.</value></data>
+   <data name="Memberships_Title" xml:space="preserve"><value>My memberships</value></data>
+   <data name="Memberships_MoreHint" xml:space="preserve"><value>The teams and matches you joined by a link.</value></data>
+   <data name="Memberships_Open" xml:space="preserve"><value>See my memberships</value></data>
+@@ -822,7 +821,7 @@
+   <data name="TeamShare_Publish" xml:space="preserve"><value>Publish the team</value></data>
+   <data name="TeamShare_Update" xml:space="preserve"><value>Update the copy</value></data>
+   <data name="TeamShare_Stop" xml:space="preserve"><value>Stop sharing</value></data>
+-  <data name="TeamShare_Done" xml:space="preserve"><value>Team published.</value></data>
++  <data name="TeamShare_Done" xml:space="preserve"><value>Copy published.</value></data>
+   <data name="Shared_ReadOnly" xml:space="preserve"><value>You see the team as the organizer published it: you cannot edit it.</value></data>
+   <data name="Shared_PublishedAt" xml:space="preserve"><value>Copy from {0}.</value></data>
+   <data name="Shared_Offline" xml:space="preserve"><value>No connection: this is the last copy received.</value></data>
+@@ -832,6 +831,18 @@
+   <data name="Shared_Leave" xml:space="preserve"><value>Leave the team</value></data>
+   <data name="Shared_LeaveConfirm" xml:space="preserve"><value>Yes, leave the team</value></data>
+   <data name="Shared_LeaveHint" xml:space="preserve"><value>You can leave at any time. To come back you will need an invitation link.</value></data>
++  <data name="MatchShare_Title" xml:space="preserve"><value>Sharing the match</value></data>
++  <data name="MatchShare_Hint" xml:space="preserve"><value>Guests see a read-only copy: date, place, format, status, places left and the names of registered players, with no notes or levels. It only changes when you update it.</value></data>
++  <data name="MatchShare_NotPublished" xml:space="preserve"><value>The match is not published yet: guests see nothing.</value></data>
++  <data name="MatchShare_Publish" xml:space="preserve"><value>Publish the match</value></data>
++  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>You see the match as the organizer published it: you cannot edit it. “I'm coming” answers will come later; for now these are the players registered by the organizer.</value></data>
++  <data name="Shared_Registered" xml:space="preserve"><value>Registered players</value></data>
++  <data name="Shared_NoPlayers" xml:space="preserve"><value>No registered player yet.</value></data>
++  <data name="Shared_PlacesLeft" xml:space="preserve"><value>{0} (of {1} expected)</value></data>
++  <data name="Shared_LeaveMatch" xml:space="preserve"><value>Leave the match</value></data>
++  <data name="Shared_LeaveMatchConfirm" xml:space="preserve"><value>Yes, leave the match</value></data>
++  <data name="Shared_LeaveMatchHint" xml:space="preserve"><value>You can leave at any time. To come back you will need an invitation link.</value></data>
++  <data name="Join_SeeMatch" xml:space="preserve"><value>Find the date, the place and the registered players in “My memberships”.</value></data>
+   <data name="Join_SeeTeam" xml:space="preserve"><value>Find the team, its squad and its upcoming matches in “My memberships”.</value></data>
+   <data name="Invite_Problem_NotPublished" xml:space="preserve"><value>The organizer has not published the team yet.</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index ca027cd..9ceff7f 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -826,7 +826,6 @@
+   <data name="Join_Joined" xml:space="preserve"><value>Tu as rejoint : {0}</value></data>
+   <data name="Join_AlreadyMember" xml:space="preserve"><value>Tu étais déjà dans : {0}</value></data>
+   <data name="Join_YourRole" xml:space="preserve"><value>Ton rôle : {0}</value></data>
+-  <data name="Join_NoSharedDataYet" xml:space="preserve"><value>Le partage des matchs avec les membres arrive plus tard : pour l'instant, l'organisateur sait que tu as rejoint.</value></data>
+   <data name="Memberships_Title" xml:space="preserve"><value>Mes adhésions</value></data>
+   <data name="Memberships_MoreHint" xml:space="preserve"><value>Les équipes et les matchs que tu as rejoints par un lien.</value></data>
+   <data name="Memberships_Open" xml:space="preserve"><value>Voir mes adhésions</value></data>
+@@ -842,7 +841,7 @@
+   <data name="TeamShare_Publish" xml:space="preserve"><value>Publier l'équipe</value></data>
+   <data name="TeamShare_Update" xml:space="preserve"><value>Mettre à jour la copie</value></data>
+   <data name="TeamShare_Stop" xml:space="preserve"><value>Arrêter de partager</value></data>
+-  <data name="TeamShare_Done" xml:space="preserve"><value>Équipe publiée.</value></data>
++  <data name="TeamShare_Done" xml:space="preserve"><value>Copie publiée.</value></data>
+   <data name="Shared_ReadOnly" xml:space="preserve"><value>Tu vois l'équipe telle que l'organisateur l'a publiée : tu ne peux pas la modifier.</value></data>
+   <data name="Shared_PublishedAt" xml:space="preserve"><value>Copie du {0}.</value></data>
+   <data name="Shared_Offline" xml:space="preserve"><value>Pas de réseau : c'est la dernière copie reçue.</value></data>
+@@ -852,6 +851,18 @@
+   <data name="Shared_Leave" xml:space="preserve"><value>Quitter l'équipe</value></data>
+   <data name="Shared_LeaveConfirm" xml:space="preserve"><value>Oui, quitter l'équipe</value></data>
+   <data name="Shared_LeaveHint" xml:space="preserve"><value>Tu peux te retirer quand tu veux. Pour revenir, il faudra un lien d'invitation.</value></data>
++  <data name="MatchShare_Title" xml:space="preserve"><value>Partage du match</value></data>
++  <data name="MatchShare_Hint" xml:space="preserve"><value>Les invités voient une copie en lecture seule : date, lieu, format, statut, places restantes et noms des joueurs inscrits, sans notes ni niveaux. Elle ne change que lorsque tu la mets à jour.</value></data>
++  <data name="MatchShare_NotPublished" xml:space="preserve"><value>Le match n'est pas encore publié : les invités ne voient rien.</value></data>
++  <data name="MatchShare_Publish" xml:space="preserve"><value>Publier le match</value></data>
++  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>Tu vois le match tel que l'organisateur l'a publié : tu ne peux pas le modifier. Les réponses « Je viens » arriveront plus tard ; pour l'instant, ce sont les joueurs inscrits par l'organisateur.</value></data>
++  <data name="Shared_Registered" xml:space="preserve"><value>Joueurs inscrits</value></data>
++  <data name="Shared_NoPlayers" xml:space="preserve"><value>Aucun joueur inscrit pour l'instant.</value></data>
++  <data name="Shared_PlacesLeft" xml:space="preserve"><value>{0} (sur {1} attendus)</value></data>
++  <data name="Shared_LeaveMatch" xml:space="preserve"><value>Quitter le match</value></data>
++  <data name="Shared_LeaveMatchConfirm" xml:space="preserve"><value>Oui, quitter le match</value></data>
++  <data name="Shared_LeaveMatchHint" xml:space="preserve"><value>Tu peux te retirer quand tu veux. Pour revenir, il faudra un lien d'invitation.</value></data>
++  <data name="Join_SeeMatch" xml:space="preserve"><value>Retrouve la date, le lieu et les joueurs inscrits dans « Mes adhésions ».</value></data>
+   <data name="Join_SeeTeam" xml:space="preserve"><value>Retrouve l'équipe, son effectif et ses matchs à venir dans « Mes adhésions ».</value></data>
+   <data name="Invite_Problem_NotPublished" xml:space="preserve"><value>L'organisateur n'a pas encore publié l'équipe.</value></data>
+ </root>
+diff --git a/tests/AlFariq.Api.Tests/SharedMatchServiceTests.cs b/tests/AlFariq.Api.Tests/SharedMatchServiceTests.cs
+new file mode 100644
+index 0000000..900b931
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/SharedMatchServiceTests.cs
+@@ -0,0 +1,151 @@
++using AlFariq.Domain;
++using AutoFixture;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>US-068 : le match publié par l'organisateur, lu par ses invités, côté serveur.</summary>
++public class SharedMatchServiceTests
++{
++    private const string LinkBase = "https://api.example.test";
++
++    private static readonly DateTimeOffset Start = new(2026, 12, 19, 10, 0, 0, TimeSpan.Zero);
++
++    private readonly Fixture _fixture = new();
++    private readonly InMemoryInvitationStore _store = new();
++    private readonly InvitationService _service;
++    private readonly Guid _organizer = Guid.NewGuid();
++    private readonly Guid _matchId = Guid.NewGuid();
++
++    public SharedMatchServiceTests() => _service = new InvitationService(_store, new FixedClock(Start));
++
++    private static MatchSnapshot Match(string place = "Stade Nord") => new(
++        Start.AddDays(3), 60, SportCatalog.FootballCode, 5, false, place, MatchStatus.Planned, ["Karim", "Sami"]);
++
++    private async Task<Guid> JoinAsync(Guid user, InvitationTarget target = InvitationTarget.Match)
++    {
++        var created = await _service.CreateAsync(
++            _organizer,
++            new CreateInvitationRequest(target, _matchId, "Match", target == InvitationTarget.Match ? Start : null, null, 5, 7),
++            LinkBase,
++            CancellationToken.None);
++        var accepted = await _service.AcceptAsync(
++            user,
++            new AcceptInvitationRequest(created.Link[(created.Link.LastIndexOf('/') + 1)..], "Sami"),
++            CancellationToken.None);
++        return accepted.Joined.InvitationId;
++    }
++
++    [Fact]
++    public async Task A_guest_reads_the_match_the_organizer_published()
++    {
++        // Arrange
++        var guest = _fixture.Create<Guid>();
++        var invitation = await JoinAsync(guest);
++        await _service.PublishMatchAsync(_organizer, _matchId, Match(), CancellationToken.None);
++
++        // Act
++        var shared = await _service.SharedMatchAsync(guest, invitation, CancellationToken.None);
++
++        // Assert
++        shared.InvitationId.Should().Be(invitation);
++        shared.PublishedAt.Should().Be(Start);
++        shared.Match.Location.Should().Be("Stade Nord");
++        shared.Match.Players.Should().Equal("Karim", "Sami");
++        shared.Match.PlacesLeft.Should().Be(8);
++    }
++
++    [Fact]
++    public async Task Publishing_again_replaces_the_copy()
++    {
++        // Arrange
++        var guest = _fixture.Create<Guid>();
++        var invitation = await JoinAsync(guest);
++        await _service.PublishMatchAsync(_organizer, _matchId, Match("Avant"), CancellationToken.None);
++
++        // Act
++        await _service.PublishMatchAsync(_organizer, _matchId, Match("Après"), CancellationToken.None);
++
++        // Assert
++        (await _service.SharedMatchAsync(guest, invitation, CancellationToken.None)).Match.Location.Should().Be("Après");
++    }
++
++    [Fact]
++    public async Task Nothing_is_readable_before_the_organizer_publishes()
++    {
++        // Arrange
++        var guest = _fixture.Create<Guid>();
++        var invitation = await JoinAsync(guest);
++
++        // Act
++        var read = () => _service.SharedMatchAsync(guest, invitation, CancellationToken.None);
++
++        // Assert
++        (await read.Should().ThrowAsync<InvitationRequestException>()).Which.Code.Should().Be("not_published");
++    }
++
++    [Fact]
++    public async Task A_stranger_reads_nothing()
++    {
++        // Arrange
++        var invitation = await JoinAsync(_fixture.Create<Guid>());
++        await _service.PublishMatchAsync(_organizer, _matchId, Match(), CancellationToken.None);
++
++        // Act
++        var read = () => _service.SharedMatchAsync(_fixture.Create<Guid>(), invitation, CancellationToken.None);
++
++        // Assert
++        (await read.Should().ThrowAsync<InvitationRequestException>()).Which.Code.Should().Be("not_found");
++    }
++
++    [Fact]
++    public async Task A_team_membership_is_not_readable_as_a_match_and_the_other_way_round()
++    {
++        // Arrange
++        var member = _fixture.Create<Guid>();
++        var teamInvitation = await JoinAsync(member, InvitationTarget.Team);
++        await _service.PublishMatchAsync(_organizer, _matchId, Match(), CancellationToken.None);
++
++        // Act
++        var asMatch = () => _service.SharedMatchAsync(member, teamInvitation, CancellationToken.None);
++
++        // Assert
++        (await asMatch.Should().ThrowAsync<InvitationRequestException>()).Which.Code.Should().Be("not_found");
++    }
++
++    [Fact]
++    public async Task Stopping_the_sharing_hides_the_match()
++    {
++        // Arrange
++        var guest = _fixture.Create<Guid>();
++        var invitation = await JoinAsync(guest);
++        await _service.PublishMatchAsync(_organizer, _matchId, Match(), CancellationToken.None);
++
++        // Act
++        var stopped = await _service.StopSharingMatchAsync(_organizer, _matchId, CancellationToken.None);
++        var read = () => _service.SharedMatchAsync(guest, invitation, CancellationToken.None);
++
++        // Assert
++        stopped.Should().BeTrue();
++        (await read.Should().ThrowAsync<InvitationRequestException>()).Which.Code.Should().Be("not_published");
++        (await _service.ListAsync(_organizer, InvitationTarget.Match, _matchId, CancellationToken.None))
++            .SharedAt.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task An_invalid_match_is_refused()
++    {
++        // Arrange
++        var invalid = Match() with { PlayersPerSide = 0 };
++
++        // Act
++        var publish = () => _service.PublishMatchAsync(_organizer, _matchId, invalid, CancellationToken.None);
++
++        // Assert
++        (await publish.Should().ThrowAsync<InvitationRequestException>()).Which.Code.Should().Be("invalid");
++    }
++
++    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
++    {
++        public override DateTimeOffset GetUtcNow() => now;
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/SharedMatchViewTests.cs b/tests/AlFariq.Client.Core.Tests/SharedMatchViewTests.cs
+new file mode 100644
+index 0000000..880f1fc
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/SharedMatchViewTests.cs
+@@ -0,0 +1,173 @@
++using System.Net;
++using System.Text.Json;
++using AlFariq.Application;
++using AlFariq.Application.Invitations;
++using AlFariq.Client.Core.Invitations;
++using AlFariq.Client.Core.Sync;
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>US-068 : voir le match auquel on est invité, avec une copie gardée pour le hors ligne.</summary>
++public sealed class SharedMatchViewTests
++{
++    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
++    private static readonly DateTimeOffset Now = new(2026, 12, 19, 10, 0, 0, TimeSpan.Zero);
++
++    private readonly Fixture _fixture = new();
++    private readonly StubHttpHandler _server = new();
++    private readonly FakeAccount _account = new();
++    private readonly InMemoryDocumentStore _store = new();
++
++    private InvitationClient Client() =>
++        new(new HttpClient(_server), new SyncOptions { ApiUrl = "https://api.example.test" }, _account);
++
++    private SharedViewService Service() => new(Client(), _store, _account);
++
++    private static MatchSnapshot Match(string place = "Stade Nord") => new(
++        Now.AddDays(3), 60, SportCatalog.FootballCode, 5, false, place, MatchStatus.Planned, ["Karim", "Sami"]);
++
++    private void ServerReturnsMatch(Guid id, string place = "Stade Nord") =>
++        _server.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.OK, JsonSerializer.Serialize(new SharedMatchView(id, Match(place), Now), Web));
++
++    [Fact]
++    public async Task The_match_is_read_from_the_server_with_the_session_token()
++    {
++        // Arrange
++        var id = _fixture.Create<Guid>();
++        ServerReturnsMatch(id);
++
++        // Act
++        var result = await Service().MatchAsync(id);
++
++        // Assert
++        result.Succeeded.Should().BeTrue();
++        result.FromCache.Should().BeFalse();
++        result.Value!.Match.Players.Should().Equal("Karim", "Sami");
++        result.Value.Match.Status.Should().Be(MatchStatus.Planned);
++        var sent = _server.Requests.Should().ContainSingle().Subject;
++        sent.Uri.AbsoluteUri.Should().Be($"https://api.example.test/invitations/joined/{id}/match");
++        sent.Bearer.Should().Be("token");
++    }
++
++    [Fact]
++    public async Task Without_network_the_last_copy_is_shown_and_marked_as_such()
++    {
++        // Arrange
++        var id = _fixture.Create<Guid>();
++        ServerReturnsMatch(id, "Copie");
++        await Service().MatchAsync(id);
++        _server.Fail();
++
++        // Act
++        var result = await Service().MatchAsync(id);
++
++        // Assert
++        result.FromCache.Should().BeTrue();
++        result.Value!.Match.Location.Should().Be("Copie");
++    }
++
++    [Fact]
++    public async Task When_the_server_says_I_am_no_longer_a_guest_the_copy_is_forgotten()
++    {
++        // Arrange
++        var id = _fixture.Create<Guid>();
++        ServerReturnsMatch(id);
++        await Service().MatchAsync(id);
++        _server.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.NotFound, JsonSerializer.Serialize(new Dictionary<string, object?> { ["code"] = "not_found" }));
++
++        // Act
++        var gone = await Service().MatchAsync(id);
++        _server.Fail();
++        var offline = await Service().MatchAsync(id);
++
++        // Assert
++        gone.Problem.Should().Be(InvitationProblem.NotFound);
++        offline.Succeeded.Should().BeFalse();
++    }
++
++    [Fact]
++    public async Task Leaving_forgets_the_match_copy_too()
++    {
++        // Arrange
++        var id = _fixture.Create<Guid>();
++        ServerReturnsMatch(id);
++        await Service().MatchAsync(id);
++        _server.Respond = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
++
++        // Act
++        var left = await Service().LeaveAsync(id);
++        _server.Fail();
++        var offline = await Service().MatchAsync(id);
++
++        // Assert
++        left.Succeeded.Should().BeTrue();
++        offline.Succeeded.Should().BeFalse();
++    }
++
++    [Fact]
++    public async Task Publishing_the_match_puts_the_snapshot_to_the_server()
++    {
++        // Arrange
++        var matchId = _fixture.Create<Guid>();
++        _server.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.OK, JsonSerializer.Serialize(new SnapshotPublished(Now), Web));
++
++        // Act
++        var result = await Client().PublishMatchAsync(matchId, Match());
++
++        // Assert
++        result.Value!.PublishedAt.Should().Be(Now);
++        var sent = _server.Requests.Should().ContainSingle().Subject;
++        sent.Method.Should().Be(HttpMethod.Put);
++        sent.Uri.AbsoluteUri.Should().Be($"https://api.example.test/invitations/shared/match/{matchId}");
++        sent.Body.Should().Contain("\"location\":\"Stade Nord\"").And.Contain("\"status\":\"Planned\"");
++    }
++
++    [Fact]
++    public async Task Stopping_the_sharing_deletes_the_match_copy_on_the_server()
++    {
++        // Arrange
++        var matchId = _fixture.Create<Guid>();
++        _server.Respond = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
++
++        // Act
++        var result = await Client().StopSharingMatchAsync(matchId);
++
++        // Assert
++        result.Succeeded.Should().BeTrue();
++        _server.Requests.Single().Method.Should().Be(HttpMethod.Delete);
++        _server.Requests.Single().Uri.AbsoluteUri.Should().Be($"https://api.example.test/invitations/shared/match/{matchId}");
++    }
++
++    [Fact]
++    public void The_match_copy_carries_the_registered_names_sorted_and_nothing_private()
++    {
++        // Arrange
++        var match = new Match
++        {
++            StartsAt = Now.AddDays(1), PlayersPerSide = 5, Location = " Stade ", Notes = "secret", Status = MatchStatus.Planned,
++        };
++        TeamLineup Team(TeamSide side, params Player[] players) => new(
++            side, null, "blue", players, null, new Dictionary<int, Player>(), new Dictionary<Guid, string>());
++        var lineup = new MatchLineup(
++            match,
++            Team(TeamSide.A, new Player { Name = "sami" }),
++            Team(TeamSide.B, new Player { Name = "Amine", Level = 5 }),
++            [new Player { Name = "Karim" }]);
++
++        // Act
++        var snapshot = TeamSnapshotBuilder.Build(lineup);
++
++        // Assert
++        snapshot.Players.Should().Equal("Amine", "Karim", "sami");
++        snapshot.Location.Should().Be("Stade");
++        snapshot.Expected.Should().Be(10);
++        JsonSerializer.Serialize(snapshot, Web).Should().NotContain("secret").And.NotContain("level");
++        SharedMatchRules.Validate(snapshot).Should().BeNull();
++    }
++}
+diff --git a/tests/AlFariq.Domain.Tests/SharedMatchRulesTests.cs b/tests/AlFariq.Domain.Tests/SharedMatchRulesTests.cs
+new file mode 100644
+index 0000000..357f714
+--- /dev/null
++++ b/tests/AlFariq.Domain.Tests/SharedMatchRulesTests.cs
+@@ -0,0 +1,109 @@
++namespace AlFariq.Domain.Tests;
++
++/// <summary>US-068 : ce que la copie d'un match doit respecter pour être publiée.</summary>
++public class SharedMatchRulesTests
++{
++    private static readonly DateTimeOffset Now = new(2026, 12, 19, 10, 0, 0, TimeSpan.Zero);
++
++    private static MatchSnapshot Valid() => new(
++        Now.AddDays(2), 60, SportCatalog.FootballCode, 5, false, "Stade Nord", MatchStatus.Planned, ["Karim", "Sami"]);
++
++    private static readonly MatchSnapshot[] InvalidMatches =
++    [
++        Valid() with { SportCode = "curling" },
++        Valid() with { PlayersPerSide = 0 },
++        Valid() with { PlayersPerSide = Match.MaxPlayersPerSide + 1 },
++        Valid() with { DurationMinutes = 1 },
++        Valid() with { DurationMinutes = Match.MaxDurationMinutes + 1 },
++        Valid() with { Status = (MatchStatus)42 },
++        Valid() with { Location = new string('x', Match.MaxLocationLength + 1) },
++        Valid() with { Players = [" "] },
++        Valid() with { Players = [new string('a', Player.MaxNameLength + 1)] },
++        Valid() with { Players = Enumerable.Range(0, SharedMatchRules.MaxPlayers + 1).Select(i => $"J{i}").ToList() },
++    ];
++
++    [Fact]
++    public void A_complete_match_is_valid()
++    {
++        // Arrange
++        var snapshot = Valid();
++
++        // Act
++        var problem = SharedMatchRules.Validate(snapshot);
++
++        // Assert
++        problem.Should().BeNull();
++    }
++
++    [Fact]
++    public void A_missing_match_is_refused()
++    {
++        // Arrange
++        MatchSnapshot? snapshot = null;
++
++        // Act
++        var problem = SharedMatchRules.Validate(snapshot);
++
++        // Assert
++        problem.Should().NotBeNull();
++    }
++
++    [Theory]
++    [InlineData(0)]
++    [InlineData(1)]
++    [InlineData(2)]
++    [InlineData(3)]
++    [InlineData(4)]
++    [InlineData(5)]
++    [InlineData(6)]
++    [InlineData(7)]
++    [InlineData(8)]
++    [InlineData(9)]
++    public void An_invalid_match_is_refused(int index)
++    {
++        // Arrange
++        var snapshot = InvalidMatches[index];
++
++        // Act
++        var problem = SharedMatchRules.Validate(snapshot);
++
++        // Assert
++        problem.Should().NotBeNull();
++    }
++
++    [Theory]
++    [InlineData(false, 5, 3, 7)]
++    [InlineData(true, 5, 3, 2)]
++    [InlineData(false, 5, 12, 0)]
++    public void Places_left_never_go_below_zero(bool singleTeam, int perSide, int registered, int expectedLeft)
++    {
++        // Arrange
++        var snapshot = Valid() with
++        {
++            SingleTeam = singleTeam,
++            PlayersPerSide = perSide,
++            Players = Enumerable.Range(0, registered).Select(i => $"J{i}").ToList(),
++        };
++
++        // Act
++        var left = snapshot.PlacesLeft;
++
++        // Assert
++        left.Should().Be(expectedLeft);
++        snapshot.Expected.Should().Be((singleTeam ? 1 : 2) * perSide);
++    }
++
++    [Fact]
++    public void Cleaning_trims_the_place_and_the_names()
++    {
++        // Arrange
++        var snapshot = Valid() with { Location = "  ", Players = [" Sami "] };
++
++        // Act
++        var clean = SharedMatchRules.Clean(snapshot);
++
++        // Assert
++        clean.Location.Should().BeNull();
++        clean.Players.Should().Equal("Sami");
++    }
++}

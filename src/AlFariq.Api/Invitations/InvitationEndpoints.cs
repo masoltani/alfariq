@@ -29,6 +29,15 @@ public static class InvitationEndpoints
         endpoints.MapDelete("/invitations/shared/team/{teamId:guid}", StopSharingTeamAsync)
             .RequireAuthorization()
             .RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapPut("/invitations/shared/match/{matchId:guid}", PublishMatchAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapDelete("/invitations/shared/match/{matchId:guid}", StopSharingMatchAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapGet("/invitations/joined/{invitationId:guid}/match", SharedMatchAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
         endpoints.MapGet("/invitations/joined/{invitationId:guid}/team", SharedTeamAsync)
             .RequireAuthorization()
             .RequireRateLimiting(RateLimitPolicy);
@@ -88,6 +97,27 @@ public static class InvitationEndpoints
             var team = await service.SharedTeamAsync(userId, invitationId, cancellationToken);
             http.Response.Headers.CacheControl = "no-store";
             return Results.Ok(team);
+        });
+
+    private static async Task<IResult> PublishMatchAsync(
+        Guid matchId, MatchSnapshot snapshot, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            Results.Ok(await service.PublishMatchAsync(userId, matchId, snapshot, cancellationToken)));
+
+    private static async Task<IResult> StopSharingMatchAsync(
+        Guid matchId, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            await service.StopSharingMatchAsync(userId, matchId, cancellationToken)
+                ? Results.NoContent()
+                : Problem(404, "not_found", "Ce match n'est pas partagé."));
+
+    private static async Task<IResult> SharedMatchAsync(
+        Guid invitationId, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+        {
+            var match = await service.SharedMatchAsync(userId, invitationId, cancellationToken);
+            http.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(match);
         });
 
     private static async Task<IResult> LeaveAsync(

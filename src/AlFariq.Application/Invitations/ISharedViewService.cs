@@ -25,6 +25,9 @@ public interface ISharedViewService
     /// <summary>L'équipe que j'ai rejointe ; le dernier instantané reçu si le serveur ne répond pas.</summary>
     Task<SharedResult<SharedTeam>> TeamAsync(Guid invitationId, CancellationToken cancellationToken = default);
 
+    /// <summary>Le match auquel j'ai été invité ; la dernière copie reçue si le serveur ne répond pas.</summary>
+    Task<SharedResult<SharedMatchView>> MatchAsync(Guid invitationId, CancellationToken cancellationToken = default);
+
     /// <summary>Je me retire ; ce qui était gardé sur l'appareil pour cette adhésion est effacé.</summary>
     Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default);
 }

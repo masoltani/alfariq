@@ -42,6 +42,33 @@ public static class TeamSnapshotBuilder
             matches);
     }
 
+    /// <summary>
+    /// La copie d'un match pour ses invités (US-068) : date, lieu, format, statut et noms des joueurs inscrits. Rien de
+    /// privé n'y entre.
+    /// </summary>
+    public static MatchSnapshot Build(MatchLineup lineup)
+    {
+        ArgumentNullException.ThrowIfNull(lineup);
+
+        var match = lineup.Match;
+        var names = lineup.TeamA.Players
+            .Concat(lineup.TeamB.Players)
+            .Concat(lineup.Unassigned)
+            .Select(player => Shorten(player.Name, Player.MaxNameLength))
+            .Order(StringComparer.CurrentCultureIgnoreCase)
+            .Take(SharedMatchRules.MaxPlayers)
+            .ToList();
+        return new MatchSnapshot(
+            match.StartsAt,
+            match.DurationMinutes,
+            match.SportCode,
+            match.PlayersPerSide,
+            match.IsSingleTeam,
+            string.IsNullOrWhiteSpace(match.Location) ? null : Shorten(match.Location, Match.MaxLocationLength),
+            match.Status,
+            names);
+    }
+
     private static string Shorten(string text, int max)
     {
         var trimmed = text.Trim();

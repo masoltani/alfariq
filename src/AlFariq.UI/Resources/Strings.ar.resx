@@ -806,7 +806,6 @@
   <data name="Join_Joined" xml:space="preserve"><value>لقد انضممت إلى: {0}</value></data>
   <data name="Join_AlreadyMember" xml:space="preserve"><value>كنت موجودًا بالفعل في: {0}</value></data>
   <data name="Join_YourRole" xml:space="preserve"><value>دورك: {0}</value></data>
-  <data name="Join_NoSharedDataYet" xml:space="preserve"><value>مشاركة المباريات مع الأعضاء ستأتي لاحقًا: حاليًا يعرف المنظّم أنك انضممت.</value></data>
   <data name="Memberships_Title" xml:space="preserve"><value>عضوياتي</value></data>
   <data name="Memberships_MoreHint" xml:space="preserve"><value>الفرق والمباريات التي انضممت إليها برابط.</value></data>
   <data name="Memberships_Open" xml:space="preserve"><value>عرض عضوياتي</value></data>
@@ -822,7 +821,7 @@
   <data name="TeamShare_Publish" xml:space="preserve"><value>نشر الفريق</value></data>
   <data name="TeamShare_Update" xml:space="preserve"><value>تحديث النسخة</value></data>
   <data name="TeamShare_Stop" xml:space="preserve"><value>إيقاف المشاركة</value></data>
-  <data name="TeamShare_Done" xml:space="preserve"><value>تم نشر الفريق.</value></data>
+  <data name="TeamShare_Done" xml:space="preserve"><value>تم نشر النسخة.</value></data>
   <data name="Shared_ReadOnly" xml:space="preserve"><value>ترى الفريق كما نشره المنظّم: لا يمكنك تعديله.</value></data>
   <data name="Shared_PublishedAt" xml:space="preserve"><value>نسخة بتاريخ {0}.</value></data>
   <data name="Shared_Offline" xml:space="preserve"><value>لا يوجد اتصال: هذه آخر نسخة وصلت.</value></data>
@@ -832,6 +831,18 @@
   <data name="Shared_Leave" xml:space="preserve"><value>مغادرة الفريق</value></data>
   <data name="Shared_LeaveConfirm" xml:space="preserve"><value>نعم، مغادرة الفريق</value></data>
   <data name="Shared_LeaveHint" xml:space="preserve"><value>يمكنك المغادرة في أي وقت. للعودة ستحتاج إلى رابط دعوة.</value></data>
+  <data name="MatchShare_Title" xml:space="preserve"><value>مشاركة المباراة</value></data>
+  <data name="MatchShare_Hint" xml:space="preserve"><value>يرى المدعوون نسخة للقراءة فقط: التاريخ والمكان والصيغة والحالة والأماكن المتبقية وأسماء اللاعبين المسجلين، دون ملاحظات أو مستويات. لا تتغير إلا عندما تحدّثها.</value></data>
+  <data name="MatchShare_NotPublished" xml:space="preserve"><value>لم تُنشر المباراة بعد: لا يرى المدعوون شيئًا.</value></data>
+  <data name="MatchShare_Publish" xml:space="preserve"><value>نشر المباراة</value></data>
+  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>ترى المباراة كما نشرها المنظّم: لا يمكنك تعديلها. ستأتي ردود «سآتي» لاحقًا؛ حاليًا هؤلاء هم اللاعبون الذين سجّلهم المنظّم.</value></data>
+  <data name="Shared_Registered" xml:space="preserve"><value>اللاعبون المسجلون</value></data>
+  <data name="Shared_NoPlayers" xml:space="preserve"><value>لا يوجد لاعب مسجل بعد.</value></data>
+  <data name="Shared_PlacesLeft" xml:space="preserve"><value>{0} (من {1} متوقعين)</value></data>
+  <data name="Shared_LeaveMatch" xml:space="preserve"><value>مغادرة المباراة</value></data>
+  <data name="Shared_LeaveMatchConfirm" xml:space="preserve"><value>نعم، مغادرة المباراة</value></data>
+  <data name="Shared_LeaveMatchHint" xml:space="preserve"><value>يمكنك المغادرة في أي وقت. للعودة ستحتاج إلى رابط دعوة.</value></data>
+  <data name="Join_SeeMatch" xml:space="preserve"><value>ستجد التاريخ والمكان واللاعبين المسجلين في «انضماماتي».</value></data>
   <data name="Join_SeeTeam" xml:space="preserve"><value>ستجد الفريق وتشكيلته ومبارياته القادمة في «انضماماتي».</value></data>
   <data name="Invite_Problem_NotPublished" xml:space="preserve"><value>لم ينشر المنظّم الفريق بعد.</value></data>
 </root>

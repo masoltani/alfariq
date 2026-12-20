@@ -58,6 +58,26 @@ public sealed class SharedViewService : ISharedViewService
         return await FallbackAsync<SharedTeam>(result.Problem!.Value, key);
     }
 
+    public async Task<SharedResult<SharedMatchView>> MatchAsync(
+        Guid invitationId, CancellationToken cancellationToken = default)
+    {
+        var result = await _invitations.GetSharedMatchAsync(invitationId, cancellationToken);
+        var key = Key($"match:{invitationId}");
+        if (result.Succeeded)
+        {
+            await SaveAsync(key, result.Value!);
+            return SharedResult<SharedMatchView>.Success(result.Value!);
+        }
+
+        if (result.Problem == InvitationProblem.NotFound)
+        {
+            await ClearAsync(key);
+            return SharedResult<SharedMatchView>.Failure(InvitationProblem.NotFound);
+        }
+
+        return await FallbackAsync<SharedMatchView>(result.Problem!.Value, key);
+    }
+
     public async Task<InvitationResult<bool>> LeaveAsync(
         Guid invitationId, CancellationToken cancellationToken = default)
     {
@@ -67,6 +87,7 @@ public sealed class SharedViewService : ISharedViewService
         if (result.Succeeded || result.Problem == InvitationProblem.NotFound)
         {
             await ClearAsync(Key($"team:{invitationId}"));
+            await ClearAsync(Key($"match:{invitationId}"));
             var joinedKey = Key("joined");
             if (await LoadAsync<JoinedList>(joinedKey) is { } joined)
             {

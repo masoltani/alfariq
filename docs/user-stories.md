@@ -651,6 +651,8 @@ Critères d'acceptation :
 - Le dernier instantané reçu reste consultable hors ligne.
 - À réaliser avant l'US-027.
 
+**Note (US-068)** : même principe que l'US-067, pour un match. L'organisateur publie une **copie en lecture seule** du match (date, durée, sport, format, une ou deux équipes, lieu, statut, noms des joueurs inscrits par ordre alphabétique ; ni notes ni niveaux) ; le serveur la vérifie (`SharedMatchRules`) et la garde dans la même table `shared_snapshots`, sous la cible « Match » (aucune migration de plus). Points d'entrée : `PUT` et `DELETE /invitations/shared/match/{match}` et `GET /invitations/joined/{adhésion}/match` ; quitter reste `DELETE /invitations/joined/{adhésion}`. Un lien d'équipe ne se lit pas comme un match, ni l'inverse. L'appli : carte « Partage du match » dans le panneau d'invitation d'un match prévu (copie publiée avec le premier lien, puis à la demande), page `adhesions/match/{adhésion}` en lecture seule, copie hors ligne comme pour l'équipe. **Limite** : « noms des confirmés » n'existe pas avant les réponses de l'US-027 ; en attendant, la copie montre les joueurs inscrits par l'organisateur, et les places restantes se calculent sur eux. L'US-027 remplacera cette liste par les réponses.
+
 ### US-069 — Droits côté serveur selon le rôle
 En tant que propriétaire d'une équipe, je veux que le serveur applique les rôles (président, entraîneur, organisateur, joueur) afin que personne ne dépasse ses droits.
 Priorité : M — Taille : M — Dépend de : US-067
