@@ -3,6 +3,7 @@
 @inject IStringLocalizer<Strings> L
 @inject IInvitationService Invitations
 @inject IShareService Share
+@inject PlayerService Players
 @inject TimeProvider Clock
 
 @* US-026 : inviter par lien. Le serveur ne garde que l'empreinte du jeton : le lien n'est montré qu'à sa création. *@
@@ -137,6 +138,30 @@
                     {
                         <li>
                             <span dir="auto">@member.DisplayName</span>
+                            @if (member.AccountId is { } accountId)
+                            {
+                                @* US-028 : relier cette personne à un joueur du répertoire, ou défaire la liaison. *@
+                                var linkedPlayer = _players.FirstOrDefault(player => player.AccountId == accountId);
+                                @if (linkedPlayer is not null)
+                                {
+                                    <span class="hint">@L["PlayerLink_Linked", linkedPlayer.Name]</span>
+                                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                                            @onclick="() => UnlinkAsync(linkedPlayer.Id)">@L["PlayerLink_Unlink"]</button>
+                                }
+                                else
+                                {
+                                    <select aria-label="@L["PlayerLink_Aria", member.DisplayName]"
+                                            @onchange="args => _picked[accountId] = Guid.TryParse(args.Value?.ToString(), out var chosen) ? chosen : Guid.Empty">
+                                        <option value="">@L["PlayerLink_Choose"]</option>
+                                        @foreach (var player in _players.Where(player => player.AccountId is null && player.ProfileId is null && !player.IsArchived))
+                                        {
+                                            <option value="@player.Id">@player.Name</option>
+                                        }
+                                    </select>
+                                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                                            @onclick="() => LinkAsync(accountId)">@L["PlayerLink_Action"]</button>
+                                }
+                            }
                             @if (Target == InvitationTarget.Match)
                             {
                                 <span class="badge">@L[member.Response is { } response ? $"Rsvp_Status_{response}" : "Rsvp_Status_None"]@(member.WaitingRank is { } rank ? " " + L["Rsvp_WaitingRankOf", rank].Value : "")</span>
@@ -171,6 +196,8 @@
     private readonly string _uid = Guid.NewGuid().ToString("N")[..6];
     private CreatedInvitation? _created;
     private string? _promoteNote;
+    private IReadOnlyList<Player> _players = [];
+    private readonly Dictionary<Guid, Guid> _picked = [];
     private InvitationList? _list;
     private int _places;
     private int _days = InvitationRules.DefaultValidityDays;
@@ -242,6 +269,7 @@
 
     private async Task LoadAsync()
     {
+        _players = await Players.ListAsync();
         var result = await Invitations.ListAsync(Target, TargetId);
         if (result.Succeeded)
         {
@@ -294,6 +322,43 @@
 
     private static int Count(InvitationList people, RsvpResponse response) =>
         people.Members.Count(member => member.Response == response);
+
+    private async Task LinkAsync(Guid accountId)
+    {
+        if (_busy || !_picked.TryGetValue(accountId, out var playerId) || playerId == Guid.Empty)
+        {
+            return;
+        }
+
+        await ChangeLinkAsync(() => Players.LinkAccountAsync(playerId, accountId));
+    }
+
+    private Task UnlinkAsync(Guid playerId) => ChangeLinkAsync(() => Players.UnlinkAccountAsync(playerId));
+
+    private async Task ChangeLinkAsync(Func<Task<Player>> change)
+    {
+        _busy = true;
+        _error = null;
+        _promoteNote = null;
+        try
+        {
+            await change();
+            _promoteNote = Target == InvitationTarget.Match ? "PlayerLink_Republish" : null;
+            await LoadAsync();
+        }
+        catch (InvalidOperationException)
+        {
+            _error = "PlayerLink_Refused";
+        }
+        catch (KeyNotFoundException)
+        {
+            _error = "Storage_Unavailable";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
 
     private async Task PromoteAsync()
     {

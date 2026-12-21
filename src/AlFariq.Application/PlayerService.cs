@@ -97,6 +97,63 @@ public sealed class PlayerService
         return await _players.UpdateAsync(player, cancellationToken);
     }
 
+    /// <summary>
+    /// Relie un joueur du répertoire au compte d'une personne entrée par invitation (US-028). Le joueur garde son
+    /// identifiant, donc son historique. Sans effet si c'est déjà lui.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// Le joueur est la personne du profil, il est déjà relié à un autre compte, ou ce compte est déjà relié à un autre
+    /// joueur.
+    /// </exception>
+    /// <exception cref="ArgumentException">Identifiant de compte vide.</exception>
+    /// <exception cref="KeyNotFoundException">Le joueur n'existe pas ou est supprimé.</exception>
+    public async Task<Player> LinkAccountAsync(Guid playerId, Guid accountId, CancellationToken cancellationToken = default)
+    {
+        if (accountId == Guid.Empty)
+        {
+            throw new ArgumentException("Compte inconnu.", nameof(accountId));
+        }
+
+        var player = await RequireAsync(playerId, cancellationToken);
+        if (player.AccountId == accountId)
+        {
+            return player;
+        }
+
+        if (player.ProfileId is not null)
+        {
+            throw new InvalidOperationException("Le joueur lié au profil ne se relie pas à un autre compte.");
+        }
+
+        if (player.AccountId is not null)
+        {
+            throw new InvalidOperationException("Ce joueur est déjà relié à un autre compte.");
+        }
+
+        var others = await _players.ListAsync(cancellationToken: cancellationToken);
+        if (others.Any(other => other.Id != playerId && other.AccountId == accountId))
+        {
+            throw new InvalidOperationException("Ce compte est déjà relié à un autre joueur.");
+        }
+
+        player.AccountId = accountId;
+        return await _players.UpdateAsync(player, cancellationToken);
+    }
+
+    /// <summary>Défait la liaison d'un joueur avec un compte ; le joueur et son historique restent.</summary>
+    /// <exception cref="KeyNotFoundException">Le joueur n'existe pas ou est supprimé.</exception>
+    public async Task<Player> UnlinkAccountAsync(Guid playerId, CancellationToken cancellationToken = default)
+    {
+        var player = await RequireAsync(playerId, cancellationToken);
+        if (player.AccountId is null)
+        {
+            return player;
+        }
+
+        player.AccountId = null;
+        return await _players.UpdateAsync(player, cancellationToken);
+    }
+
     private async Task<Player> RequireAsync(Guid id, CancellationToken cancellationToken) =>
         await _players.GetAsync(id, cancellationToken: cancellationToken)
         ?? throw new KeyNotFoundException($"Aucun joueur actif avec l'identifiant {id}.");

@@ -108,4 +108,33 @@ public class SharedMatchRulesTests
         clean.Location.Should().BeNull();
         clean.Players.Should().Equal("Sami");
     }
+
+    [Fact]
+    public void A_copy_with_linked_accounts_is_valid_and_duplicates_are_cleaned()
+    {
+        // Arrange
+        var account = Guid.NewGuid();
+        var snapshot = Valid() with { LinkedAccounts = [account, account] };
+
+        // Act
+        var problem = SharedMatchRules.Validate(snapshot);
+        var cleaned = SharedMatchRules.Clean(snapshot);
+
+        // Assert
+        problem.Should().BeNull();
+        cleaned.LinkedAccounts.Should().ContainSingle().Which.Should().Be(account);
+    }
+
+    [Fact]
+    public void A_copy_with_an_empty_linked_account_is_refused()
+    {
+        // Arrange
+        var snapshot = Valid() with { LinkedAccounts = [Guid.Empty] };
+
+        // Act
+        var problem = SharedMatchRules.Validate(snapshot);
+
+        // Assert
+        problem.Should().NotBeNull();
+    }
 }

@@ -865,6 +865,13 @@
   <data name="Rsvp_NoPromotion" xml:space="preserve"><value>لا أحد لإدخاله: لا قائمة انتظار أو لا مكان شاغر.</value></data>
   <data name="Rsvp_WaitingRankOf" xml:space="preserve"><value>رقم {0}</value></data>
   <data name="RsvpSettings_AutoPromote" xml:space="preserve"><value>عند شغور مكان، يأخذه أول شخص في قائمة الانتظار تلقائيًا</value></data>
+  <data name="PlayerLink_Choose" xml:space="preserve"><value>ربط بلاعب…</value></data>
+  <data name="PlayerLink_Action" xml:space="preserve"><value>ربط</value></data>
+  <data name="PlayerLink_Linked" xml:space="preserve"><value>مرتبط باللاعب {0}</value></data>
+  <data name="PlayerLink_Unlink" xml:space="preserve"><value>فكّ الربط</value></data>
+  <data name="PlayerLink_Aria" xml:space="preserve"><value>اللاعب المراد ربطه بـ {0}</value></data>
+  <data name="PlayerLink_Refused" xml:space="preserve"><value>تعذّر الربط: هذا اللاعب أو هذا الحساب مرتبط بالفعل.</value></data>
+  <data name="PlayerLink_Republish" xml:space="preserve"><value>انشر المباراة من جديد لتؤخذ الأماكن في الحسبان.</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>

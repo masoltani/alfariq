@@ -42,6 +42,12 @@ public sealed class Player : Entity
     public Guid? ProfileId { get; set; }
 
     /// <summary>
+    /// Le compte de la personne que ce joueur représente (US-028), quand l'organisateur l'a reliée à un invité ; null
+    /// sinon. Le joueur garde son identifiant : son historique ne bouge pas.
+    /// </summary>
+    public Guid? AccountId { get; set; }
+
+    /// <summary>
     /// Les postes notés du joueur, principal en tête. Un joueur sans liste mais avec un poste préféré
     /// (données d'avant US-048) a ce poste noté <see cref="PlayerPosition.DefaultRating"/>.
     /// </summary>
