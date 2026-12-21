@@ -1,0 +1,178 @@
+@page "/notifications"
+@using AlFariq.Application.Invitations
+@using AlFariq.Application.Notifications
+@inject IStringLocalizer<Strings> L
+@inject IInvitationService Invitations
+@inject INotificationFeed Feed
+@inject NavigationManager Navigation
+@inject TimeProvider Clock
+
+<PageTitle>@L["Notif_Title"] · @L["App_Name"]</PageTitle>
+
+<section class="page">
+    <h1>@L["Notif_Title"]</h1>
+
+    @if (!Invitations.IsAvailable)
+    {
+        <div class="card">
+            <p>@L["Invite_Problem_Unavailable"]</p>
+        </div>
+    }
+    else if (!Invitations.IsSignedIn)
+    {
+        <div class="card">
+            <p>@L["Notif_NeedAccount"]</p>
+            <div class="actions">
+                <a class="button button--small" href="compte">@L["Invite_OpenAccount"]</a>
+            </div>
+        </div>
+    }
+    else if (_problem is { } problem)
+    {
+        <div class="card" role="alert">
+            <p>@L[InvitePanel.ProblemKey(problem)]</p>
+        </div>
+    }
+    else if (_items is null)
+    {
+        <div class="card">
+            <p role="status">@L["Join_Loading"]</p>
+        </div>
+    }
+    else
+    {
+        <div class="card">
+            @if (_fromCache)
+            {
+                <p class="hint" role="status">@L["Notif_Offline"]</p>
+            }
+
+            @if (_items.Count == 0)
+            {
+                <p>@L["Notif_Empty"]</p>
+            }
+            else
+            {
+                <div class="actions">
+                    <span class="hint" role="status">@L["Notif_UnreadCount", _unread]</span>
+                    @if (_unread > 0)
+                    {
+                        <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                                @onclick="MarkAllAsync">@L["Notif_MarkAll"]</button>
+                    }
+                </div>
+                <ul class="notif-list">
+                    @foreach (var item in _items)
+                    {
+                        <li @key="item.Id" class="@(item.IsRead ? "notif" : "notif notif--unread")">
+                            <button type="button" class="notif__button" disabled="@_busy" @onclick="() => OpenAsync(item)">
+                                <span class="notif__text" dir="auto">@Text(item)</span>
+                                <span class="notif__date">@Date(item.CreatedAt)</span>
+                            </button>
+                        </li>
+                    }
+                </ul>
+            }
+
+            @if (_error is not null)
+            {
+                <p class="field__error" role="alert">@L[_error]</p>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    private IReadOnlyList<AppNotification>? _items;
+    private InvitationProblem? _problem;
+    private bool _fromCache;
+    private bool _busy;
+    private int _unread;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Invitations.IsAvailable || !Invitations.IsSignedIn)
+        {
+            return;
+        }
+
+        var result = await Feed.RefreshAsync();
+        if (result.Succeeded)
+        {
+            Show(result.Value!, result.FromCache);
+        }
+        else
+        {
+            _problem = result.Problem;
+        }
+    }
+
+    private void Show(NotificationList list, bool fromCache)
+    {
+        _items = list.Items;
+        _unread = list.Unread;
+        _fromCache = fromCache;
+    }
+
+    // Ouvrir une notification la marque comme lue (si le réseau le permet) puis mène à l'écran concerné.
+    private async Task OpenAsync(AppNotification item)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            if (!item.IsRead)
+            {
+                var result = await Feed.MarkReadAsync([item.Id]);
+                if (result.Succeeded)
+                {
+                    Show(result.Value!, fromCache: false);
+                }
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        if (NotificationRules.Route(item) is { } route)
+        {
+            Navigation.NavigateTo(route);
+        }
+    }
+
+    private async Task MarkAllAsync()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            var result = await Feed.MarkReadAsync(null);
+            if (result.Succeeded)
+            {
+                Show(result.Value!, fromCache: false);
+            }
+            else
+            {
+                _error = InvitePanel.ProblemKey(result.Problem!.Value);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    internal static string TextKey(AppNotification item) => item.Type switch
+    {
+        NotificationType.RsvpAnswered when item.Response is { } response => $"Notif_RsvpAnswered_{response}",
+        _ => $"Notif_{item.Type}",
+    };
+
+    private string Text(AppNotification item) =>
+        L[TextKey(item), item.Actor is { Length: > 0 } actor ? actor : L["Notif_Someone"].Value, item.Title].Value;
+
+    private string Date(DateTimeOffset value) =>
+        MatchLabels.LongDate(MatchSchedule.ToLocal(value, Clock.LocalTimeZone));
+}

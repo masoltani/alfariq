@@ -872,6 +872,27 @@
   <data name="PlayerLink_Aria" xml:space="preserve"><value>Player to link to {0}</value></data>
   <data name="PlayerLink_Refused" xml:space="preserve"><value>Can’t link: this player or this account is already linked.</value></data>
   <data name="PlayerLink_Republish" xml:space="preserve"><value>Publish the match again so the places take it into account.</value></data>
+  <data name="Notif_Title" xml:space="preserve"><value>Notifications</value></data>
+  <data name="Notif_MoreHint" xml:space="preserve"><value>Guests who answer, places that open up, matches that change.</value></data>
+  <data name="Notif_Open" xml:space="preserve"><value>See notifications</value></data>
+  <data name="Notif_NeedAccount" xml:space="preserve"><value>Sign in to receive notifications.</value></data>
+  <data name="Notif_Empty" xml:space="preserve"><value>Nothing new for now.</value></data>
+  <data name="Notif_Offline" xml:space="preserve"><value>No connection: these are the last notifications received. New ones will appear when you are back online.</value></data>
+  <data name="Notif_UnreadCount" xml:space="preserve"><value>Unread: {0}</value></data>
+  <data name="Notif_MarkAll" xml:space="preserve"><value>Mark all as read</value></data>
+  <data name="Notif_Badge" xml:space="preserve"><value>{0} unread notifications</value></data>
+  <data name="Notif_Someone" xml:space="preserve"><value>Someone</value></data>
+  <data name="Notif_MemberJoined" xml:space="preserve"><value>{0} joined “{1}”.</value></data>
+  <data name="Notif_RsvpAnswered_Yes" xml:space="preserve"><value>{0} is coming to “{1}”.</value></data>
+  <data name="Notif_RsvpAnswered_Maybe" xml:space="preserve"><value>{0} answered “maybe” for “{1}”.</value></data>
+  <data name="Notif_RsvpAnswered_No" xml:space="preserve"><value>{0} is not coming to “{1}”.</value></data>
+  <data name="Notif_RsvpAnswered_Withdrawn" xml:space="preserve"><value>{0} withdrew from “{1}”.</value></data>
+  <data name="Notif_RsvpAnswered_Waiting" xml:space="preserve"><value>{0} is on the waiting list for “{1}”.</value></data>
+  <data name="Notif_RsvpAnswered" xml:space="preserve"><value>{0} answered for “{1}”.</value></data>
+  <data name="Notif_Promoted" xml:space="preserve"><value>A place opened up: you are coming to “{1}”.</value></data>
+  <data name="Notif_MaybeRemoved" xml:space="preserve"><value>You were removed from “{1}”: your “maybe” was not confirmed in time.</value></data>
+  <data name="Notif_MatchChanged" xml:space="preserve"><value>“{1}” has a new date or place.</value></data>
+  <data name="Notif_MatchCancelled" xml:space="preserve"><value>“{1}” is cancelled.</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>

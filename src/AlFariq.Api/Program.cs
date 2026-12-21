@@ -46,6 +46,7 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
 {
     builder.Services.AddScoped<SyncService>();
     builder.Services.AddScoped<InvitationService>();
+    builder.Services.AddScoped<NotificationService>();
 }
 
 // US-026 : où mène un lien d'invitation (adresses publiques, jamais de secret).
@@ -110,6 +111,7 @@ app.UseRateLimiter();
 app.MapHealthEndpoints();
 app.MapSyncEndpoints();
 app.MapInvitationEndpoints();
+app.MapNotificationEndpoints();
 
 await app.RunAsync();
 return 0;

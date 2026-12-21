@@ -123,6 +123,23 @@ public sealed class InvitationClient : IInvitationService
             : InvitationResult<int>.Failure(result.Problem!.Value);
     }
 
+    public Task<InvitationResult<NotificationList>> ListNotificationsAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<NotificationList>(HttpMethod.Get, "notifications", null, signedIn: true, cancellationToken);
+
+    public async Task<InvitationResult<int>> UnreadNotificationsAsync(CancellationToken cancellationToken = default)
+    {
+        var result = await SendAsync<UnreadCount>(
+            HttpMethod.Get, "notifications/unread", null, signedIn: true, cancellationToken);
+        return result.Succeeded
+            ? InvitationResult<int>.Success(result.Value!.Unread)
+            : InvitationResult<int>.Failure(result.Problem!.Value);
+    }
+
+    public Task<InvitationResult<NotificationList>> MarkNotificationsReadAsync(
+        IReadOnlyList<Guid>? ids, CancellationToken cancellationToken = default) =>
+        SendAsync<NotificationList>(
+            HttpMethod.Post, "notifications/read", new MarkReadRequest(ids), signedIn: true, cancellationToken);
+
     public async Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default)
     {
         var result = await SendAsync<object>(

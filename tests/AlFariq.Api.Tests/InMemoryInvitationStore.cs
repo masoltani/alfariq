@@ -256,7 +256,7 @@ public sealed class InMemoryInvitationStore : IInvitationStore
         }
     }
 
-    public Task<int> PromoteWaitingAsync(
+    public Task<IReadOnlyList<Guid>> PromoteWaitingAsync(
         Guid ownerId, Guid targetId, int capacity, int? max, IReadOnlyCollection<Guid> excluded, CancellationToken cancellationToken)
     {
         lock (_gate)
@@ -279,26 +279,26 @@ public sealed class InMemoryInvitationStore : IInvitationStore
                 _rsvps[index] = _rsvps[index] with { Response = RsvpResponse.Yes };
             }
 
-            return Task.FromResult(first.Count);
+            return Task.FromResult<IReadOnlyList<Guid>>(first);
         }
     }
 
-    public Task<int> RemoveMaybesAsync(Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<Guid>> RemoveMaybesAsync(Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken)
     {
         lock (_gate)
         {
-            var count = 0;
+            var removed = new List<Guid>();
             for (var i = 0; i < _rsvps.Count; i++)
             {
                 if (_rsvps[i].OwnerId == ownerId && _rsvps[i].TargetId == targetId
                     && _rsvps[i].Response == RsvpResponse.Maybe)
                 {
                     _rsvps[i] = _rsvps[i] with { Response = RsvpResponse.Removed, AnsweredAt = now };
-                    count++;
+                    removed.Add(_rsvps[i].UserId);
                 }
             }
 
-            return Task.FromResult(count);
+            return Task.FromResult<IReadOnlyList<Guid>>(removed);
         }
     }
 }
