@@ -127,12 +127,30 @@
             @if (_list is { Members.Count: > 0 } people)
             {
                 <h3>@L["Invite_Members"]</h3>
+                @if (Target == InvitationTarget.Match)
+                {
+                    @* US-027 : l'organisateur voit qui a répondu quoi, à chaque chargement. *@
+                    <p class="hint">@L["Rsvp_Counts", Count(people, RsvpResponse.Yes), Count(people, RsvpResponse.Maybe), Count(people, RsvpResponse.No)]</p>
+                }
                 <ul class="squad-names">
                     @foreach (var member in people.Members)
                     {
-                        <li><span dir="auto">@member.DisplayName</span></li>
+                        <li>
+                            <span dir="auto">@member.DisplayName</span>
+                            @if (Target == InvitationTarget.Match)
+                            {
+                                <span class="badge">@L[member.Response is { } response ? $"Rsvp_Status_{response}" : "Rsvp_Status_None"]</span>
+                            }
+                        </li>
                     }
                 </ul>
+                @if (Target == InvitationTarget.Match)
+                {
+                    <div class="actions">
+                        <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                                @onclick="RefreshAsync">@L["Rsvp_Refresh"]</button>
+                    </div>
+                }
             }
         }
     </div>
@@ -257,6 +275,23 @@
             {
                 _error = ProblemKey(result.Problem!.Value);
             }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static int Count(InvitationList people, RsvpResponse response) =>
+        people.Members.Count(member => member.Response == response);
+
+    private async Task RefreshAsync()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            await LoadAsync();
         }
         finally
         {

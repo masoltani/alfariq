@@ -1,0 +1,96 @@
+@using AlFariq.Application
+@inject IStringLocalizer<Strings> L
+@inject MatchService Service
+
+@* US-027 : ce que l'organisateur demande aux invités qui répondent « peut-être », et ce que les invités voient. *@
+<div class="card">
+    <h2>@L["RsvpSettings_Title"]</h2>
+    <p class="hint">@L["RsvpSettings_Hint"]</p>
+    <form @onsubmit="SaveAsync" @onsubmit:preventDefault>
+        <div class="field">
+            <label for="rsvp-hours-@_uid">@L["RsvpSettings_Hours"]</label>
+            <input id="rsvp-hours-@_uid" type="number" inputmode="numeric" min="@RsvpRules.MinMaybeHours"
+                   max="@RsvpRules.MaxMaybeHours" @bind="_hours" />
+        </div>
+        <div class="field">
+            <label for="rsvp-action-@_uid">@L["RsvpSettings_Action"]</label>
+            <select id="rsvp-action-@_uid" @bind="_action">
+                @foreach (var action in Enum.GetValues<MaybeAction>())
+                {
+                    <option value="@action">@L[$"RsvpAction_{action}"]</option>
+                }
+            </select>
+        </div>
+        <div class="field">
+            <label>
+                <input type="checkbox" @bind="_show" />
+                @L["RsvpSettings_Show"]
+            </label>
+        </div>
+        <div class="actions">
+            <button type="submit" class="button button--small" disabled="@_busy">@L["RsvpSettings_Save"]</button>
+        </div>
+    </form>
+    <div role="status">
+        @if (_error is not null)
+        {
+            <p class="field__error" role="alert">@L[_error]</p>
+        }
+        @if (_saved)
+        {
+            <p class="form-success">@L["RsvpSettings_Saved"]</p>
+        }
+    </div>
+</div>
+
+@code {
+    private readonly string _uid = Guid.NewGuid().ToString("N")[..6];
+    private int _hours;
+    private MaybeAction _action;
+    private bool _show;
+    private bool _busy;
+    private bool _saved;
+    private string? _error;
+
+    [Parameter, EditorRequired] public Match Match { get; set; } = default!;
+
+    /// <summary>Appelé après l'enregistrement : la page relit le match pour republier la bonne copie.</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _hours = Match.MaybeHoursBefore;
+        _action = Match.MaybeAction;
+        _show = Match.ShowAnswers;
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        _saved = false;
+        _error = null;
+        try
+        {
+            await Service.SetRsvpPolicyAsync(Match.Id, _hours, _action, _show);
+            _saved = true;
+            await OnChanged.InvokeAsync();
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            _error = "RsvpSettings_Invalid";
+        }
+        catch (Exception exception) when (exception is KeyNotFoundException or InvalidOperationException)
+        {
+            _error = "Storage_Unavailable";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

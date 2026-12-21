@@ -1,0 +1,2222 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 0ad62e5..f06eb05 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.35.0</Version>
++    <Version>0.36.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/backend.md b/docs/backend.md
+index 617c2e0..d9c3f74 100644
+--- a/docs/backend.md
++++ b/docs/backend.md
+@@ -41,6 +41,7 @@ Ne jamais modifier une migration déjà appliquée dans un environnement.
+ - **Synchronisation (US-022)** : `POST /sync`, protégé par le jeton Supabase. Variables de l'API : `Supabase__Url` (obligatoire pour la synchronisation) et, pour un ancien projet à clé partagée, `Supabase__JwtSecret`. Voir `docs/sync.md`.
+ - **Invitations (US-026)** : `POST /invitations`, `GET /invitations`, `DELETE /invitations/{id}`, `POST /invitations/accept`, `GET /invitations/joined`, `POST /invitations/preview` et la page d'aperçu publique `GET /i/{jeton}`. Variables de l'API : `Invitations__PublicUrl` (adresse publique de l'API, celle que porte le lien partagé ; sinon l'adresse de la requête) et `Invitations__AppUrl` (adresse de la PWA, vers laquelle mène la page d'aperçu, par exemple `https://masoltani.github.io/alfariq`). Les jetons sont stockés hachés, ne sont jamais journalisés (ne pas ajouter de journal du chemin de `/i/…`) et les points d'entrée ont une limite de débit (30 par minute). La migration `Invitations` doit être appliquée avant le déploiement.
+ - **Partage de l'équipe (US-067)** : `PUT` et `DELETE /invitations/shared/team/{équipe}`, `GET /invitations/joined/{adhésion}/team` et `DELETE /invitations/joined/{adhésion}`. Table `shared_snapshots` (migration `SharedSnapshots`, à appliquer avant le déploiement) : une copie JSON de 64 Ko au plus par organisateur et par équipe, lue seulement par ceux qui sont entrés par un lien de cette équipe. **US-068** : même table pour un match (`PUT` et `DELETE /invitations/shared/match/{match}`, `GET /invitations/joined/{adhésion}/match`), sans migration de plus.
++- **Réponses des invités (US-027)** : `POST /invitations/joined/{adhésion}/respond`. Table `rsvp_responses` (migration `Rsvp`, à appliquer avant le déploiement). Le retrait automatique des « peut-être » se fait à la lecture, sans tâche planifiée.
+ - **Santé** : `GET /health` (processus vivant, version, commit) ; `GET /health/ready` (base joignable et à jour, 503 sinon).
+ - **Journaux** : Render → service → Logs (une ligne JSON par événement). Une réponse d'erreur contient `traceId` : le rechercher dans les journaux.
+ - **Retour arrière** : redéployer le commit précédent depuis Render ; une migration s'annule par une nouvelle migration corrective.
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 04b0db7..dc31eb0 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -596,6 +596,8 @@ Critères d'acceptation :
+ - L'organisateur voit en temps réel qui a répondu quoi.
+ - Les réponses sont visibles pour tous les participants si l'organisateur l'a décidé.
+ 
++**Note (US-027)** : les réponses sont gardées côté serveur (table `rsvp_responses`, migration `Rsvp`, une ligne par organisateur, match et invité ; clé primaire = une seule réponse). Règles dans `RsvpRules` : première réponse libre (« Je viens », « Peut-être », « Je ne viens pas ») ; un « peut-être » se confirme ou se retire ; un « Je viens » se retire ; **un refus, un retrait et un retrait automatique sont définitifs**. Le retrait est donc, lui aussi, définitif dans ce lot (règle à revoir si l'organisateur veut le rouvrir). Pour répondre de nouveau, il faut une autre invitation de l'organisateur : entrer par un nouveau lien efface la réponse définitive (reprendre le même lien ne l'efface pas), et « Mes adhésions » ne montre qu'une adhésion par match. L'écriture est conditionnelle (`INSERT … ON CONFLICT … WHERE réponse actuelle permise`), donc deux appuis simultanés ne se croisent pas. Réglages de l'organisateur, gardés sur le match et publiés avec la copie de l'US-068 : délai du « peut-être » (1 à 168 h avant le match, 24 h par défaut), action (rappeler, retirer automatiquement, ne rien faire) et visibilité des réponses pour les invités ; ils s'appliquent quand le match est republié. **Retrait automatique sans tâche planifiée** : à chaque lecture ou réponse, si l'action est « retirer » et le délai est passé, les « peut-être » deviennent « retiré automatiquement » (Render gratuit s'endort : rien ne tourne en continu). Un nouveau « peut-être » est refusé après ce délai. Le « rappel » est affiché dans l'appli (consigne « confirme ou retire-toi avant… » sur la page du match) ; les notifications arrivent avec l'US-031 et les push en R5. Un match terminé, annulé ou commencé n'accepte plus de réponses. L'organisateur voit qui a répondu quoi dans le panneau d'invitation (actualisé à l'ouverture et sur demande, pas en continu) ; les invités voient les compteurs, et les noms seulement si l'organisateur l'a décidé. Les places restantes décomptent les joueurs inscrits par l'organisateur et les « Je viens » : une même personne inscrite et ayant répondu serait comptée deux fois tant qu'elle n'est pas liée à un joueur (US-028). **Limites** : pas de liste d'attente (US-029) ni de capacité bloquante ; pas de notification (US-031) ; les réponses exigent le réseau (rien n'est mis en attente).
++
+ ### US-028 — Lier un joueur local à un compte réel
+ En tant qu'organisateur, je veux relier un joueur de mon répertoire (créé sans compte) au compte de la personne quand elle s'inscrit afin de conserver son historique.
+ Priorité : S — Taille : M — Dépend de : US-026, US-067
+diff --git a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+index 679ab90..236702c 100644
+--- a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
++++ b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+@@ -41,6 +41,9 @@ public static class InvitationEndpoints
+         endpoints.MapGet("/invitations/joined/{invitationId:guid}/team", SharedTeamAsync)
+             .RequireAuthorization()
+             .RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapPost("/invitations/joined/{invitationId:guid}/respond", RespondAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(RateLimitPolicy);
+         endpoints.MapDelete("/invitations/joined/{invitationId:guid}", LeaveAsync)
+             .RequireAuthorization()
+             .RequireRateLimiting(RateLimitPolicy);
+@@ -120,6 +123,11 @@ public static class InvitationEndpoints
+             return Results.Ok(match);
+         });
+ 
++    private static async Task<IResult> RespondAsync(
++        Guid invitationId, RespondRequest request, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++            Results.Ok(await service.RespondAsync(userId, invitationId, request, cancellationToken)));
++
+     private static async Task<IResult> LeaveAsync(
+         Guid invitationId, HttpContext http, CancellationToken cancellationToken) =>
+         await RunAsync(http, async (service, userId) =>
+diff --git a/src/AlFariq.Api/Invitations/InvitationService.cs b/src/AlFariq.Api/Invitations/InvitationService.cs
+index 7a5a8f6..430f1d7 100644
+--- a/src/AlFariq.Api/Invitations/InvitationService.cs
++++ b/src/AlFariq.Api/Invitations/InvitationService.cs
+@@ -100,11 +100,31 @@ public sealed class InvitationService
+         var now = _clock.GetUtcNow();
+         var links = await _store.ListAsync(ownerId, target, targetId, cancellationToken);
+         var members = await _store.MembersAsync(ownerId, target, targetId, cancellationToken);
++        var snapshot = await _store.GetSnapshotAsync(ownerId, target, targetId, cancellationToken);
++
++        // US-027 : pour un match, l'organisateur voit qui a répondu quoi (les « peut-être » trop tardifs sont retirés
++        // à la lecture, sans tâche planifiée).
++        IReadOnlyDictionary<Guid, RsvpResponse> answers = new Dictionary<Guid, RsvpResponse>();
++        if (target == InvitationTarget.Match)
++        {
++            if (ParseMatch(snapshot) is { } match)
++            {
++                await RemoveLateMaybesAsync(ownerId, targetId, match, now, cancellationToken);
++            }
++
++            answers = (await _store.ListRsvpAsync(ownerId, targetId, cancellationToken))
++                .ToDictionary(record => record.UserId, record => record.Response);
++        }
++
+         return new InvitationList(
+             links.Select(link => ToInfo(link, now)).ToList(),
+-            members.Select(member => new InvitationMember(member.InvitationId, member.DisplayName, member.JoinedAt))
++            members.Select(member => new InvitationMember(
++                    member.InvitationId,
++                    member.DisplayName,
++                    member.JoinedAt,
++                    answers.TryGetValue(member.UserId, out var response) ? response : null))
+                 .ToList(),
+-            await _store.SnapshotDateAsync(ownerId, target, targetId, cancellationToken));
++            snapshot?.PublishedAt);
+     }
+ 
+     /// <summary>
+@@ -212,26 +232,133 @@ public sealed class InvitationService
+             throw new InvitationRequestException(404, "not_found", "Cette adhésion n'existe pas.");
+         }
+ 
+-        MatchSnapshot? match = null;
+-        if (view.Snapshot is not null)
++        var match = ParseMatch(view.Snapshot);
++        if (match is null)
+         {
+-            try
+-            {
+-                match = JsonSerializer.Deserialize<MatchSnapshot>(view.Snapshot.Content, Json);
+-            }
+-            catch (JsonException)
+-            {
+-                match = null;
+-            }
++            throw new InvitationRequestException(
++                404, "not_published", "L'organisateur n'a pas encore publié le match.");
+         }
+ 
+-        if (match is null || SharedMatchRules.Validate(match) is not null)
++        var rsvp = await BuildRsvpAsync(
++            view.Invitation.OwnerId, view.Invitation.TargetId, userId, match, _clock.GetUtcNow(), cancellationToken);
++        return new SharedMatchView(invitationId, match, view.Snapshot!.PublishedAt, rsvp);
++    }
++
++    /// <summary>
++    /// Enregistre la réponse d'un invité à un match (US-027). On peut répondre une fois, confirmer un « peut-être » ou
++    /// se retirer ; un refus ou un retrait est définitif.
++    /// </summary>
++    /// <exception cref="InvitationRequestException">
++    /// <c>not_found</c>, <c>not_published</c>, <c>closed</c> (match terminé, annulé ou commencé) ou <c>locked</c>
++    /// (changement non permis).
++    /// </exception>
++    public async Task<MatchRsvp> RespondAsync(
++        Guid userId, Guid invitationId, RespondRequest request, CancellationToken cancellationToken)
++    {
++        if (request is null || !Enum.IsDefined(request.Answer))
+         {
+-            throw new InvitationRequestException(
++            throw new InvitationRequestException(400, "invalid", "Réponse inconnue.");
++        }
++
++        var view = await _store.MemberViewAsync(userId, invitationId, cancellationToken);
++        if (view is null || view.Invitation.Target != InvitationTarget.Match)
++        {
++            throw new InvitationRequestException(404, "not_found", "Cette adhésion n'existe pas.");
++        }
++
++        var match = ParseMatch(view.Snapshot)
++            ?? throw new InvitationRequestException(
+                 404, "not_published", "L'organisateur n'a pas encore publié le match.");
++        var ownerId = view.Invitation.OwnerId;
++        var targetId = view.Invitation.TargetId;
++        var now = _clock.GetUtcNow();
++        if (match.Status != MatchStatus.Planned || match.StartsAt <= now)
++        {
++            throw new InvitationRequestException(409, "closed", "Ce match n'accepte plus de réponses.");
++        }
++
++        await RemoveLateMaybesAsync(ownerId, targetId, match, now, cancellationToken);
++        var deadline = RsvpRules.MaybeDeadline(match);
++        if (request.Answer == RsvpAnswer.Maybe && match.MaybeAction == MaybeAction.Remove && deadline <= now)
++        {
++            throw new InvitationRequestException(
++                409, "closed", "Le délai pour un « peut-être » est passé : réponds par oui ou par non.");
++        }
++
++        var current = await _store.GetRsvpAsync(ownerId, targetId, userId, cancellationToken);
++        if (RsvpRules.Next(current?.Response, request.Answer) is not { } next)
++        {
++            throw new InvitationRequestException(
++                409, "locked", "Ta réponse est définitive : il faut une nouvelle invitation de l'organisateur.");
++        }
++
++        // L'écriture vérifie elle-même la réponse d'avant : deux appuis en même temps ne se croisent pas.
++        var saved = await _store.SaveRsvpAsync(
++            new RsvpRecord(ownerId, targetId, userId, next, now), RsvpRules.Sources(next), cancellationToken);
++        if (!saved)
++        {
++            throw new InvitationRequestException(
++                409, "locked", "Ta réponse a changé entre-temps : recharge la page.");
++        }
++
++        return await BuildRsvpAsync(ownerId, targetId, userId, match, now, cancellationToken);
++    }
++
++    private static MatchSnapshot? ParseMatch(SnapshotRecord? snapshot)
++    {
++        if (snapshot is null)
++        {
++            return null;
++        }
++
++        try
++        {
++            var match = JsonSerializer.Deserialize<MatchSnapshot>(snapshot.Content, Json);
++            return match is not null && SharedMatchRules.Validate(match) is null ? match : null;
++        }
++        catch (JsonException)
++        {
++            return null;
++        }
++    }
++
++    // Le retrait des « peut-être » trop tardifs se fait à la lecture : le serveur gratuit s'endort, il n'y a pas de
++    // tâche planifiée.
++    private async Task RemoveLateMaybesAsync(
++        Guid ownerId, Guid targetId, MatchSnapshot match, DateTimeOffset now, CancellationToken cancellationToken)
++    {
++        if (match.MaybeAction == MaybeAction.Remove && RsvpRules.MaybeDeadline(match) <= now)
++        {
++            await _store.RemoveMaybesAsync(ownerId, targetId, now, cancellationToken);
++        }
++    }
++
++    private async Task<MatchRsvp> BuildRsvpAsync(
++        Guid ownerId, Guid targetId, Guid userId, MatchSnapshot match, DateTimeOffset now, CancellationToken cancellationToken)
++    {
++        await RemoveLateMaybesAsync(ownerId, targetId, match, now, cancellationToken);
++        var records = await _store.ListRsvpAsync(ownerId, targetId, cancellationToken);
++
++        IReadOnlyList<RsvpEntry>? answers = null;
++        if (match.ShowAnswers)
++        {
++            var names = (await _store.MembersAsync(ownerId, InvitationTarget.Match, targetId, cancellationToken))
++                .GroupBy(member => member.UserId)
++                .ToDictionary(group => group.Key, group => group.First().DisplayName);
++            answers = records
++                .Where(record => names.ContainsKey(record.UserId))
++                .Select(record => new RsvpEntry(names[record.UserId], record.Response))
++                .OrderBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase)
++                .ToList();
+         }
+ 
+-        return new SharedMatchView(invitationId, match, view.Snapshot!.PublishedAt);
++        return new MatchRsvp(
++            records.FirstOrDefault(record => record.UserId == userId)?.Response,
++            records.Count(record => record.Response == RsvpResponse.Yes),
++            records.Count(record => record.Response == RsvpResponse.Maybe),
++            records.Count(record => record.Response == RsvpResponse.No),
++            RsvpRules.MaybeDeadline(match),
++            answers);
+     }
+ 
+     /// <summary>Le membre se retire ; sa place est rendue au lien. Faux s'il n'était pas membre.</summary>
+@@ -312,6 +439,8 @@ public sealed class InvitationService
+ 
+     public async Task<JoinedList> JoinedAsync(Guid userId, CancellationToken cancellationToken) =>
+         new((await _store.JoinedAsync(userId, cancellationToken))
++            .GroupBy(item => (item.Invitation.OwnerId, item.Invitation.Target, item.Invitation.TargetId))
++            .Select(group => group.MaxBy(item => item.JoinedAt))
+             .Select(item => new JoinedInvitation(
+                 item.Invitation.Id,
+                 item.Invitation.Target,
+diff --git a/src/AlFariq.Application/BackupCodec.cs b/src/AlFariq.Application/BackupCodec.cs
+index 91ecff2..d98c820 100644
+--- a/src/AlFariq.Application/BackupCodec.cs
++++ b/src/AlFariq.Application/BackupCodec.cs
+@@ -216,6 +216,8 @@ public static class BackupCodec
+         && match.StartsAt.Year is >= Match.MinYear and <= Match.MaxYear
+         && match.PlayersPerSide is >= Match.MinPlayersPerSide and <= Match.MaxPlayersPerSide
+         && match.DurationMinutes is >= Match.MinDurationMinutes and <= Match.MaxDurationMinutes
++        && match.MaybeHoursBefore is >= RsvpRules.MinMaybeHours and <= RsvpRules.MaxMaybeHours
++        && Enum.IsDefined(match.MaybeAction)
+         && match.Clock is { } clock && clock.IsConsistent();
+ 
+     private static bool IsValid(MatchParticipant participant) =>
+diff --git a/src/AlFariq.Application/Invitations/IInvitationService.cs b/src/AlFariq.Application/Invitations/IInvitationService.cs
+index 6bd6832..413a2cd 100644
+--- a/src/AlFariq.Application/Invitations/IInvitationService.cs
++++ b/src/AlFariq.Application/Invitations/IInvitationService.cs
+@@ -27,6 +27,12 @@ public enum InvitationProblem
+     /// <summary>L'organisateur n'a pas (ou plus) publié l'équipe (US-067).</summary>
+     NotPublished,
+ 
++    /// <summary>La réponse est définitive : il faut une nouvelle invitation de l'organisateur (US-027).</summary>
++    Locked,
++
++    /// <summary>Le match n'accepte plus de réponses : terminé, annulé, commencé ou délai passé (US-027).</summary>
++    Closed,
++
+     /// <summary>Trop de liens actifs, ou trop de demandes en peu de temps.</summary>
+     TooMany,
+ 
+@@ -96,6 +102,10 @@ public interface IInvitationService
+     Task<InvitationResult<SharedMatchView>> GetSharedMatchAsync(
+         Guid invitationId, CancellationToken cancellationToken = default);
+ 
++    /// <summary>Je réponds à l'invitation à un match (US-027) ; rend les réponses à jour.</summary>
++    Task<InvitationResult<MatchRsvp>> RespondAsync(
++        Guid invitationId, RsvpAnswer answer, CancellationToken cancellationToken = default);
++
+     /// <summary>Je me retire de l'équipe ou du match que j'ai rejoint ; la place est rendue au lien.</summary>
+     Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default);
+ }
+diff --git a/src/AlFariq.Application/Invitations/ISharedViewService.cs b/src/AlFariq.Application/Invitations/ISharedViewService.cs
+index 18d86e1..8c65ff2 100644
+--- a/src/AlFariq.Application/Invitations/ISharedViewService.cs
++++ b/src/AlFariq.Application/Invitations/ISharedViewService.cs
+@@ -28,6 +28,13 @@ public interface ISharedViewService
+     /// <summary>Le match auquel j'ai été invité ; la dernière copie reçue si le serveur ne répond pas.</summary>
+     Task<SharedResult<SharedMatchView>> MatchAsync(Guid invitationId, CancellationToken cancellationToken = default);
+ 
++    /// <summary>
++    /// Je réponds à l'invitation à un match (US-027). Il faut le réseau : la réponse ne se met pas en attente, car
++    /// l'organisateur compte dessus. La copie gardée sur l'appareil est mise à jour.
++    /// </summary>
++    Task<InvitationResult<MatchRsvp>> RespondAsync(
++        Guid invitationId, RsvpAnswer answer, CancellationToken cancellationToken = default);
++
+     /// <summary>Je me retire ; ce qui était gardé sur l'appareil pour cette adhésion est effacé.</summary>
+     Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default);
+ }
+diff --git a/src/AlFariq.Application/MatchService.cs b/src/AlFariq.Application/MatchService.cs
+index 25f7d85..3f14078 100644
+--- a/src/AlFariq.Application/MatchService.cs
++++ b/src/AlFariq.Application/MatchService.cs
+@@ -128,6 +128,32 @@ public sealed class MatchService
+         return await _matches.UpdateAsync(match, cancellationToken);
+     }
+ 
++    /// <summary>
++    /// Règle les réponses des invités (US-027) : délai du « peut-être », action à l'approche du délai, et si les
++    /// invités voient les réponses des autres. Les invités le voient quand l'organisateur republie le match.
++    /// </summary>
++    /// <exception cref="ArgumentOutOfRangeException">Délai hors limites ou action inconnue.</exception>
++    /// <exception cref="KeyNotFoundException">Le match n'existe pas ou est supprimé.</exception>
++    public async Task<Match> SetRsvpPolicyAsync(
++        Guid id, int maybeHoursBefore, MaybeAction action, bool showAnswers, CancellationToken cancellationToken = default)
++    {
++        if (maybeHoursBefore is < RsvpRules.MinMaybeHours or > RsvpRules.MaxMaybeHours)
++        {
++            throw new ArgumentOutOfRangeException(nameof(maybeHoursBefore));
++        }
++
++        if (!Enum.IsDefined(action))
++        {
++            throw new ArgumentOutOfRangeException(nameof(action));
++        }
++
++        var match = await RequireAsync(id, cancellationToken);
++        match.MaybeHoursBefore = maybeHoursBefore;
++        match.MaybeAction = action;
++        match.ShowAnswers = showAnswers;
++        return await _matches.UpdateAsync(match, cancellationToken);
++    }
++
+     /// <summary>Rétablit un match annulé : il redevient « Planifié ».</summary>
+     /// <exception cref="KeyNotFoundException">Le match n'existe pas ou est supprimé.</exception>
+     /// <exception cref="InvalidOperationException">Le match n'est pas annulé.</exception>
+diff --git a/src/AlFariq.Application/TeamSnapshotBuilder.cs b/src/AlFariq.Application/TeamSnapshotBuilder.cs
+index 1fe8ad0..4c54d2e 100644
+--- a/src/AlFariq.Application/TeamSnapshotBuilder.cs
++++ b/src/AlFariq.Application/TeamSnapshotBuilder.cs
+@@ -66,7 +66,10 @@ public static class TeamSnapshotBuilder
+             match.IsSingleTeam,
+             string.IsNullOrWhiteSpace(match.Location) ? null : Shorten(match.Location, Match.MaxLocationLength),
+             match.Status,
+-            names);
++            names,
++            match.MaybeHoursBefore,
++            match.MaybeAction,
++            match.ShowAnswers);
+     }
+ 
+     private static string Shorten(string text, int max)
+diff --git a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+index 97198ae..c69b4b7 100644
+--- a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
++++ b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+@@ -104,6 +104,15 @@ public sealed class InvitationClient : IInvitationService
+         SendAsync<SharedMatchView>(
+             HttpMethod.Get, $"invitations/joined/{invitationId}/match", null, signedIn: true, cancellationToken);
+ 
++    public Task<InvitationResult<MatchRsvp>> RespondAsync(
++        Guid invitationId, RsvpAnswer answer, CancellationToken cancellationToken = default) =>
++        SendAsync<MatchRsvp>(
++            HttpMethod.Post,
++            $"invitations/joined/{invitationId}/respond",
++            new RespondRequest(answer),
++            signedIn: true,
++            cancellationToken);
++
+     public async Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default)
+     {
+         var result = await SendAsync<object>(
+@@ -205,6 +214,8 @@ public sealed class InvitationClient : IInvitationService
+             "invalid" => InvitationProblem.Invalid,
+             "not_found" => InvitationProblem.NotFound,
+             "not_published" => InvitationProblem.NotPublished,
++            "locked" => InvitationProblem.Locked,
++            "closed" => InvitationProblem.Closed,
+             _ => response.StatusCode switch
+             {
+                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => InvitationProblem.Unauthorized,
+diff --git a/src/AlFariq.Client.Core/Invitations/SharedViewService.cs b/src/AlFariq.Client.Core/Invitations/SharedViewService.cs
+index b105f0d..3a6c3c0 100644
+--- a/src/AlFariq.Client.Core/Invitations/SharedViewService.cs
++++ b/src/AlFariq.Client.Core/Invitations/SharedViewService.cs
+@@ -78,6 +78,23 @@ public sealed class SharedViewService : ISharedViewService
+         return await FallbackAsync<SharedMatchView>(result.Problem!.Value, key);
+     }
+ 
++    public async Task<InvitationResult<MatchRsvp>> RespondAsync(
++        Guid invitationId, RsvpAnswer answer, CancellationToken cancellationToken = default)
++    {
++        var result = await _invitations.RespondAsync(invitationId, answer, cancellationToken);
++        if (result.Succeeded)
++        {
++            // La copie gardée suit la réponse : hors ligne, on revoit ce qu'on vient de répondre.
++            var key = Key($"match:{invitationId}");
++            if (await LoadAsync<SharedMatchView>(key) is { } cached)
++            {
++                await SaveAsync(key, cached with { Rsvp = result.Value });
++            }
++        }
++
++        return result;
++    }
++
+     public async Task<InvitationResult<bool>> LeaveAsync(
+         Guid invitationId, CancellationToken cancellationToken = default)
+     {
+diff --git a/src/AlFariq.Domain/Invitations/InvitationContracts.cs b/src/AlFariq.Domain/Invitations/InvitationContracts.cs
+index 1e37456..372ae25 100644
+--- a/src/AlFariq.Domain/Invitations/InvitationContracts.cs
++++ b/src/AlFariq.Domain/Invitations/InvitationContracts.cs
+@@ -66,7 +66,9 @@ public sealed record InvitationInfo(
+ public sealed record CreatedInvitation(InvitationInfo Invitation, string Link);
+ 
+ /// <summary>Une personne entrée grâce à un lien.</summary>
+-public sealed record InvitationMember(Guid InvitationId, string DisplayName, DateTimeOffset JoinedAt);
++/// <param name="Response">Sa réponse au match (US-027) ; null pour une équipe ou s'il n'a pas répondu.</param>
++public sealed record InvitationMember(
++    Guid InvitationId, string DisplayName, DateTimeOffset JoinedAt, RsvpResponse? Response = null);
+ 
+ /// <summary>Les liens d'une équipe ou d'un match, et ceux qui les ont utilisés.</summary>
+ /// <param name="SharedAt">Quand l'équipe a été publiée pour ses membres (US-067) ; null si elle ne l'est pas.</param>
+diff --git a/src/AlFariq.Domain/Invitations/RsvpContracts.cs b/src/AlFariq.Domain/Invitations/RsvpContracts.cs
+new file mode 100644
+index 0000000..617f942
+--- /dev/null
++++ b/src/AlFariq.Domain/Invitations/RsvpContracts.cs
+@@ -0,0 +1,110 @@
++using System.Text.Json.Serialization;
++
++namespace AlFariq.Domain;
++
++/// <summary>Ce que l'invité répond (US-027).</summary>
++[JsonConverter(typeof(JsonStringEnumConverter<RsvpAnswer>))]
++public enum RsvpAnswer
++{
++    /// <summary>« Je viens. »</summary>
++    Yes,
++
++    /// <summary>« Peut-être » : à confirmer ou à retirer avant le délai de l'organisateur.</summary>
++    Maybe,
++
++    /// <summary>« Je ne viens pas » : définitif.</summary>
++    No,
++
++    /// <summary>Se retirer après avoir confirmé, ou après un « peut-être » : définitif, la place est libérée.</summary>
++    Withdraw,
++}
++
++/// <summary>La réponse telle que le serveur la garde.</summary>
++[JsonConverter(typeof(JsonStringEnumConverter<RsvpResponse>))]
++public enum RsvpResponse
++{
++    Yes,
++    Maybe,
++    No,
++
++    /// <summary>Retiré par le joueur lui-même.</summary>
++    Withdrawn,
++
++    /// <summary>Retiré automatiquement : le « peut-être » n'a pas été confirmé avant le délai.</summary>
++    Removed,
++}
++
++/// <summary>Ce que l'organisateur veut quand un « peut-être » approche du délai.</summary>
++[JsonConverter(typeof(JsonStringEnumConverter<MaybeAction>))]
++public enum MaybeAction
++{
++    /// <summary>Rappeler le joueur (dans l'appli ; les notifications push viendront plus tard).</summary>
++    Remind,
++
++    /// <summary>Retirer le joueur automatiquement.</summary>
++    Remove,
++
++    /// <summary>Ne rien faire.</summary>
++    None,
++}
++
++/// <summary>Répond à l'invitation à un match.</summary>
++public sealed record RespondRequest(RsvpAnswer Answer);
++
++/// <summary>Un joueur et sa réponse, tels que les autres invités les voient si l'organisateur l'a décidé.</summary>
++public sealed record RsvpEntry(string Name, RsvpResponse Response);
++
++/// <summary>Les réponses à un match, du point de vue d'un invité.</summary>
++/// <param name="MyResponse">Ma réponse ; null si je n'ai pas répondu.</param>
++/// <param name="MaybeDeadline">
++/// Avant quand un « peut-être » doit être confirmé ou retiré ; null si l'organisateur ne demande rien.
++/// </param>
++/// <param name="Answers">Qui a répondu quoi ; null si l'organisateur ne montre pas les réponses aux invités.</param>
++public sealed record MatchRsvp(
++    RsvpResponse? MyResponse,
++    int Yes,
++    int Maybe,
++    int No,
++    DateTimeOffset? MaybeDeadline,
++    IReadOnlyList<RsvpEntry>? Answers);
++
++/// <summary>Les règles des réponses (US-027).</summary>
++public static class RsvpRules
++{
++    public const int MinMaybeHours = 1;
++    public const int MaxMaybeHours = 168;
++    public const int DefaultMaybeHours = 24;
++
++    /// <summary>
++    /// La réponse qui en résulte, ou null si ce changement n'est pas permis : on peut répondre une première fois,
++    /// confirmer un « peut-être », se retirer après « Je viens » ou « Peut-être ». Un refus, un retrait et un retrait
++    /// automatique sont définitifs : il faut une autre invitation.
++    /// </summary>
++    public static RsvpResponse? Next(RsvpResponse? current, RsvpAnswer answer) => (current, answer) switch
++    {
++        (null, RsvpAnswer.Yes) => RsvpResponse.Yes,
++        (null, RsvpAnswer.Maybe) => RsvpResponse.Maybe,
++        (null, RsvpAnswer.No) => RsvpResponse.No,
++        (RsvpResponse.Maybe, RsvpAnswer.Yes) => RsvpResponse.Yes,
++        (RsvpResponse.Maybe, RsvpAnswer.Withdraw) => RsvpResponse.Withdrawn,
++        (RsvpResponse.Yes, RsvpAnswer.Withdraw) => RsvpResponse.Withdrawn,
++        _ => null,
++    };
++
++    /// <summary>Les réponses d'où l'on peut aller vers <paramref name="next"/> : sert à écrire sans course.</summary>
++    public static RsvpResponse[] Sources(RsvpResponse next) => next switch
++    {
++        RsvpResponse.Yes => [RsvpResponse.Maybe],
++        RsvpResponse.Withdrawn => [RsvpResponse.Yes, RsvpResponse.Maybe],
++        _ => [],
++    };
++
++    /// <summary>Vrai si la réponse est définitive.</summary>
++    public static bool IsFinal(RsvpResponse response) =>
++        response is RsvpResponse.No or RsvpResponse.Withdrawn or RsvpResponse.Removed;
++
++    /// <summary>Le moment limite d'un « peut-être » ; null si l'organisateur ne demande rien.</summary>
++    public static DateTimeOffset? MaybeDeadline(MatchSnapshot match) => match.MaybeAction == MaybeAction.None
++        ? null
++        : match.StartsAt.AddHours(-match.MaybeHoursBefore);
++}
+diff --git a/src/AlFariq.Domain/Invitations/SharedMatchContracts.cs b/src/AlFariq.Domain/Invitations/SharedMatchContracts.cs
+index 778e97a..98486f4 100644
+--- a/src/AlFariq.Domain/Invitations/SharedMatchContracts.cs
++++ b/src/AlFariq.Domain/Invitations/SharedMatchContracts.cs
+@@ -19,7 +19,10 @@ public sealed record MatchSnapshot(
+     bool SingleTeam,
+     string? Location,
+     MatchStatus Status,
+-    IReadOnlyList<string> Players)
++    IReadOnlyList<string> Players,
++    int MaybeHoursBefore = RsvpRules.DefaultMaybeHours,
++    MaybeAction MaybeAction = MaybeAction.Remind,
++    bool ShowAnswers = false)
+ {
+     /// <summary>Le nombre de joueurs attendus.</summary>
+     public int Expected => (SingleTeam ? 1 : 2) * PlayersPerSide;
+@@ -31,7 +34,14 @@ public sealed record MatchSnapshot(
+ /// <summary>Le match que j'ai rejoint, vu par un invité.</summary>
+ /// <param name="InvitationId">Le lien par lequel j'ai rejoint le match.</param>
+ /// <param name="PublishedAt">Quand l'organisateur a publié cette copie.</param>
+-public sealed record SharedMatchView(Guid InvitationId, MatchSnapshot Match, DateTimeOffset PublishedAt);
++/// <param name="Rsvp">Les réponses (US-027) ; null pour une copie qui n'en a pas.</param>
++public sealed record SharedMatchView(
++    Guid InvitationId, MatchSnapshot Match, DateTimeOffset PublishedAt, MatchRsvp? Rsvp = null)
++{
++    /// <summary>Les places qui restent : celles de l'organisateur et les « Je viens » comptent, jamais moins de zéro.</summary>
++    [System.Text.Json.Serialization.JsonIgnore]
++    public int PlacesLeft => Math.Max(0, Match.PlacesLeft - (Rsvp?.Yes ?? 0));
++}
+ 
+ /// <summary>Les règles d'une copie de match (US-068).</summary>
+ public static class SharedMatchRules
+@@ -66,6 +76,12 @@ public static class SharedMatchRules
+             return "Statut inconnu.";
+         }
+ 
++        if (snapshot.MaybeHoursBefore is < RsvpRules.MinMaybeHours or > RsvpRules.MaxMaybeHours
++            || !Enum.IsDefined(snapshot.MaybeAction))
++        {
++            return "Délai du « peut-être » invalide.";
++        }
++
+         if (snapshot.Location is { } location && location.Trim().Length > Match.MaxLocationLength)
+         {
+             return "Lieu trop long.";
+diff --git a/src/AlFariq.Domain/Matches/Match.cs b/src/AlFariq.Domain/Matches/Match.cs
+index c665dc1..56b7802 100644
+--- a/src/AlFariq.Domain/Matches/Match.cs
++++ b/src/AlFariq.Domain/Matches/Match.cs
+@@ -60,6 +60,17 @@ public sealed class Match : Entity
+     /// </summary>
+     public MatchMode Mode { get; set; } = MatchMode.TwoTeams;
+ 
++    /// <summary>
++    /// US-027 : combien d'heures avant le match un invité qui a répondu « peut-être » doit confirmer ou se retirer.
++    /// </summary>
++    public int MaybeHoursBefore { get; set; } = RsvpRules.DefaultMaybeHours;
++
++    /// <summary>US-027 : ce qui se passe quand ce délai approche (rappeler, retirer, ne rien faire).</summary>
++    public MaybeAction MaybeAction { get; set; } = MaybeAction.Remind;
++
++    /// <summary>US-027 : vrai si les invités voient qui a répondu quoi ; sinon seul l'organisateur le voit.</summary>
++    public bool ShowAnswers { get; set; }
++
+     /// <summary>Le chronomètre (US-019), jamais lancé tant que l'organisateur ne le décide pas.</summary>
+     public MatchClock Clock { get; set; } = MatchClock.Empty;
+ 
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index 16e6e15..8061c50 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.36.0",
++      "date": "2026-12-20",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Les invités à un match répondent « Je viens », « Je ne viens pas » ou « Peut-être ». Qui a confirmé peut se retirer ; un refus est définitif (il faut une nouvelle invitation) ; un « peut-être » doit être confirmé ou retiré avant un délai réglé par l'organisateur, qui choisit de rappeler, de retirer automatiquement ou de ne rien faire. L'organisateur voit qui a répondu quoi et décide si les invités le voient aussi.",
++            "en": "Guests invited to a match answer “I'm coming”, “I'm not coming” or “Maybe”. Whoever confirmed can withdraw; a refusal is final (a new invitation is needed); a “maybe” must be confirmed or withdrawn before a deadline set by the organizer, who chooses to remind, remove automatically or do nothing. The organizer sees who answered what and decides whether guests see it too.",
++            "ar": "يردّ المدعوون إلى مباراة بـ«سآتي» أو «لن آتي» أو «ربما». من أكّد يمكنه الانسحاب؛ والرفض نهائي (يلزم دعوة جديدة)؛ و«ربما» يجب تأكيدها أو سحبها قبل مهلة يحددها المنظّم، وهو يختار التذكير أو الإزالة التلقائية أو عدم فعل شيء. يرى المنظّم من ردّ بماذا ويقرر هل يراه المدعوون أيضًا."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.35.0",
+       "date": "2026-12-19",
+diff --git a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+index 2063139..d01da86 100644
+--- a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+@@ -26,6 +26,10 @@ public sealed record InvitationMemberRecord(Guid InvitationId, Guid UserId, stri
+ public sealed record SnapshotRecord(
+     Guid OwnerId, InvitationTarget Target, Guid TargetId, string Content, DateTimeOffset PublishedAt);
+ 
++/// <summary>La réponse d'un invité à un match (US-027), telle que la base la garde.</summary>
++public sealed record RsvpRecord(
++    Guid OwnerId, Guid TargetId, Guid UserId, RsvpResponse Response, DateTimeOffset AnsweredAt);
++
+ /// <summary>Ce qu'un membre peut lire par un lien qu'il a utilisé.</summary>
+ /// <param name="Snapshot">L'instantané ; null si l'organisateur n'en a pas (ou plus) publié.</param>
+ public sealed record MemberView(InvitationRecord Invitation, SnapshotRecord? Snapshot);
+@@ -85,10 +89,28 @@ public interface IInvitationStore
+     /// <summary>Publie, ou remplace, l'instantané d'une équipe ou d'un match de cet organisateur (US-067).</summary>
+     Task SaveSnapshotAsync(SnapshotRecord snapshot, CancellationToken cancellationToken);
+ 
+-    /// <summary>Quand l'organisateur a publié cet instantané ; null s'il n'y en a pas.</summary>
+-    Task<DateTimeOffset?> SnapshotDateAsync(
++    /// <summary>L'instantané publié ; null s'il n'y en a pas.</summary>
++    Task<SnapshotRecord?> GetSnapshotAsync(
+         Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken);
+ 
++    /// <summary>Les réponses des invités à un match de cet organisateur.</summary>
++    Task<IReadOnlyList<RsvpRecord>> ListRsvpAsync(Guid ownerId, Guid targetId, CancellationToken cancellationToken);
++
++    /// <summary>La réponse d'un invité ; null s'il n'a pas répondu.</summary>
++    Task<RsvpRecord?> GetRsvpAsync(Guid ownerId, Guid targetId, Guid userId, CancellationToken cancellationToken);
++
++    /// <summary>
++    /// Écrit la réponse seulement si l'invité n'avait pas répondu ou si sa réponse actuelle est l'une de
++    /// <paramref name="allowedPrevious"/> (cas vide : il ne doit pas avoir répondu). Faux si quelqu'un a répondu entre-temps.
++    /// </summary>
++    Task<bool> SaveRsvpAsync(RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, CancellationToken cancellationToken);
++
++    /// <summary>
++    /// Retire les « peut-être » d'un match : leur réponse devient « retiré automatiquement ». Rend le nombre de joueurs
++    /// retirés.
++    /// </summary>
++    Task<int> RemoveMaybesAsync(Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken);
++
+     /// <summary>Retire l'instantané ; faux s'il n'y en avait pas.</summary>
+     Task<bool> DeleteSnapshotAsync(
+         Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken);
+diff --git a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+index dd450d7..a3ced01 100644
+--- a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+@@ -199,6 +199,20 @@ public sealed class PostgresInvitationStore : IInvitationStore
+                 await count.ExecuteNonQueryAsync(cancellationToken);
+             }
+ 
++            // Entrer par une nouvelle invitation efface une réponse définitive : c'est la « autre invitation » qui permet
++            // de répondre de nouveau (US-027).
++            await using (var reset = PostgresSyncStore.Command(
++                connection,
++                transaction,
++                "DELETE FROM alfariq.rsvp_responses WHERE owner_id = @owner AND target_id = @targetId " +
++                "AND user_id = @user AND response IN ('No', 'Withdrawn', 'Removed')",
++                ("owner", invitation.OwnerId),
++                ("targetId", invitation.TargetId),
++                ("user", userId)))
++            {
++                await reset.ExecuteNonQueryAsync(cancellationToken);
++            }
++
+             await transaction.CommitAsync(cancellationToken);
+             return new AcceptResult(AcceptOutcome.Joined, invitation with { Uses = invitation.Uses + 1 }, now);
+         });
+@@ -244,39 +258,127 @@ public sealed class PostgresInvitationStore : IInvitationStore
+             return 0;
+         });
+ 
+-    public Task<DateTimeOffset?> SnapshotDateAsync(
++    public Task<bool> DeleteSnapshotAsync(
+         Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
+         WithConnectionAsync(async connection =>
+         {
+             await using var command = PostgresSyncStore.Command(
+                 connection,
+                 null,
+-                "SELECT published_at FROM alfariq.shared_snapshots " +
++                "DELETE FROM alfariq.shared_snapshots " +
+                 "WHERE owner_id = @owner AND target = @target AND target_id = @targetId",
+                 ("owner", ownerId),
+                 ("target", target.ToString()),
+                 ("targetId", targetId));
+-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+-            return await reader.ReadAsync(cancellationToken)
+-                ? reader.GetFieldValue<DateTimeOffset>(0)
+-                : (DateTimeOffset?)null;
++            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+         });
+ 
+-    public Task<bool> DeleteSnapshotAsync(
++    public Task<SnapshotRecord?> GetSnapshotAsync(
+         Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
+         WithConnectionAsync(async connection =>
+         {
+             await using var command = PostgresSyncStore.Command(
+                 connection,
+                 null,
+-                "DELETE FROM alfariq.shared_snapshots " +
++                "SELECT content, published_at FROM alfariq.shared_snapshots " +
+                 "WHERE owner_id = @owner AND target = @target AND target_id = @targetId",
+                 ("owner", ownerId),
+                 ("target", target.ToString()),
+                 ("targetId", targetId));
++            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++            return await reader.ReadAsync(cancellationToken)
++                ? new SnapshotRecord(
++                    ownerId, target, targetId, reader.GetString(0), reader.GetFieldValue<DateTimeOffset>(1))
++                : null;
++        });
++
++    public Task<IReadOnlyList<RsvpRecord>> ListRsvpAsync(
++        Guid ownerId, Guid targetId, CancellationToken cancellationToken) =>
++        WithConnectionAsync<IReadOnlyList<RsvpRecord>>(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "SELECT user_id, response, answered_at FROM alfariq.rsvp_responses " +
++                "WHERE owner_id = @owner AND target_id = @targetId ORDER BY answered_at, user_id LIMIT 1000",
++                ("owner", ownerId),
++                ("targetId", targetId));
++            var list = new List<RsvpRecord>();
++            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++            while (await reader.ReadAsync(cancellationToken))
++            {
++                list.Add(new RsvpRecord(
++                    ownerId,
++                    targetId,
++                    reader.GetGuid(0),
++                    Enum.Parse<RsvpResponse>(reader.GetString(1)),
++                    reader.GetFieldValue<DateTimeOffset>(2)));
++            }
++
++            return list;
++        });
++
++    public Task<RsvpRecord?> GetRsvpAsync(
++        Guid ownerId, Guid targetId, Guid userId, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "SELECT response, answered_at FROM alfariq.rsvp_responses " +
++                "WHERE owner_id = @owner AND target_id = @targetId AND user_id = @user",
++                ("owner", ownerId),
++                ("targetId", targetId),
++                ("user", userId));
++            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++            return await reader.ReadAsync(cancellationToken)
++                ? new RsvpRecord(
++                    ownerId,
++                    targetId,
++                    userId,
++                    Enum.Parse<RsvpResponse>(reader.GetString(0)),
++                    reader.GetFieldValue<DateTimeOffset>(1))
++                : null;
++        });
++
++    public Task<bool> SaveRsvpAsync(
++        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            // Une seule instruction : la réponse n'est écrite que si l'actuelle est l'une des permises. Deux appuis
++            // en même temps ne peuvent donc pas se croiser.
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "INSERT INTO alfariq.rsvp_responses (owner_id, target_id, user_id, response, answered_at) " +
++                "VALUES (@owner, @targetId, @user, @response, @answered) " +
++                "ON CONFLICT (owner_id, target_id, user_id) DO UPDATE " +
++                "SET response = EXCLUDED.response, answered_at = EXCLUDED.answered_at " +
++                "WHERE alfariq.rsvp_responses.response = ANY(@allowed)",
++                ("owner", record.OwnerId),
++                ("targetId", record.TargetId),
++                ("user", record.UserId),
++                ("response", record.Response.ToString()),
++                ("answered", record.AnsweredAt),
++                ("allowed", allowedPrevious.Select(response => response.ToString()).ToArray()));
+             return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+         });
+ 
++    public Task<int> RemoveMaybesAsync(
++        Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "UPDATE alfariq.rsvp_responses SET response = 'Removed', answered_at = @now " +
++                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Maybe'",
++                ("now", now),
++                ("owner", ownerId),
++                ("targetId", targetId));
++            return await command.ExecuteNonQueryAsync(cancellationToken);
++        });
++
+     public Task<MemberView?> MemberViewAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken) =>
+         WithConnectionAsync(async connection =>
+         {
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261220000000_Rsvp.Designer.cs b/src/AlFariq.Infrastructure/Migrations/20261220000000_Rsvp.Designer.cs
+new file mode 100644
+index 0000000..9089b9e
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261220000000_Rsvp.Designer.cs
+@@ -0,0 +1,28 @@
++// <auto-generated />
++using AlFariq.Infrastructure;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Infrastructure;
++using Microsoft.EntityFrameworkCore.Migrations;
++using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++[DbContext(typeof(AlFariqDbContext))]
++[Migration("20261220000000_Rsvp")]
++partial class Rsvp
++{
++    /// <inheritdoc />
++    protected override void BuildTargetModel(ModelBuilder modelBuilder)
++    {
++#pragma warning disable 612, 618
++        modelBuilder
++            .HasDefaultSchema("alfariq")
++            .HasAnnotation("ProductVersion", "10.0.0")
++            .HasAnnotation("Relational:MaxIdentifierLength", 63);
++
++        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
++#pragma warning restore 612, 618
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261220000000_Rsvp.cs b/src/AlFariq.Infrastructure/Migrations/20261220000000_Rsvp.cs
+new file mode 100644
+index 0000000..620f972
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261220000000_Rsvp.cs
+@@ -0,0 +1,44 @@
++using Microsoft.EntityFrameworkCore.Migrations;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++/// <summary>
++/// Les réponses des invités à un match (US-027), écrites en SQL et lues par <c>PostgresInvitationStore</c>. Une ligne
++/// par organisateur, match et invité : la clé primaire empêche une seconde réponse. Sécurité au niveau des lignes
++/// (RLS) sans politique, comme les autres tables : seule l'API y accède.
++/// </summary>
++public partial class Rsvp : Migration
++{
++    protected override void Up(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.Sql("""
++            CREATE TABLE alfariq.rsvp_responses (
++                owner_id uuid NOT NULL,
++                target_id uuid NOT NULL,
++                user_id uuid NOT NULL,
++                response text NOT NULL,
++                answered_at timestamptz NOT NULL,
++                CONSTRAINT pk_rsvp_responses PRIMARY KEY (owner_id, target_id, user_id),
++                CONSTRAINT ck_rsvp_responses_response CHECK (response IN ('Yes', 'Maybe', 'No', 'Withdrawn', 'Removed'))
++            )
++            """);
++        migrationBuilder.Sql("ALTER TABLE alfariq.rsvp_responses ENABLE ROW LEVEL SECURITY");
++        migrationBuilder.Sql("""
++            DO $$
++            BEGIN
++                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
++                    REVOKE ALL ON alfariq.rsvp_responses FROM anon;
++                END IF;
++                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
++                    REVOKE ALL ON alfariq.rsvp_responses FROM authenticated;
++                END IF;
++            END
++            $$
++            """);
++    }
++
++    protected override void Down(MigrationBuilder migrationBuilder) =>
++        migrationBuilder.Sql("DROP TABLE IF EXISTS alfariq.rsvp_responses");
++}
+diff --git a/src/AlFariq.UI/Components/InvitePanel.razor b/src/AlFariq.UI/Components/InvitePanel.razor
+index b57bbf0..72758e2 100644
+--- a/src/AlFariq.UI/Components/InvitePanel.razor
++++ b/src/AlFariq.UI/Components/InvitePanel.razor
+@@ -127,12 +127,30 @@
+             @if (_list is { Members.Count: > 0 } people)
+             {
+                 <h3>@L["Invite_Members"]</h3>
++                @if (Target == InvitationTarget.Match)
++                {
++                    @* US-027 : l'organisateur voit qui a répondu quoi, à chaque chargement. *@
++                    <p class="hint">@L["Rsvp_Counts", Count(people, RsvpResponse.Yes), Count(people, RsvpResponse.Maybe), Count(people, RsvpResponse.No)]</p>
++                }
+                 <ul class="squad-names">
+                     @foreach (var member in people.Members)
+                     {
+-                        <li><span dir="auto">@member.DisplayName</span></li>
++                        <li>
++                            <span dir="auto">@member.DisplayName</span>
++                            @if (Target == InvitationTarget.Match)
++                            {
++                                <span class="badge">@L[member.Response is { } response ? $"Rsvp_Status_{response}" : "Rsvp_Status_None"]</span>
++                            }
++                        </li>
+                     }
+                 </ul>
++                @if (Target == InvitationTarget.Match)
++                {
++                    <div class="actions">
++                        <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                                @onclick="RefreshAsync">@L["Rsvp_Refresh"]</button>
++                    </div>
++                }
+             }
+         }
+     </div>
+@@ -264,6 +282,23 @@
+         }
+     }
+ 
++    private static int Count(InvitationList people, RsvpResponse response) =>
++        people.Members.Count(member => member.Response == response);
++
++    private async Task RefreshAsync()
++    {
++        _busy = true;
++        _error = null;
++        try
++        {
++            await LoadAsync();
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
+     private async Task PublishAsync()
+     {
+         if (_busy || !HasSnapshot)
+diff --git a/src/AlFariq.UI/Components/MatchRsvpSettings.razor b/src/AlFariq.UI/Components/MatchRsvpSettings.razor
+new file mode 100644
+index 0000000..9495f6b
+--- /dev/null
++++ b/src/AlFariq.UI/Components/MatchRsvpSettings.razor
+@@ -0,0 +1,96 @@
++@using AlFariq.Application
++@inject IStringLocalizer<Strings> L
++@inject MatchService Service
++
++@* US-027 : ce que l'organisateur demande aux invités qui répondent « peut-être », et ce que les invités voient. *@
++<div class="card">
++    <h2>@L["RsvpSettings_Title"]</h2>
++    <p class="hint">@L["RsvpSettings_Hint"]</p>
++    <form @onsubmit="SaveAsync" @onsubmit:preventDefault>
++        <div class="field">
++            <label for="rsvp-hours-@_uid">@L["RsvpSettings_Hours"]</label>
++            <input id="rsvp-hours-@_uid" type="number" inputmode="numeric" min="@RsvpRules.MinMaybeHours"
++                   max="@RsvpRules.MaxMaybeHours" @bind="_hours" />
++        </div>
++        <div class="field">
++            <label for="rsvp-action-@_uid">@L["RsvpSettings_Action"]</label>
++            <select id="rsvp-action-@_uid" @bind="_action">
++                @foreach (var action in Enum.GetValues<MaybeAction>())
++                {
++                    <option value="@action">@L[$"RsvpAction_{action}"]</option>
++                }
++            </select>
++        </div>
++        <div class="field">
++            <label>
++                <input type="checkbox" @bind="_show" />
++                @L["RsvpSettings_Show"]
++            </label>
++        </div>
++        <div class="actions">
++            <button type="submit" class="button button--small" disabled="@_busy">@L["RsvpSettings_Save"]</button>
++        </div>
++    </form>
++    <div role="status">
++        @if (_error is not null)
++        {
++            <p class="field__error" role="alert">@L[_error]</p>
++        }
++        @if (_saved)
++        {
++            <p class="form-success">@L["RsvpSettings_Saved"]</p>
++        }
++    </div>
++</div>
++
++@code {
++    private readonly string _uid = Guid.NewGuid().ToString("N")[..6];
++    private int _hours;
++    private MaybeAction _action;
++    private bool _show;
++    private bool _busy;
++    private bool _saved;
++    private string? _error;
++
++    [Parameter, EditorRequired] public Match Match { get; set; } = default!;
++
++    /// <summary>Appelé après l'enregistrement : la page relit le match pour republier la bonne copie.</summary>
++    [Parameter] public EventCallback OnChanged { get; set; }
++
++    protected override void OnParametersSet()
++    {
++        if (_busy)
++        {
++            return;
++        }
++
++        _hours = Match.MaybeHoursBefore;
++        _action = Match.MaybeAction;
++        _show = Match.ShowAnswers;
++    }
++
++    private async Task SaveAsync()
++    {
++        _busy = true;
++        _saved = false;
++        _error = null;
++        try
++        {
++            await Service.SetRsvpPolicyAsync(Match.Id, _hours, _action, _show);
++            _saved = true;
++            await OnChanged.InvokeAsync();
++        }
++        catch (ArgumentOutOfRangeException)
++        {
++            _error = "RsvpSettings_Invalid";
++        }
++        catch (Exception exception) when (exception is KeyNotFoundException or InvalidOperationException)
++        {
++            _error = "Storage_Unavailable";
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++}
+diff --git a/src/AlFariq.UI/Pages/MatchDetails.razor b/src/AlFariq.UI/Pages/MatchDetails.razor
+index eefd261..c9803ff 100644
+--- a/src/AlFariq.UI/Pages/MatchDetails.razor
++++ b/src/AlFariq.UI/Pages/MatchDetails.razor
+@@ -106,6 +106,7 @@
+ 
+         if (_match.Status == MatchStatus.Planned)
+         {
++            <MatchRsvpSettings Match="_match" OnChanged="ReloadAsync" />
+             <InvitePanel Target="InvitationTarget.Match" TargetId="_match.Id"
+                          Title="@L["Invite_MatchTitle", L[SportLabels.SportKey(_match.SportCode)].Value].Value"
+                          StartsAt="_match.StartsAt" Location="@_match.Location"
+diff --git a/src/AlFariq.UI/Pages/SharedMatchPage.razor b/src/AlFariq.UI/Pages/SharedMatchPage.razor
+index 89c463e..c2fae97 100644
+--- a/src/AlFariq.UI/Pages/SharedMatchPage.razor
++++ b/src/AlFariq.UI/Pages/SharedMatchPage.razor
+@@ -50,7 +50,7 @@
+                     <dd class="user-text" dir="auto">@match.Location</dd>
+                 }
+                 <dt>@L["Join_PlacesLeft"]</dt>
+-                <dd>@L["Shared_PlacesLeft", match.PlacesLeft, match.Expected]</dd>
++                <dd>@L["Shared_PlacesLeft", shared.PlacesLeft, match.Expected]</dd>
+             </dl>
+             <p class="hint">@L["Shared_MatchReadOnly"]</p>
+             <p class="hint">@L["Shared_PublishedAt", Date(shared.PublishedAt)]</p>
+@@ -60,6 +60,73 @@
+             }
+         </article>
+ 
++        @if (shared.Rsvp is { } rsvp)
++        {
++            <div class="card">
++                <h2>@L["Rsvp_Title"]</h2>
++                @if (rsvp.MyResponse is { } mine)
++                {
++                    <p><strong>@L["Rsvp_Mine", L[RsvpStatusKey(mine)].Value]</strong></p>
++                }
++                else
++                {
++                    <p>@L["Rsvp_NotAnswered"]</p>
++                }
++
++                @if (rsvp.MyResponse == RsvpResponse.Maybe && rsvp.MaybeDeadline is { } deadline)
++                {
++                    <p class="field__warning" role="status">@L["Rsvp_MaybeDeadline", Date(deadline)]</p>
++                }
++
++                @if (rsvp.MyResponse is { } answered && RsvpRules.IsFinal(answered))
++                {
++                    <p class="hint">@L["Rsvp_Locked"]</p>
++                }
++                else if (!IsOpen(match))
++                {
++                    <p class="hint">@L["Rsvp_Closed"]</p>
++                }
++                else
++                {
++                    <div class="actions">
++                        @if (rsvp.MyResponse is null)
++                        {
++                            <button type="button" class="button" disabled="@_busy" @onclick="() => RespondAsync(RsvpAnswer.Yes)">@L["Rsvp_Yes"]</button>
++                            <button type="button" class="button button--ghost" disabled="@_busy" @onclick="() => RespondAsync(RsvpAnswer.Maybe)">@L["Rsvp_Maybe"]</button>
++                            <button type="button" class="button button--ghost" disabled="@_busy" @onclick="() => RespondAsync(RsvpAnswer.No)">@L["Rsvp_No"]</button>
++                        }
++                        else
++                        {
++                            @if (rsvp.MyResponse == RsvpResponse.Maybe)
++                            {
++                                <button type="button" class="button" disabled="@_busy" @onclick="() => RespondAsync(RsvpAnswer.Yes)">@L["Rsvp_Confirm"]</button>
++                            }
++                            <button type="button" class="button button--ghost" disabled="@_busy" @onclick="() => RespondAsync(RsvpAnswer.Withdraw)">@L["Rsvp_Withdraw"]</button>
++                        }
++                    </div>
++                }
++
++                @if (_respondError is { } respondError)
++                {
++                    <p class="field__error" role="alert">@L[ProblemKey(respondError)]</p>
++                }
++
++                <p class="hint">@L["Rsvp_Counts", rsvp.Yes, rsvp.Maybe, rsvp.No]</p>
++                @if (rsvp.Answers is { Count: > 0 } entries)
++                {
++                    <ul class="player-list">
++                        @foreach (var entry in entries)
++                        {
++                            <li>
++                                <span class="player-list__name" dir="auto">@entry.Name</span>
++                                <span class="player-list__details"><span class="badge">@L[RsvpStatusKey(entry.Response)]</span></span>
++                            </li>
++                        }
++                    </ul>
++                }
++            </div>
++        }
++
+         <div class="card">
+             <h2>@L["Shared_Registered"]</h2>
+             @if (match.Players.Count == 0)
+@@ -106,6 +173,7 @@
+     private SharedResult<SharedMatchView>? _view;
+     private InvitationProblem? _problem;
+     private InvitationProblem? _leaveError;
++    private InvitationProblem? _respondError;
+     private bool _confirmLeave;
+     private bool _busy;
+ 
+@@ -126,6 +194,39 @@
+         }
+     }
+ 
++    // Un match terminé, annulé ou commencé n'accepte plus de réponses.
++    private bool IsOpen(MatchSnapshot match) =>
++        match.Status == MatchStatus.Planned && match.StartsAt > Clock.GetUtcNow();
++
++    private async Task RespondAsync(RsvpAnswer answer)
++    {
++        if (_busy)
++        {
++            return;
++        }
++
++        _busy = true;
++        _respondError = null;
++        try
++        {
++            var result = await Shared.RespondAsync(InvitationId, answer);
++            if (result.Succeeded && _view?.Value is { } current)
++            {
++                _view = SharedResult<SharedMatchView>.Success(current with { Rsvp = result.Value });
++            }
++            else if (!result.Succeeded)
++            {
++                _respondError = result.Problem;
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    internal static string RsvpStatusKey(RsvpResponse response) => $"Rsvp_Status_{response}";
++
+     private async Task LeaveAsync()
+     {
+         _busy = true;
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index 5102c1c..77c2450 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -835,7 +835,7 @@
+   <data name="MatchShare_Hint" xml:space="preserve"><value>يرى المدعوون نسخة للقراءة فقط: التاريخ والمكان والصيغة والحالة والأماكن المتبقية وأسماء اللاعبين المسجلين، دون ملاحظات أو مستويات. لا تتغير إلا عندما تحدّثها.</value></data>
+   <data name="MatchShare_NotPublished" xml:space="preserve"><value>لم تُنشر المباراة بعد: لا يرى المدعوون شيئًا.</value></data>
+   <data name="MatchShare_Publish" xml:space="preserve"><value>نشر المباراة</value></data>
+-  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>ترى المباراة كما نشرها المنظّم: لا يمكنك تعديلها. ستأتي ردود «سآتي» لاحقًا؛ حاليًا هؤلاء هم اللاعبون الذين سجّلهم المنظّم.</value></data>
++  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>ترى المباراة كما نشرها المنظّم: لا يمكنك تعديلها لكن يمكنك الرد أدناه.</value></data>
+   <data name="Shared_Registered" xml:space="preserve"><value>اللاعبون المسجلون</value></data>
+   <data name="Shared_NoPlayers" xml:space="preserve"><value>لا يوجد لاعب مسجل بعد.</value></data>
+   <data name="Shared_PlacesLeft" xml:space="preserve"><value>{0} (من {1} متوقعين)</value></data>
+@@ -843,6 +843,38 @@
+   <data name="Shared_LeaveMatchConfirm" xml:space="preserve"><value>نعم، مغادرة المباراة</value></data>
+   <data name="Shared_LeaveMatchHint" xml:space="preserve"><value>يمكنك المغادرة في أي وقت. للعودة ستحتاج إلى رابط دعوة.</value></data>
+   <data name="Join_SeeMatch" xml:space="preserve"><value>ستجد التاريخ والمكان واللاعبين المسجلين في «انضماماتي».</value></data>
++  <data name="Rsvp_Title" xml:space="preserve"><value>ردّي</value></data>
++  <data name="Rsvp_Mine" xml:space="preserve"><value>ردّك: {0}</value></data>
++  <data name="Rsvp_NotAnswered" xml:space="preserve"><value>لم تردّ بعد.</value></data>
++  <data name="Rsvp_Yes" xml:space="preserve"><value>سآتي</value></data>
++  <data name="Rsvp_Maybe" xml:space="preserve"><value>ربما</value></data>
++  <data name="Rsvp_No" xml:space="preserve"><value>لن آتي</value></data>
++  <data name="Rsvp_Confirm" xml:space="preserve"><value>أؤكد: سآتي</value></data>
++  <data name="Rsvp_Withdraw" xml:space="preserve"><value>الانسحاب</value></data>
++  <data name="Rsvp_Status_Yes" xml:space="preserve"><value>سيأتي</value></data>
++  <data name="Rsvp_Status_Maybe" xml:space="preserve"><value>ربما</value></data>
++  <data name="Rsvp_Status_No" xml:space="preserve"><value>لن يأتي</value></data>
++  <data name="Rsvp_Status_Withdrawn" xml:space="preserve"><value>انسحب</value></data>
++  <data name="Rsvp_Status_Removed" xml:space="preserve"><value>أُزيل تلقائيًا</value></data>
++  <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
++  <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
++  <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>
++  <data name="Rsvp_Closed" xml:space="preserve"><value>لم تعد هذه المباراة تقبل الردود.</value></data>
++  <data name="Rsvp_Counts" xml:space="preserve"><value>{0} سيأتون · {1} ربما · {2} لن يأتوا</value></data>
++  <data name="Rsvp_Refresh" xml:space="preserve"><value>تحديث الردود</value></data>
++  <data name="RsvpSettings_Title" xml:space="preserve"><value>ردود المدعوين</value></data>
++  <data name="RsvpSettings_Hint" xml:space="preserve"><value>حدّد ما يحدث لمن يردّ بـ«ربما». يرى المدعوون هذه الإعدادات عندما تنشر المباراة من جديد.</value></data>
++  <data name="RsvpSettings_Hours" xml:space="preserve"><value>مهلة «ربما» (بالساعات قبل المباراة)</value></data>
++  <data name="RsvpSettings_Action" xml:space="preserve"><value>عند اقتراب المهلة</value></data>
++  <data name="RsvpSettings_Show" xml:space="preserve"><value>إظهار من ردّ بماذا لجميع المدعوين</value></data>
++  <data name="RsvpSettings_Save" xml:space="preserve"><value>حفظ</value></data>
++  <data name="RsvpSettings_Saved" xml:space="preserve"><value>تم حفظ الإعدادات. انشر المباراة من جديد لتطبيقها.</value></data>
++  <data name="RsvpSettings_Invalid" xml:space="preserve"><value>يجب أن تكون المهلة من 1 إلى 168 ساعة.</value></data>
++  <data name="RsvpAction_Remind" xml:space="preserve"><value>تذكير اللاعب داخل التطبيق</value></data>
++  <data name="RsvpAction_Remove" xml:space="preserve"><value>إزالة اللاعب تلقائيًا</value></data>
++  <data name="RsvpAction_None" xml:space="preserve"><value>عدم فعل شيء</value></data>
++  <data name="Invite_Problem_Locked" xml:space="preserve"><value>ردّك نهائي: تحتاج إلى دعوة جديدة من المنظّم.</value></data>
++  <data name="Invite_Problem_Closed" xml:space="preserve"><value>لم تعد هذه المباراة تقبل هذا الرد (انتهت أو أُلغيت أو بدأت أو انتهت المهلة).</value></data>
+   <data name="Join_SeeTeam" xml:space="preserve"><value>ستجد الفريق وتشكيلته ومبارياته القادمة في «انضماماتي».</value></data>
+   <data name="Invite_Problem_NotPublished" xml:space="preserve"><value>لم ينشر المنظّم الفريق بعد.</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index 40d7c0b..f9f0bd7 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -835,7 +835,7 @@
+   <data name="MatchShare_Hint" xml:space="preserve"><value>Guests see a read-only copy: date, place, format, status, places left and the names of registered players, with no notes or levels. It only changes when you update it.</value></data>
+   <data name="MatchShare_NotPublished" xml:space="preserve"><value>The match is not published yet: guests see nothing.</value></data>
+   <data name="MatchShare_Publish" xml:space="preserve"><value>Publish the match</value></data>
+-  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>You see the match as the organizer published it: you cannot edit it. “I'm coming” answers will come later; for now these are the players registered by the organizer.</value></data>
++  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>You see the match as the organizer published it: you cannot edit it, but you can answer below.</value></data>
+   <data name="Shared_Registered" xml:space="preserve"><value>Registered players</value></data>
+   <data name="Shared_NoPlayers" xml:space="preserve"><value>No registered player yet.</value></data>
+   <data name="Shared_PlacesLeft" xml:space="preserve"><value>{0} (of {1} expected)</value></data>
+@@ -843,6 +843,38 @@
+   <data name="Shared_LeaveMatchConfirm" xml:space="preserve"><value>Yes, leave the match</value></data>
+   <data name="Shared_LeaveMatchHint" xml:space="preserve"><value>You can leave at any time. To come back you will need an invitation link.</value></data>
+   <data name="Join_SeeMatch" xml:space="preserve"><value>Find the date, the place and the registered players in “My memberships”.</value></data>
++  <data name="Rsvp_Title" xml:space="preserve"><value>My answer</value></data>
++  <data name="Rsvp_Mine" xml:space="preserve"><value>Your answer: {0}</value></data>
++  <data name="Rsvp_NotAnswered" xml:space="preserve"><value>You have not answered yet.</value></data>
++  <data name="Rsvp_Yes" xml:space="preserve"><value>I'm coming</value></data>
++  <data name="Rsvp_Maybe" xml:space="preserve"><value>Maybe</value></data>
++  <data name="Rsvp_No" xml:space="preserve"><value>I'm not coming</value></data>
++  <data name="Rsvp_Confirm" xml:space="preserve"><value>I confirm: I'm coming</value></data>
++  <data name="Rsvp_Withdraw" xml:space="preserve"><value>Withdraw</value></data>
++  <data name="Rsvp_Status_Yes" xml:space="preserve"><value>Coming</value></data>
++  <data name="Rsvp_Status_Maybe" xml:space="preserve"><value>Maybe</value></data>
++  <data name="Rsvp_Status_No" xml:space="preserve"><value>Not coming</value></data>
++  <data name="Rsvp_Status_Withdrawn" xml:space="preserve"><value>Withdrawn</value></data>
++  <data name="Rsvp_Status_Removed" xml:space="preserve"><value>Removed automatically</value></data>
++  <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
++  <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
++  <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>
++  <data name="Rsvp_Closed" xml:space="preserve"><value>This match no longer accepts answers.</value></data>
++  <data name="Rsvp_Counts" xml:space="preserve"><value>{0} coming · {1} maybe · {2} not coming</value></data>
++  <data name="Rsvp_Refresh" xml:space="preserve"><value>Refresh answers</value></data>
++  <data name="RsvpSettings_Title" xml:space="preserve"><value>Guests' answers</value></data>
++  <data name="RsvpSettings_Hint" xml:space="preserve"><value>Set what happens to a “maybe”. Guests see these settings when you publish the match again.</value></data>
++  <data name="RsvpSettings_Hours" xml:space="preserve"><value>“Maybe” deadline (hours before the match)</value></data>
++  <data name="RsvpSettings_Action" xml:space="preserve"><value>When the deadline approaches</value></data>
++  <data name="RsvpSettings_Show" xml:space="preserve"><value>Show every guest who answered what</value></data>
++  <data name="RsvpSettings_Save" xml:space="preserve"><value>Save</value></data>
++  <data name="RsvpSettings_Saved" xml:space="preserve"><value>Settings saved. Publish the match again to apply them.</value></data>
++  <data name="RsvpSettings_Invalid" xml:space="preserve"><value>The deadline must be 1 to 168 hours.</value></data>
++  <data name="RsvpAction_Remind" xml:space="preserve"><value>Remind the player in the app</value></data>
++  <data name="RsvpAction_Remove" xml:space="preserve"><value>Remove the player automatically</value></data>
++  <data name="RsvpAction_None" xml:space="preserve"><value>Do nothing</value></data>
++  <data name="Invite_Problem_Locked" xml:space="preserve"><value>Your answer is final: you need a new invitation from the organizer.</value></data>
++  <data name="Invite_Problem_Closed" xml:space="preserve"><value>This match no longer accepts this answer (finished, cancelled, started or deadline passed).</value></data>
+   <data name="Join_SeeTeam" xml:space="preserve"><value>Find the team, its squad and its upcoming matches in “My memberships”.</value></data>
+   <data name="Invite_Problem_NotPublished" xml:space="preserve"><value>The organizer has not published the team yet.</value></data>
+ </root>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index 9ceff7f..be3acb8 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -855,7 +855,7 @@
+   <data name="MatchShare_Hint" xml:space="preserve"><value>Les invités voient une copie en lecture seule : date, lieu, format, statut, places restantes et noms des joueurs inscrits, sans notes ni niveaux. Elle ne change que lorsque tu la mets à jour.</value></data>
+   <data name="MatchShare_NotPublished" xml:space="preserve"><value>Le match n'est pas encore publié : les invités ne voient rien.</value></data>
+   <data name="MatchShare_Publish" xml:space="preserve"><value>Publier le match</value></data>
+-  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>Tu vois le match tel que l'organisateur l'a publié : tu ne peux pas le modifier. Les réponses « Je viens » arriveront plus tard ; pour l'instant, ce sont les joueurs inscrits par l'organisateur.</value></data>
++  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>Tu vois le match tel que l'organisateur l'a publié : tu ne peux pas le modifier, mais tu peux répondre ci-dessous.</value></data>
+   <data name="Shared_Registered" xml:space="preserve"><value>Joueurs inscrits</value></data>
+   <data name="Shared_NoPlayers" xml:space="preserve"><value>Aucun joueur inscrit pour l'instant.</value></data>
+   <data name="Shared_PlacesLeft" xml:space="preserve"><value>{0} (sur {1} attendus)</value></data>
+@@ -863,6 +863,38 @@
+   <data name="Shared_LeaveMatchConfirm" xml:space="preserve"><value>Oui, quitter le match</value></data>
+   <data name="Shared_LeaveMatchHint" xml:space="preserve"><value>Tu peux te retirer quand tu veux. Pour revenir, il faudra un lien d'invitation.</value></data>
+   <data name="Join_SeeMatch" xml:space="preserve"><value>Retrouve la date, le lieu et les joueurs inscrits dans « Mes adhésions ».</value></data>
++  <data name="Rsvp_Title" xml:space="preserve"><value>Ma réponse</value></data>
++  <data name="Rsvp_Mine" xml:space="preserve"><value>Ta réponse : {0}</value></data>
++  <data name="Rsvp_NotAnswered" xml:space="preserve"><value>Tu n'as pas encore répondu.</value></data>
++  <data name="Rsvp_Yes" xml:space="preserve"><value>Je viens</value></data>
++  <data name="Rsvp_Maybe" xml:space="preserve"><value>Peut-être</value></data>
++  <data name="Rsvp_No" xml:space="preserve"><value>Je ne viens pas</value></data>
++  <data name="Rsvp_Confirm" xml:space="preserve"><value>Je confirme : je viens</value></data>
++  <data name="Rsvp_Withdraw" xml:space="preserve"><value>Me retirer</value></data>
++  <data name="Rsvp_Status_Yes" xml:space="preserve"><value>Je viens</value></data>
++  <data name="Rsvp_Status_Maybe" xml:space="preserve"><value>Peut-être</value></data>
++  <data name="Rsvp_Status_No" xml:space="preserve"><value>Ne vient pas</value></data>
++  <data name="Rsvp_Status_Withdrawn" xml:space="preserve"><value>Retiré</value></data>
++  <data name="Rsvp_Status_Removed" xml:space="preserve"><value>Retiré automatiquement</value></data>
++  <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
++  <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
++  <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>
++  <data name="Rsvp_Closed" xml:space="preserve"><value>Ce match n'accepte plus de réponses.</value></data>
++  <data name="Rsvp_Counts" xml:space="preserve"><value>{0} viennent · {1} peut-être · {2} ne viennent pas</value></data>
++  <data name="Rsvp_Refresh" xml:space="preserve"><value>Actualiser les réponses</value></data>
++  <data name="RsvpSettings_Title" xml:space="preserve"><value>Réponses des invités</value></data>
++  <data name="RsvpSettings_Hint" xml:space="preserve"><value>Règle ce qui se passe pour un « peut-être ». Les invités voient ces réglages quand tu publies de nouveau le match.</value></data>
++  <data name="RsvpSettings_Hours" xml:space="preserve"><value>Délai du « peut-être » (heures avant le match)</value></data>
++  <data name="RsvpSettings_Action" xml:space="preserve"><value>À l'approche du délai</value></data>
++  <data name="RsvpSettings_Show" xml:space="preserve"><value>Montrer à tous les invités qui a répondu quoi</value></data>
++  <data name="RsvpSettings_Save" xml:space="preserve"><value>Enregistrer</value></data>
++  <data name="RsvpSettings_Saved" xml:space="preserve"><value>Réglages enregistrés. Publie de nouveau le match pour les appliquer.</value></data>
++  <data name="RsvpSettings_Invalid" xml:space="preserve"><value>Le délai doit être de 1 à 168 heures.</value></data>
++  <data name="RsvpAction_Remind" xml:space="preserve"><value>Rappeler le joueur dans l'appli</value></data>
++  <data name="RsvpAction_Remove" xml:space="preserve"><value>Retirer le joueur automatiquement</value></data>
++  <data name="RsvpAction_None" xml:space="preserve"><value>Ne rien faire</value></data>
++  <data name="Invite_Problem_Locked" xml:space="preserve"><value>Ta réponse est définitive : il faut une nouvelle invitation de l'organisateur.</value></data>
++  <data name="Invite_Problem_Closed" xml:space="preserve"><value>Ce match n'accepte plus cette réponse (terminé, annulé, commencé ou délai passé).</value></data>
+   <data name="Join_SeeTeam" xml:space="preserve"><value>Retrouve l'équipe, son effectif et ses matchs à venir dans « Mes adhésions ».</value></data>
+   <data name="Invite_Problem_NotPublished" xml:space="preserve"><value>L'organisateur n'a pas encore publié l'équipe.</value></data>
+ </root>
+diff --git a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+index 051d8ab..f314c3f 100644
+--- a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
++++ b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+@@ -13,6 +13,7 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+     private readonly List<InvitationRecord> _links = [];
+     private readonly List<InvitationMemberRecord> _members = [];
+     private readonly Dictionary<(Guid Owner, InvitationTarget Target, Guid TargetId), SnapshotRecord> _snapshots = [];
++    private readonly List<RsvpRecord> _rsvps = [];
+ 
+     public IReadOnlyList<InvitationRecord> Links
+     {
+@@ -118,6 +119,8 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+                 return Task.FromResult(new AcceptResult(refusal, link, null));
+             }
+ 
++            _rsvps.RemoveAll(rsvp => rsvp.OwnerId == link.OwnerId && rsvp.TargetId == link.TargetId
++                && rsvp.UserId == userId && RsvpRules.IsFinal(rsvp.Response));
+             _members.Add(new InvitationMemberRecord(link.Id, userId, displayName, now));
+             _links[index] = link with { Uses = link.Uses + 1 };
+             return Task.FromResult(new AcceptResult(AcceptOutcome.Joined, _links[index], now));
+@@ -147,16 +150,6 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+         return Task.CompletedTask;
+     }
+ 
+-    public Task<DateTimeOffset?> SnapshotDateAsync(
+-        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken)
+-    {
+-        lock (_gate)
+-        {
+-            return Task.FromResult(
+-                _snapshots.TryGetValue((ownerId, target, targetId), out var found) ? found.PublishedAt : (DateTimeOffset?)null);
+-        }
+-    }
+-
+     public Task<bool> DeleteSnapshotAsync(
+         Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken)
+     {
+@@ -196,4 +189,74 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+             return Task.FromResult(true);
+         }
+     }
++
++    public Task<SnapshotRecord?> GetSnapshotAsync(
++        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            _snapshots.TryGetValue((ownerId, target, targetId), out var found);
++            return Task.FromResult(found);
++        }
++    }
++
++    public Task<IReadOnlyList<RsvpRecord>> ListRsvpAsync(Guid ownerId, Guid targetId, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult<IReadOnlyList<RsvpRecord>>(
++                _rsvps.Where(rsvp => rsvp.OwnerId == ownerId && rsvp.TargetId == targetId).ToList());
++        }
++    }
++
++    public Task<RsvpRecord?> GetRsvpAsync(Guid ownerId, Guid targetId, Guid userId, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult(_rsvps.FirstOrDefault(
++                rsvp => rsvp.OwnerId == ownerId && rsvp.TargetId == targetId && rsvp.UserId == userId));
++        }
++    }
++
++    public Task<bool> SaveRsvpAsync(
++        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            var index = _rsvps.FindIndex(rsvp => rsvp.OwnerId == record.OwnerId
++                && rsvp.TargetId == record.TargetId && rsvp.UserId == record.UserId);
++            if (index < 0)
++            {
++                _rsvps.Add(record);
++                return Task.FromResult(true);
++            }
++
++            if (!allowedPrevious.Contains(_rsvps[index].Response))
++            {
++                return Task.FromResult(false);
++            }
++
++            _rsvps[index] = record;
++            return Task.FromResult(true);
++        }
++    }
++
++    public Task<int> RemoveMaybesAsync(Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            var count = 0;
++            for (var i = 0; i < _rsvps.Count; i++)
++            {
++                if (_rsvps[i].OwnerId == ownerId && _rsvps[i].TargetId == targetId
++                    && _rsvps[i].Response == RsvpResponse.Maybe)
++                {
++                    _rsvps[i] = _rsvps[i] with { Response = RsvpResponse.Removed, AnsweredAt = now };
++                    count++;
++                }
++            }
++
++            return Task.FromResult(count);
++        }
++    }
+ }
+diff --git a/tests/AlFariq.Api.Tests/RsvpServiceTests.cs b/tests/AlFariq.Api.Tests/RsvpServiceTests.cs
+new file mode 100644
+index 0000000..8848a3c
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/RsvpServiceTests.cs
+@@ -0,0 +1,399 @@
++using AlFariq.Domain;
++using AutoFixture;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>US-027 : les réponses des invités à un match, côté serveur.</summary>
++public class RsvpServiceTests
++{
++    private const string LinkBase = "https://api.example.test";
++
++    private static readonly DateTimeOffset Start = new(2026, 12, 20, 10, 0, 0, TimeSpan.Zero);
++    private static readonly DateTimeOffset Kickoff = new(2026, 12, 24, 20, 0, 0, TimeSpan.Zero);
++
++    private readonly Fixture _fixture = new();
++    private readonly InMemoryInvitationStore _store = new();
++    private readonly MovingClock _clock = new(Start);
++    private readonly InvitationService _service;
++    private readonly Guid _organizer = Guid.NewGuid();
++    private readonly Guid _matchId = Guid.NewGuid();
++
++    public RsvpServiceTests() => _service = new InvitationService(_store, _clock);
++
++    private static MatchSnapshot Match(
++        MaybeAction action = MaybeAction.Remind, int hours = 24, bool show = false, MatchStatus status = MatchStatus.Planned) =>
++        new(Kickoff, 60, SportCatalog.FootballCode, 5, false, "Stade", status, ["Karim"], hours, action, show);
++
++    private Task PublishAsync(MatchSnapshot match) =>
++        _service.PublishMatchAsync(_organizer, _matchId, match, CancellationToken.None);
++
++    private async Task<(Guid User, Guid Invitation, string Token)> JoinAsync(string name = "Sami")
++    {
++        var created = await _service.CreateAsync(
++            _organizer,
++            new CreateInvitationRequest(InvitationTarget.Match, _matchId, "Match", Kickoff, null, 20, 7),
++            LinkBase,
++            CancellationToken.None);
++        var token = created.Link[(created.Link.LastIndexOf('/') + 1)..];
++        var user = Guid.NewGuid();
++        var accepted = await _service.AcceptAsync(user, new AcceptInvitationRequest(token, name), CancellationToken.None);
++        return (user, accepted.Joined.InvitationId, token);
++    }
++
++    private Task<MatchRsvp> RespondAsync(Guid user, Guid invitation, RsvpAnswer answer) =>
++        _service.RespondAsync(user, invitation, new RespondRequest(answer), CancellationToken.None);
++
++    private static async Task<string> CodeOfAsync(Func<Task> action) =>
++        (await action.Should().ThrowAsync<InvitationRequestException>()).Which.Code;
++
++    [Fact]
++    public async Task A_guest_answers_yes_and_the_counts_follow()
++    {
++        // Arrange
++        await PublishAsync(Match());
++        var (user, invitation, _) = await JoinAsync();
++
++        // Act
++        var rsvp = await RespondAsync(user, invitation, RsvpAnswer.Yes);
++
++        // Assert
++        rsvp.MyResponse.Should().Be(RsvpResponse.Yes);
++        rsvp.Yes.Should().Be(1);
++        rsvp.Maybe.Should().Be(0);
++        (await _service.SharedMatchAsync(user, invitation, CancellationToken.None)).PlacesLeft.Should().Be(8);
++    }
++
++    [Fact]
++    public async Task A_maybe_can_be_confirmed()
++    {
++        // Arrange
++        await PublishAsync(Match());
++        var (user, invitation, _) = await JoinAsync();
++        await RespondAsync(user, invitation, RsvpAnswer.Maybe);
++
++        // Act
++        var rsvp = await RespondAsync(user, invitation, RsvpAnswer.Yes);
++
++        // Assert
++        rsvp.MyResponse.Should().Be(RsvpResponse.Yes);
++        rsvp.Maybe.Should().Be(0);
++    }
++
++    [Theory]
++    [InlineData(RsvpAnswer.Yes)]
++    [InlineData(RsvpAnswer.Maybe)]
++    public async Task A_confirmed_or_hesitant_guest_can_withdraw_and_the_place_is_freed(RsvpAnswer first)
++    {
++        // Arrange
++        await PublishAsync(Match());
++        var (user, invitation, _) = await JoinAsync();
++        await RespondAsync(user, invitation, first);
++
++        // Act
++        var rsvp = await RespondAsync(user, invitation, RsvpAnswer.Withdraw);
++
++        // Assert
++        rsvp.MyResponse.Should().Be(RsvpResponse.Withdrawn);
++        rsvp.Yes.Should().Be(0);
++        (await _service.SharedMatchAsync(user, invitation, CancellationToken.None)).PlacesLeft.Should().Be(9);
++    }
++
++    [Theory]
++    [InlineData(RsvpAnswer.No)]
++    [InlineData(RsvpAnswer.Yes)]
++    public async Task A_refusal_or_a_withdrawal_is_final(RsvpAnswer secondTry)
++    {
++        // Arrange
++        await PublishAsync(Match());
++        var (user, invitation, _) = await JoinAsync();
++        await RespondAsync(user, invitation, RsvpAnswer.No);
++
++        // Act
++        var change = () => RespondAsync(user, invitation, secondTry);
++
++        // Assert
++        (await CodeOfAsync(change)).Should().Be("locked");
++        (await _service.SharedMatchAsync(user, invitation, CancellationToken.None)).Rsvp!.MyResponse
++            .Should().Be(RsvpResponse.No);
++    }
++
++    [Fact]
++    public async Task Another_invitation_from_the_organizer_lets_a_refused_guest_answer_again()
++    {
++        // Arrange
++        await PublishAsync(Match());
++        var (user, firstInvitation, firstToken) = await JoinAsync();
++        await RespondAsync(user, firstInvitation, RsvpAnswer.No);
++        var second = await _service.CreateAsync(
++            _organizer,
++            new CreateInvitationRequest(InvitationTarget.Match, _matchId, "Match", Kickoff, null, 5, 7),
++            LinkBase,
++            CancellationToken.None);
++
++        // Act
++        _clock.Set(Start.AddHours(1));
++        var sameLinkAgain = await _service.AcceptAsync(
++            user, new AcceptInvitationRequest(firstToken, "Sami"), CancellationToken.None);
++        var stillFinal = await CodeOfAsync(() => RespondAsync(user, firstInvitation, RsvpAnswer.Yes));
++        var secondToken = second.Link[(second.Link.LastIndexOf('/') + 1)..];
++        var newLink = await _service.AcceptAsync(
++            user, new AcceptInvitationRequest(secondToken, "Sami"), CancellationToken.None);
++        var rsvp = await RespondAsync(user, newLink.Joined.InvitationId, RsvpAnswer.Yes);
++
++        // Assert
++        sameLinkAgain.AlreadyMember.Should().BeTrue();
++        stillFinal.Should().Be("locked");
++        rsvp.MyResponse.Should().Be(RsvpResponse.Yes);
++        (await _service.JoinedAsync(user, CancellationToken.None)).Items.Should().ContainSingle()
++            .Which.InvitationId.Should().Be(newLink.Joined.InvitationId);
++    }
++
++    [Fact]
++    public async Task A_guest_cannot_withdraw_before_answering_and_a_maybe_cannot_become_a_refusal()
++    {
++        // Arrange
++        await PublishAsync(Match());
++        var (user, invitation, _) = await JoinAsync();
++
++        // Act
++        var early = await CodeOfAsync(() => RespondAsync(user, invitation, RsvpAnswer.Withdraw));
++        await RespondAsync(user, invitation, RsvpAnswer.Maybe);
++        var refuse = await CodeOfAsync(() => RespondAsync(user, invitation, RsvpAnswer.No));
++
++        // Assert
++        early.Should().Be("locked");
++        refuse.Should().Be("locked");
++    }
++
++    [Fact]
++    public async Task A_late_maybe_is_removed_when_the_organizer_asked_for_it_and_without_a_scheduler()
++    {
++        // Arrange
++        await PublishAsync(Match(MaybeAction.Remove, hours: 24));
++        var (maybe, maybeInvitation, _) = await JoinAsync("Maybe");
++        var (sure, sureInvitation, _) = await JoinAsync("Sure");
++        await RespondAsync(maybe, maybeInvitation, RsvpAnswer.Maybe);
++        await RespondAsync(sure, sureInvitation, RsvpAnswer.Yes);
++
++        // Act
++        _clock.Set(Kickoff.AddHours(-23));
++        var view = await _service.SharedMatchAsync(maybe, maybeInvitation, CancellationToken.None);
++        var confirm = () => RespondAsync(maybe, maybeInvitation, RsvpAnswer.Yes);
++
++        // Assert
++        view.Rsvp!.MyResponse.Should().Be(RsvpResponse.Removed);
++        view.Rsvp.Yes.Should().Be(1);
++        view.Rsvp.Maybe.Should().Be(0);
++        (await CodeOfAsync(confirm)).Should().Be("locked");
++    }
++
++    [Fact]
++    public async Task A_maybe_before_the_deadline_stays_and_can_still_be_confirmed()
++    {
++        // Arrange
++        await PublishAsync(Match(MaybeAction.Remove, hours: 24));
++        var (user, invitation, _) = await JoinAsync();
++        await RespondAsync(user, invitation, RsvpAnswer.Maybe);
++        _clock.Set(Kickoff.AddHours(-25));
++
++        // Act
++        var view = await _service.SharedMatchAsync(user, invitation, CancellationToken.None);
++        var rsvp = await RespondAsync(user, invitation, RsvpAnswer.Yes);
++
++        // Assert
++        view.Rsvp!.MyResponse.Should().Be(RsvpResponse.Maybe);
++        view.Rsvp.MaybeDeadline.Should().Be(Kickoff.AddHours(-24));
++        rsvp.MyResponse.Should().Be(RsvpResponse.Yes);
++    }
++
++    [Theory]
++    [InlineData(MaybeAction.Remind)]
++    [InlineData(MaybeAction.None)]
++    public async Task A_late_maybe_stays_when_the_organizer_only_reminds_or_does_nothing(MaybeAction action)
++    {
++        // Arrange
++        await PublishAsync(Match(action, hours: 24));
++        var (user, invitation, _) = await JoinAsync();
++        await RespondAsync(user, invitation, RsvpAnswer.Maybe);
++        _clock.Set(Kickoff.AddHours(-2));
++
++        // Act
++        var view = await _service.SharedMatchAsync(user, invitation, CancellationToken.None);
++
++        // Assert
++        view.Rsvp!.MyResponse.Should().Be(RsvpResponse.Maybe);
++        view.Rsvp.MaybeDeadline.Should().Be(action == MaybeAction.None ? null : Kickoff.AddHours(-24));
++    }
++
++    [Fact]
++    public async Task A_new_maybe_is_refused_once_the_removal_deadline_has_passed()
++    {
++        // Arrange
++        await PublishAsync(Match(MaybeAction.Remove, hours: 24));
++        var (user, invitation, _) = await JoinAsync();
++        _clock.Set(Kickoff.AddHours(-3));
++
++        // Act
++        var maybe = () => RespondAsync(user, invitation, RsvpAnswer.Maybe);
++        var yes = await RespondAsync(user, invitation, RsvpAnswer.Yes);
++
++        // Assert
++        (await CodeOfAsync(maybe)).Should().Be("closed");
++        yes.MyResponse.Should().Be(RsvpResponse.Yes);
++    }
++
++    [Theory]
++    [InlineData(MatchStatus.Cancelled)]
++    [InlineData(MatchStatus.Finished)]
++    public async Task A_match_that_is_cancelled_or_finished_takes_no_answers(MatchStatus status)
++    {
++        // Arrange
++        await PublishAsync(Match(status: status));
++        var (user, invitation, _) = await JoinAsync();
++
++        // Act
++        var answer = () => RespondAsync(user, invitation, RsvpAnswer.Yes);
++
++        // Assert
++        (await CodeOfAsync(answer)).Should().Be("closed");
++    }
++
++    [Fact]
++    public async Task A_match_that_has_started_takes_no_answers()
++    {
++        // Arrange
++        await PublishAsync(Match());
++        var (user, invitation, _) = await JoinAsync();
++        _clock.Set(Kickoff.AddMinutes(1));
++
++        // Act
++        var answer = () => RespondAsync(user, invitation, RsvpAnswer.Yes);
++
++        // Assert
++        (await CodeOfAsync(answer)).Should().Be("closed");
++    }
++
++    [Fact]
++    public async Task Answers_are_hidden_from_other_guests_unless_the_organizer_decided_otherwise()
++    {
++        // Arrange
++        await PublishAsync(Match(show: false));
++        var (sami, samiInvitation, _) = await JoinAsync("Sami");
++        var (karim, karimInvitation, _) = await JoinAsync("Karim");
++        await RespondAsync(sami, samiInvitation, RsvpAnswer.Yes);
++
++        // Act
++        var hidden = await _service.SharedMatchAsync(karim, karimInvitation, CancellationToken.None);
++        await PublishAsync(Match(show: true));
++        var shown = await _service.SharedMatchAsync(karim, karimInvitation, CancellationToken.None);
++
++        // Assert
++        hidden.Rsvp!.Answers.Should().BeNull();
++        hidden.Rsvp.Yes.Should().Be(1);
++        shown.Rsvp!.Answers.Should().ContainSingle().Which.Should().Be(new RsvpEntry("Sami", RsvpResponse.Yes));
++    }
++
++    [Fact]
++    public async Task The_organizer_sees_who_answered_what()
++    {
++        // Arrange
++        await PublishAsync(Match());
++        var (sami, samiInvitation, _) = await JoinAsync("Sami");
++        await JoinAsync("Karim");
++        await RespondAsync(sami, samiInvitation, RsvpAnswer.Maybe);
++
++        // Act
++        var list = await _service.ListAsync(_organizer, InvitationTarget.Match, _matchId, CancellationToken.None);
++
++        // Assert
++        list.Members.Single(m => m.DisplayName == "Sami").Response.Should().Be(RsvpResponse.Maybe);
++        list.Members.Single(m => m.DisplayName == "Karim").Response.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task Listing_for_the_organizer_also_removes_late_maybes()
++    {
++        // Arrange
++        await PublishAsync(Match(MaybeAction.Remove, hours: 24));
++        var (user, invitation, _) = await JoinAsync("Sami");
++        await RespondAsync(user, invitation, RsvpAnswer.Maybe);
++        _clock.Set(Kickoff.AddHours(-1));
++
++        // Act
++        var list = await _service.ListAsync(_organizer, InvitationTarget.Match, _matchId, CancellationToken.None);
++
++        // Assert
++        list.Members.Single().Response.Should().Be(RsvpResponse.Removed);
++    }
++
++    [Fact]
++    public async Task Nothing_can_be_answered_before_the_organizer_publishes_or_by_a_stranger()
++    {
++        // Arrange
++        var (user, invitation, _) = await JoinAsync();
++
++        // Act
++        var unpublished = await CodeOfAsync(() => RespondAsync(user, invitation, RsvpAnswer.Yes));
++        await PublishAsync(Match());
++        var stranger = await CodeOfAsync(() => RespondAsync(Guid.NewGuid(), invitation, RsvpAnswer.Yes));
++
++        // Assert
++        unpublished.Should().Be("not_published");
++        stranger.Should().Be("not_found");
++    }
++
++    [Fact]
++    public async Task An_unknown_answer_is_refused()
++    {
++        // Arrange
++        await PublishAsync(Match());
++        var (user, invitation, _) = await JoinAsync();
++
++        // Act
++        var answer = () => RespondAsync(user, invitation, (RsvpAnswer)42);
++
++        // Assert
++        (await CodeOfAsync(answer)).Should().Be("invalid");
++    }
++
++    [Fact]
++    public async Task Two_simultaneous_answers_cannot_both_win()
++    {
++        // Arrange
++        await PublishAsync(Match());
++        var (user, invitation, _) = await JoinAsync();
++        await RespondAsync(user, invitation, RsvpAnswer.Yes);
++
++        // Act
++        var results = await Task.WhenAll(
++            Try(() => RespondAsync(user, invitation, RsvpAnswer.Withdraw)),
++            Try(() => RespondAsync(user, invitation, RsvpAnswer.Withdraw)));
++
++        // Assert
++        results.Any(ok => ok).Should().BeTrue();
++        (await _service.SharedMatchAsync(user, invitation, CancellationToken.None)).Rsvp!.MyResponse
++            .Should().Be(RsvpResponse.Withdrawn);
++
++        static async Task<bool> Try(Func<Task<MatchRsvp>> action)
++        {
++            try
++            {
++                await action();
++                return true;
++            }
++            catch (InvitationRequestException)
++            {
++                return false;
++            }
++        }
++    }
++
++    private sealed class MovingClock(DateTimeOffset now) : TimeProvider
++    {
++        private DateTimeOffset _now = now;
++
++        public void Set(DateTimeOffset value) => _now = value;
++
++        public override DateTimeOffset GetUtcNow() => _now;
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/MatchRsvpPolicyTests.cs b/tests/AlFariq.Client.Core.Tests/MatchRsvpPolicyTests.cs
+new file mode 100644
+index 0000000..8fbb4fe
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/MatchRsvpPolicyTests.cs
+@@ -0,0 +1,83 @@
++using AlFariq.Application;
++using AlFariq.Domain;
++using AwesomeAssertions;
++using Microsoft.Extensions.DependencyInjection;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>US-027 : les réglages des réponses d'un match, côté organisateur.</summary>
++public sealed class MatchRsvpPolicyTests : IDisposable
++{
++    private static readonly DateOnly Day = new(2026, 12, 24);
++    private static readonly TimeOnly Evening = new(20, 0);
++
++    private readonly ServiceProvider _app = MatchTestHost.Create(new FakeClock());
++
++    private MatchService Matches => _app.GetRequiredService<MatchService>();
++
++    public void Dispose() => _app.Dispose();
++
++    [Fact]
++    public async Task A_new_match_asks_for_a_confirmation_a_day_before_and_hides_answers_from_guests()
++    {
++        // Arrange
++        var created = await Matches.CreateAsync(new MatchInput(Day, Evening, 5));
++
++        // Act
++        var stored = await Matches.FindAsync(created.Id);
++
++        // Assert
++        stored!.MaybeHoursBefore.Should().Be(24);
++        stored.MaybeAction.Should().Be(MaybeAction.Remind);
++        stored.ShowAnswers.Should().BeFalse();
++    }
++
++    [Fact]
++    public async Task The_organizer_can_change_the_deadline_the_action_and_the_visibility()
++    {
++        // Arrange
++        var created = await Matches.CreateAsync(new MatchInput(Day, Evening, 5));
++
++        // Act
++        await Matches.SetRsvpPolicyAsync(created.Id, 6, MaybeAction.Remove, showAnswers: true);
++
++        // Assert
++        var stored = await Matches.FindAsync(created.Id);
++        stored!.MaybeHoursBefore.Should().Be(6);
++        stored.MaybeAction.Should().Be(MaybeAction.Remove);
++        stored.ShowAnswers.Should().BeTrue();
++    }
++
++    [Theory]
++    [InlineData(0)]
++    [InlineData(169)]
++    public async Task A_deadline_out_of_limits_is_refused(int hours)
++    {
++        // Arrange
++        var created = await Matches.CreateAsync(new MatchInput(Day, Evening, 5));
++
++        // Act
++        var change = () => Matches.SetRsvpPolicyAsync(created.Id, hours, MaybeAction.Remind, false);
++
++        // Assert
++        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(change);
++    }
++
++    [Fact]
++    public async Task The_published_copy_carries_the_policy()
++    {
++        // Arrange
++        var created = await Matches.CreateAsync(new MatchInput(Day, Evening, 5));
++        await Matches.SetRsvpPolicyAsync(created.Id, 12, MaybeAction.None, showAnswers: true);
++        var lineup = await _app.GetRequiredService<LineupService>().GetAsync(created.Id);
++
++        // Act
++        var snapshot = TeamSnapshotBuilder.Build(lineup!);
++
++        // Assert
++        snapshot.MaybeHoursBefore.Should().Be(12);
++        snapshot.MaybeAction.Should().Be(MaybeAction.None);
++        snapshot.ShowAnswers.Should().BeTrue();
++        SharedMatchRules.Validate(snapshot).Should().BeNull();
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/SharedMatchViewTests.cs b/tests/AlFariq.Client.Core.Tests/SharedMatchViewTests.cs
+index 880f1fc..ae6a8a3 100644
+--- a/tests/AlFariq.Client.Core.Tests/SharedMatchViewTests.cs
++++ b/tests/AlFariq.Client.Core.Tests/SharedMatchViewTests.cs
+@@ -170,4 +170,59 @@ public sealed class SharedMatchViewTests
+         JsonSerializer.Serialize(snapshot, Web).Should().NotContain("secret").And.NotContain("level");
+         SharedMatchRules.Validate(snapshot).Should().BeNull();
+     }
++
++    [Fact]
++    public async Task Answering_posts_the_answer_and_updates_the_copy_kept_for_offline_use()
++    {
++        // Arrange
++        var id = _fixture.Create<Guid>();
++        ServerReturnsMatch(id);
++        await Service().MatchAsync(id);
++        var rsvp = new MatchRsvp(RsvpResponse.Maybe, 1, 2, 0, Now.AddDays(2), null);
++        _server.Respond = _ => StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(rsvp, Web));
++        _server.Requests.Clear();
++
++        // Act
++        var result = await Service().RespondAsync(id, RsvpAnswer.Maybe);
++        var sent = _server.Requests.Should().ContainSingle().Subject;
++        _server.Fail();
++        var offline = await Service().MatchAsync(id);
++
++        // Assert
++        result.Value!.MyResponse.Should().Be(RsvpResponse.Maybe);
++        sent.Method.Should().Be(HttpMethod.Post);
++        sent.Uri.AbsoluteUri.Should().Be($"https://api.example.test/invitations/joined/{id}/respond");
++        sent.Body.Should().Contain("\"answer\":\"Maybe\"");
++        offline.FromCache.Should().BeTrue();
++        offline.Value!.Rsvp!.MyResponse.Should().Be(RsvpResponse.Maybe);
++    }
++
++    [Theory]
++    [InlineData("locked", InvitationProblem.Locked)]
++    [InlineData("closed", InvitationProblem.Closed)]
++    public async Task The_server_reasons_for_refusing_an_answer_are_told_apart(string code, InvitationProblem expected)
++    {
++        // Arrange
++        _server.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.Conflict, JsonSerializer.Serialize(new Dictionary<string, object?> { ["code"] = code }));
++
++        // Act
++        var result = await Service().RespondAsync(_fixture.Create<Guid>(), RsvpAnswer.Yes);
++
++        // Assert
++        result.Problem.Should().Be(expected);
++    }
++
++    [Fact]
++    public async Task Answering_without_network_is_reported_and_nothing_is_queued()
++    {
++        // Arrange
++        _server.Fail();
++
++        // Act
++        var result = await Service().RespondAsync(_fixture.Create<Guid>(), RsvpAnswer.Yes);
++
++        // Assert
++        result.Problem.Should().Be(InvitationProblem.Offline);
++    }
+ }
+diff --git a/tests/AlFariq.Domain.Tests/RsvpRulesTests.cs b/tests/AlFariq.Domain.Tests/RsvpRulesTests.cs
+new file mode 100644
+index 0000000..97a7dd6
+--- /dev/null
++++ b/tests/AlFariq.Domain.Tests/RsvpRulesTests.cs
+@@ -0,0 +1,140 @@
++namespace AlFariq.Domain.Tests;
++
++/// <summary>US-027 : ce que chacun peut répondre à une invitation, et le délai du « peut-être ».</summary>
++public class RsvpRulesTests
++{
++    private static readonly DateTimeOffset Kickoff = new(2026, 12, 24, 20, 0, 0, TimeSpan.Zero);
++
++    private static MatchSnapshot Match(MaybeAction action = MaybeAction.Remove, int hours = 24) => new(
++        Kickoff, 60, SportCatalog.FootballCode, 5, false, null, MatchStatus.Planned, [], hours, action);
++
++    [Theory]
++    [InlineData(null, RsvpAnswer.Yes, RsvpResponse.Yes)]
++    [InlineData(null, RsvpAnswer.Maybe, RsvpResponse.Maybe)]
++    [InlineData(null, RsvpAnswer.No, RsvpResponse.No)]
++    [InlineData(RsvpResponse.Maybe, RsvpAnswer.Yes, RsvpResponse.Yes)]
++    [InlineData(RsvpResponse.Maybe, RsvpAnswer.Withdraw, RsvpResponse.Withdrawn)]
++    [InlineData(RsvpResponse.Yes, RsvpAnswer.Withdraw, RsvpResponse.Withdrawn)]
++    public void A_permitted_change_gives_the_new_response(RsvpResponse? current, RsvpAnswer answer, RsvpResponse expected)
++    {
++        // Arrange
++
++        // Act
++        var next = RsvpRules.Next(current, answer);
++
++        // Assert
++        next.Should().Be(expected);
++    }
++
++    [Theory]
++    [InlineData(null, RsvpAnswer.Withdraw)]
++    [InlineData(RsvpResponse.Yes, RsvpAnswer.Yes)]
++    [InlineData(RsvpResponse.Yes, RsvpAnswer.Maybe)]
++    [InlineData(RsvpResponse.Yes, RsvpAnswer.No)]
++    [InlineData(RsvpResponse.Maybe, RsvpAnswer.Maybe)]
++    [InlineData(RsvpResponse.Maybe, RsvpAnswer.No)]
++    [InlineData(RsvpResponse.No, RsvpAnswer.Yes)]
++    [InlineData(RsvpResponse.No, RsvpAnswer.Maybe)]
++    [InlineData(RsvpResponse.No, RsvpAnswer.Withdraw)]
++    [InlineData(RsvpResponse.Withdrawn, RsvpAnswer.Yes)]
++    [InlineData(RsvpResponse.Removed, RsvpAnswer.Yes)]
++    [InlineData(RsvpResponse.Removed, RsvpAnswer.Maybe)]
++    public void Any_other_change_is_refused(RsvpResponse? current, RsvpAnswer answer)
++    {
++        // Arrange
++
++        // Act
++        var next = RsvpRules.Next(current, answer);
++
++        // Assert
++        next.Should().BeNull();
++    }
++
++    [Theory]
++    [InlineData(RsvpResponse.No, true)]
++    [InlineData(RsvpResponse.Withdrawn, true)]
++    [InlineData(RsvpResponse.Removed, true)]
++    [InlineData(RsvpResponse.Yes, false)]
++    [InlineData(RsvpResponse.Maybe, false)]
++    public void Only_a_refusal_or_a_withdrawal_is_final(RsvpResponse response, bool final)
++    {
++        // Arrange
++
++        // Act
++        var result = RsvpRules.IsFinal(response);
++
++        // Assert
++        result.Should().Be(final);
++    }
++
++    [Fact]
++    public void The_sources_of_a_response_match_the_permitted_changes()
++    {
++        // Arrange
++        var all = Enum.GetValues<RsvpAnswer>();
++
++        // Act
++        var consistent = Enum.GetValues<RsvpResponse>().All(current =>
++            all.All(answer => RsvpRules.Next(current, answer) is not { } next
++                || RsvpRules.Sources(next).Contains(current)));
++
++        // Assert
++        consistent.Should().BeTrue();
++        RsvpRules.Sources(RsvpResponse.No).Should().BeEmpty();
++    }
++
++    [Fact]
++    public void The_maybe_deadline_is_the_chosen_number_of_hours_before_the_match()
++    {
++        // Arrange
++        var match = Match(MaybeAction.Remind, hours: 12);
++
++        // Act
++        var deadline = RsvpRules.MaybeDeadline(match);
++
++        // Assert
++        deadline.Should().Be(Kickoff.AddHours(-12));
++    }
++
++    [Fact]
++    public void No_deadline_is_asked_when_the_organizer_does_nothing()
++    {
++        // Arrange
++        var match = Match(MaybeAction.None);
++
++        // Act
++        var deadline = RsvpRules.MaybeDeadline(match);
++
++        // Assert
++        deadline.Should().BeNull();
++    }
++
++    [Theory]
++    [InlineData(0)]
++    [InlineData(169)]
++    public void A_match_copy_with_a_deadline_out_of_limits_is_refused(int hours)
++    {
++        // Arrange
++        var match = Match(hours: hours);
++
++        // Act
++        var problem = SharedMatchRules.Validate(match);
++
++        // Assert
++        problem.Should().NotBeNull();
++    }
++
++    [Fact]
++    public void Places_left_count_the_confirmed_guests()
++    {
++        // Arrange
++        var rsvp = new MatchRsvp(null, Yes: 3, Maybe: 1, No: 0, null, null);
++        var view = new SharedMatchView(Guid.NewGuid(), Match() with { Players = ["A", "B"] }, Kickoff, rsvp);
++
++        // Act
++        var left = view.PlacesLeft;
++
++        // Assert
++        left.Should().Be(5);
++    }
++}

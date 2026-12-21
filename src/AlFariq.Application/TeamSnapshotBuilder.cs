@@ -66,7 +66,10 @@ public static class TeamSnapshotBuilder
             match.IsSingleTeam,
             string.IsNullOrWhiteSpace(match.Location) ? null : Shorten(match.Location, Match.MaxLocationLength),
             match.Status,
-            names);
+            names,
+            match.MaybeHoursBefore,
+            match.MaybeAction,
+            match.ShowAnswers);
     }
 
     private static string Shorten(string text, int max)

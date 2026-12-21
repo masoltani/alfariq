@@ -104,6 +104,15 @@ public sealed class InvitationClient : IInvitationService
         SendAsync<SharedMatchView>(
             HttpMethod.Get, $"invitations/joined/{invitationId}/match", null, signedIn: true, cancellationToken);
 
+    public Task<InvitationResult<MatchRsvp>> RespondAsync(
+        Guid invitationId, RsvpAnswer answer, CancellationToken cancellationToken = default) =>
+        SendAsync<MatchRsvp>(
+            HttpMethod.Post,
+            $"invitations/joined/{invitationId}/respond",
+            new RespondRequest(answer),
+            signedIn: true,
+            cancellationToken);
+
     public async Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default)
     {
         var result = await SendAsync<object>(
@@ -205,6 +214,8 @@ public sealed class InvitationClient : IInvitationService
             "invalid" => InvitationProblem.Invalid,
             "not_found" => InvitationProblem.NotFound,
             "not_published" => InvitationProblem.NotPublished,
+            "locked" => InvitationProblem.Locked,
+            "closed" => InvitationProblem.Closed,
             _ => response.StatusCode switch
             {
                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => InvitationProblem.Unauthorized,

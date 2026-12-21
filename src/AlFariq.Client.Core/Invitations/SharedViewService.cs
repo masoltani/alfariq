@@ -78,6 +78,23 @@ public sealed class SharedViewService : ISharedViewService
         return await FallbackAsync<SharedMatchView>(result.Problem!.Value, key);
     }
 
+    public async Task<InvitationResult<MatchRsvp>> RespondAsync(
+        Guid invitationId, RsvpAnswer answer, CancellationToken cancellationToken = default)
+    {
+        var result = await _invitations.RespondAsync(invitationId, answer, cancellationToken);
+        if (result.Succeeded)
+        {
+            // La copie gardée suit la réponse : hors ligne, on revoit ce qu'on vient de répondre.
+            var key = Key($"match:{invitationId}");
+            if (await LoadAsync<SharedMatchView>(key) is { } cached)
+            {
+                await SaveAsync(key, cached with { Rsvp = result.Value });
+            }
+        }
+
+        return result;
+    }
+
     public async Task<InvitationResult<bool>> LeaveAsync(
         Guid invitationId, CancellationToken cancellationToken = default)
     {

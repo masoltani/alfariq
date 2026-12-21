@@ -106,6 +106,7 @@
 
         if (_match.Status == MatchStatus.Planned)
         {
+            <MatchRsvpSettings Match="_match" OnChanged="ReloadAsync" />
             <InvitePanel Target="InvitationTarget.Match" TargetId="_match.Id"
                          Title="@L["Invite_MatchTitle", L[SportLabels.SportKey(_match.SportCode)].Value].Value"
                          StartsAt="_match.StartsAt" Location="@_match.Location"

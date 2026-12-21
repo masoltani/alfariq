@@ -26,6 +26,10 @@ public sealed record InvitationMemberRecord(Guid InvitationId, Guid UserId, stri
 public sealed record SnapshotRecord(
     Guid OwnerId, InvitationTarget Target, Guid TargetId, string Content, DateTimeOffset PublishedAt);
 
+/// <summary>La réponse d'un invité à un match (US-027), telle que la base la garde.</summary>
+public sealed record RsvpRecord(
+    Guid OwnerId, Guid TargetId, Guid UserId, RsvpResponse Response, DateTimeOffset AnsweredAt);
+
 /// <summary>Ce qu'un membre peut lire par un lien qu'il a utilisé.</summary>
 /// <param name="Snapshot">L'instantané ; null si l'organisateur n'en a pas (ou plus) publié.</param>
 public sealed record MemberView(InvitationRecord Invitation, SnapshotRecord? Snapshot);
@@ -85,9 +89,27 @@ public interface IInvitationStore
     /// <summary>Publie, ou remplace, l'instantané d'une équipe ou d'un match de cet organisateur (US-067).</summary>
     Task SaveSnapshotAsync(SnapshotRecord snapshot, CancellationToken cancellationToken);
 
-    /// <summary>Quand l'organisateur a publié cet instantané ; null s'il n'y en a pas.</summary>
-    Task<DateTimeOffset?> SnapshotDateAsync(
+    /// <summary>L'instantané publié ; null s'il n'y en a pas.</summary>
+    Task<SnapshotRecord?> GetSnapshotAsync(
         Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken);
+
+    /// <summary>Les réponses des invités à un match de cet organisateur.</summary>
+    Task<IReadOnlyList<RsvpRecord>> ListRsvpAsync(Guid ownerId, Guid targetId, CancellationToken cancellationToken);
+
+    /// <summary>La réponse d'un invité ; null s'il n'a pas répondu.</summary>
+    Task<RsvpRecord?> GetRsvpAsync(Guid ownerId, Guid targetId, Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Écrit la réponse seulement si l'invité n'avait pas répondu ou si sa réponse actuelle est l'une de
+    /// <paramref name="allowedPrevious"/> (cas vide : il ne doit pas avoir répondu). Faux si quelqu'un a répondu entre-temps.
+    /// </summary>
+    Task<bool> SaveRsvpAsync(RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Retire les « peut-être » d'un match : leur réponse devient « retiré automatiquement ». Rend le nombre de joueurs
+    /// retirés.
+    /// </summary>
+    Task<int> RemoveMaybesAsync(Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>Retire l'instantané ; faux s'il n'y en avait pas.</summary>
     Task<bool> DeleteSnapshotAsync(

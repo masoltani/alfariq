@@ -19,7 +19,10 @@ public sealed record MatchSnapshot(
     bool SingleTeam,
     string? Location,
     MatchStatus Status,
-    IReadOnlyList<string> Players)
+    IReadOnlyList<string> Players,
+    int MaybeHoursBefore = RsvpRules.DefaultMaybeHours,
+    MaybeAction MaybeAction = MaybeAction.Remind,
+    bool ShowAnswers = false)
 {
     /// <summary>Le nombre de joueurs attendus.</summary>
     public int Expected => (SingleTeam ? 1 : 2) * PlayersPerSide;
@@ -31,7 +34,14 @@ public sealed record MatchSnapshot(
 /// <summary>Le match que j'ai rejoint, vu par un invité.</summary>
 /// <param name="InvitationId">Le lien par lequel j'ai rejoint le match.</param>
 /// <param name="PublishedAt">Quand l'organisateur a publié cette copie.</param>
-public sealed record SharedMatchView(Guid InvitationId, MatchSnapshot Match, DateTimeOffset PublishedAt);
+/// <param name="Rsvp">Les réponses (US-027) ; null pour une copie qui n'en a pas.</param>
+public sealed record SharedMatchView(
+    Guid InvitationId, MatchSnapshot Match, DateTimeOffset PublishedAt, MatchRsvp? Rsvp = null)
+{
+    /// <summary>Les places qui restent : celles de l'organisateur et les « Je viens » comptent, jamais moins de zéro.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int PlacesLeft => Math.Max(0, Match.PlacesLeft - (Rsvp?.Yes ?? 0));
+}
 
 /// <summary>Les règles d'une copie de match (US-068).</summary>
 public static class SharedMatchRules
@@ -64,6 +74,12 @@ public static class SharedMatchRules
         if (!Enum.IsDefined(snapshot.Status))
         {
             return "Statut inconnu.";
+        }
+
+        if (snapshot.MaybeHoursBefore is < RsvpRules.MinMaybeHours or > RsvpRules.MaxMaybeHours
+            || !Enum.IsDefined(snapshot.MaybeAction))
+        {
+            return "Délai du « peut-être » invalide.";
         }
 
         if (snapshot.Location is { } location && location.Trim().Length > Match.MaxLocationLength)

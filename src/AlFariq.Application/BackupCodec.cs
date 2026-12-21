@@ -216,6 +216,8 @@ public static class BackupCodec
         && match.StartsAt.Year is >= Match.MinYear and <= Match.MaxYear
         && match.PlayersPerSide is >= Match.MinPlayersPerSide and <= Match.MaxPlayersPerSide
         && match.DurationMinutes is >= Match.MinDurationMinutes and <= Match.MaxDurationMinutes
+        && match.MaybeHoursBefore is >= RsvpRules.MinMaybeHours and <= RsvpRules.MaxMaybeHours
+        && Enum.IsDefined(match.MaybeAction)
         && match.Clock is { } clock && clock.IsConsistent();
 
     private static bool IsValid(MatchParticipant participant) =>

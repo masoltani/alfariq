@@ -170,4 +170,59 @@ public sealed class SharedMatchViewTests
         JsonSerializer.Serialize(snapshot, Web).Should().NotContain("secret").And.NotContain("level");
         SharedMatchRules.Validate(snapshot).Should().BeNull();
     }
+
+    [Fact]
+    public async Task Answering_posts_the_answer_and_updates_the_copy_kept_for_offline_use()
+    {
+        // Arrange
+        var id = _fixture.Create<Guid>();
+        ServerReturnsMatch(id);
+        await Service().MatchAsync(id);
+        var rsvp = new MatchRsvp(RsvpResponse.Maybe, 1, 2, 0, Now.AddDays(2), null);
+        _server.Respond = _ => StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(rsvp, Web));
+        _server.Requests.Clear();
+
+        // Act
+        var result = await Service().RespondAsync(id, RsvpAnswer.Maybe);
+        var sent = _server.Requests.Should().ContainSingle().Subject;
+        _server.Fail();
+        var offline = await Service().MatchAsync(id);
+
+        // Assert
+        result.Value!.MyResponse.Should().Be(RsvpResponse.Maybe);
+        sent.Method.Should().Be(HttpMethod.Post);
+        sent.Uri.AbsoluteUri.Should().Be($"https://api.example.test/invitations/joined/{id}/respond");
+        sent.Body.Should().Contain("\"answer\":\"Maybe\"");
+        offline.FromCache.Should().BeTrue();
+        offline.Value!.Rsvp!.MyResponse.Should().Be(RsvpResponse.Maybe);
+    }
+
+    [Theory]
+    [InlineData("locked", InvitationProblem.Locked)]
+    [InlineData("closed", InvitationProblem.Closed)]
+    public async Task The_server_reasons_for_refusing_an_answer_are_told_apart(string code, InvitationProblem expected)
+    {
+        // Arrange
+        _server.Respond = _ => StubHttpHandler.Json(
+            HttpStatusCode.Conflict, JsonSerializer.Serialize(new Dictionary<string, object?> { ["code"] = code }));
+
+        // Act
+        var result = await Service().RespondAsync(_fixture.Create<Guid>(), RsvpAnswer.Yes);
+
+        // Assert
+        result.Problem.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task Answering_without_network_is_reported_and_nothing_is_queued()
+    {
+        // Arrange
+        _server.Fail();
+
+        // Act
+        var result = await Service().RespondAsync(_fixture.Create<Guid>(), RsvpAnswer.Yes);
+
+        // Assert
+        result.Problem.Should().Be(InvitationProblem.Offline);
+    }
 }

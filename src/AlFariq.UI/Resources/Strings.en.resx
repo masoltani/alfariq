@@ -835,7 +835,7 @@
   <data name="MatchShare_Hint" xml:space="preserve"><value>Guests see a read-only copy: date, place, format, status, places left and the names of registered players, with no notes or levels. It only changes when you update it.</value></data>
   <data name="MatchShare_NotPublished" xml:space="preserve"><value>The match is not published yet: guests see nothing.</value></data>
   <data name="MatchShare_Publish" xml:space="preserve"><value>Publish the match</value></data>
-  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>You see the match as the organizer published it: you cannot edit it. “I'm coming” answers will come later; for now these are the players registered by the organizer.</value></data>
+  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>You see the match as the organizer published it: you cannot edit it, but you can answer below.</value></data>
   <data name="Shared_Registered" xml:space="preserve"><value>Registered players</value></data>
   <data name="Shared_NoPlayers" xml:space="preserve"><value>No registered player yet.</value></data>
   <data name="Shared_PlacesLeft" xml:space="preserve"><value>{0} (of {1} expected)</value></data>
@@ -843,6 +843,38 @@
   <data name="Shared_LeaveMatchConfirm" xml:space="preserve"><value>Yes, leave the match</value></data>
   <data name="Shared_LeaveMatchHint" xml:space="preserve"><value>You can leave at any time. To come back you will need an invitation link.</value></data>
   <data name="Join_SeeMatch" xml:space="preserve"><value>Find the date, the place and the registered players in “My memberships”.</value></data>
+  <data name="Rsvp_Title" xml:space="preserve"><value>My answer</value></data>
+  <data name="Rsvp_Mine" xml:space="preserve"><value>Your answer: {0}</value></data>
+  <data name="Rsvp_NotAnswered" xml:space="preserve"><value>You have not answered yet.</value></data>
+  <data name="Rsvp_Yes" xml:space="preserve"><value>I'm coming</value></data>
+  <data name="Rsvp_Maybe" xml:space="preserve"><value>Maybe</value></data>
+  <data name="Rsvp_No" xml:space="preserve"><value>I'm not coming</value></data>
+  <data name="Rsvp_Confirm" xml:space="preserve"><value>I confirm: I'm coming</value></data>
+  <data name="Rsvp_Withdraw" xml:space="preserve"><value>Withdraw</value></data>
+  <data name="Rsvp_Status_Yes" xml:space="preserve"><value>Coming</value></data>
+  <data name="Rsvp_Status_Maybe" xml:space="preserve"><value>Maybe</value></data>
+  <data name="Rsvp_Status_No" xml:space="preserve"><value>Not coming</value></data>
+  <data name="Rsvp_Status_Withdrawn" xml:space="preserve"><value>Withdrawn</value></data>
+  <data name="Rsvp_Status_Removed" xml:space="preserve"><value>Removed automatically</value></data>
+  <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
+  <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
+  <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>
+  <data name="Rsvp_Closed" xml:space="preserve"><value>This match no longer accepts answers.</value></data>
+  <data name="Rsvp_Counts" xml:space="preserve"><value>{0} coming · {1} maybe · {2} not coming</value></data>
+  <data name="Rsvp_Refresh" xml:space="preserve"><value>Refresh answers</value></data>
+  <data name="RsvpSettings_Title" xml:space="preserve"><value>Guests' answers</value></data>
+  <data name="RsvpSettings_Hint" xml:space="preserve"><value>Set what happens to a “maybe”. Guests see these settings when you publish the match again.</value></data>
+  <data name="RsvpSettings_Hours" xml:space="preserve"><value>“Maybe” deadline (hours before the match)</value></data>
+  <data name="RsvpSettings_Action" xml:space="preserve"><value>When the deadline approaches</value></data>
+  <data name="RsvpSettings_Show" xml:space="preserve"><value>Show every guest who answered what</value></data>
+  <data name="RsvpSettings_Save" xml:space="preserve"><value>Save</value></data>
+  <data name="RsvpSettings_Saved" xml:space="preserve"><value>Settings saved. Publish the match again to apply them.</value></data>
+  <data name="RsvpSettings_Invalid" xml:space="preserve"><value>The deadline must be 1 to 168 hours.</value></data>
+  <data name="RsvpAction_Remind" xml:space="preserve"><value>Remind the player in the app</value></data>
+  <data name="RsvpAction_Remove" xml:space="preserve"><value>Remove the player automatically</value></data>
+  <data name="RsvpAction_None" xml:space="preserve"><value>Do nothing</value></data>
+  <data name="Invite_Problem_Locked" xml:space="preserve"><value>Your answer is final: you need a new invitation from the organizer.</value></data>
+  <data name="Invite_Problem_Closed" xml:space="preserve"><value>This match no longer accepts this answer (finished, cancelled, started or deadline passed).</value></data>
   <data name="Join_SeeTeam" xml:space="preserve"><value>Find the team, its squad and its upcoming matches in “My memberships”.</value></data>
   <data name="Invite_Problem_NotPublished" xml:space="preserve"><value>The organizer has not published the team yet.</value></data>
 </root>
