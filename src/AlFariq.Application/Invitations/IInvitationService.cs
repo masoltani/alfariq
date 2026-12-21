@@ -112,6 +112,16 @@ public interface IInvitationService
     /// </summary>
     Task<InvitationResult<int>> PromoteNextAsync(Guid matchId, CancellationToken cancellationToken = default);
 
+    /// <summary>Mes notifications (US-031), les plus récentes d'abord.</summary>
+    Task<InvitationResult<NotificationList>> ListNotificationsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Le nombre de mes notifications non lues (US-031), pour le badge.</summary>
+    Task<InvitationResult<int>> UnreadNotificationsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Marque des notifications comme lues (US-031) ; sans identifiant, toutes. Rend la liste à jour.</summary>
+    Task<InvitationResult<NotificationList>> MarkNotificationsReadAsync(
+        IReadOnlyList<Guid>? ids, CancellationToken cancellationToken = default);
+
     /// <summary>Je me retire de l'équipe ou du match que j'ai rejoint ; la place est rendue au lien.</summary>
     Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default);
 }

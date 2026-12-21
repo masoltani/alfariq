@@ -1215,6 +1215,7 @@ h1:focus {
 }
 
 .bottom-nav__item {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1239,6 +1240,62 @@ h1:focus {
 .bottom-nav__item.is-active {
   color: var(--color-primary);
   font-weight: 600;
+}
+
+/* ---------- Notifications (US-031) ---------- */
+
+.bottom-nav__badge {
+  position: absolute;
+  top: 2px;
+  inset-inline-start: calc(50% + 6px);
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--color-primary);
+  color: var(--color-primary-contrast);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+.notif-list {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+
+.notif {
+  border-top: 1px solid var(--color-border);
+}
+
+.notif__button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.625rem 0;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.notif--unread .notif__text {
+  font-weight: 700;
+}
+
+.notif--unread .notif__button {
+  border-inline-start: 4px solid var(--color-primary);
+  padding-inline-start: 0.5rem;
+}
+
+.notif__date {
+  color: var(--color-muted);
+  font-size: 0.8125rem;
 }
 
 /* ---------- Statistiques (US-014) ---------- */

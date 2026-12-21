@@ -45,11 +45,14 @@ public sealed class InvitationService
 
     private readonly IInvitationStore _store;
     private readonly TimeProvider _clock;
+    private readonly INotificationStore? _notifications;
 
-    public InvitationService(IInvitationStore store, TimeProvider clock)
+    /// <param name="notifications">Où écrire les notifications (US-031) ; sans lui, rien n'est notifié.</param>
+    public InvitationService(IInvitationStore store, TimeProvider clock, INotificationStore? notifications = null)
     {
         _store = store;
         _clock = clock;
+        _notifications = notifications;
     }
 
     /// <exception cref="InvitationRequestException">Demande invalide, ou trop de liens actifs.</exception>
@@ -217,8 +220,22 @@ public sealed class InvitationService
         }
 
         var now = _clock.GetUtcNow();
+        var previous = ParseMatch(await _store.GetSnapshotAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken));
         await _store.SaveSnapshotAsync(
             new SnapshotRecord(ownerId, InvitationTarget.Match, matchId, content, now), cancellationToken);
+
+        // US-031 : ceux qui ont rejoint le match sont prévenus quand il est annulé, ou quand sa date ou son lieu change.
+        if (previous is not null)
+        {
+            var type = NotificationOfChange(previous, snapshot);
+            if (type is { } change)
+            {
+                var members = await _store.MembersAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken);
+                await NotifyMembersAsync(
+                    ownerId, matchId, members.Select(member => member.UserId).Distinct().ToList(), change, cancellationToken);
+            }
+        }
+
         return new SnapshotPublished(now);
     }
 
@@ -312,6 +329,13 @@ public sealed class InvitationService
                 409, "locked", "Ta réponse a changé entre-temps : recharge la page.");
         }
 
+        // US-031 : l'organisateur est prévenu de chaque réponse, avec ce qui a été gardé (« en attente » compris).
+        var actor = (await _store.MembersAsync(ownerId, InvitationTarget.Match, targetId, cancellationToken))
+            .FirstOrDefault(member => member.UserId == userId)?.DisplayName;
+        await NotifyOrganizerAsync(
+            ownerId, InvitationTarget.Match, targetId, view.Invitation.Title, NotificationType.RsvpAnswered, actor, saved,
+            cancellationToken);
+
         return await BuildRsvpAsync(ownerId, targetId, userId, match, now, cancellationToken);
     }
 
@@ -326,8 +350,10 @@ public sealed class InvitationService
         var match = ParseMatch(snapshot)
             ?? throw new InvitationRequestException(
                 404, "not_published", "Le match n'est pas publié : publie-le d'abord pour ses invités.");
-        return await _store.PromoteWaitingAsync(
+        var promoted = await _store.PromoteWaitingAsync(
             ownerId, matchId, RsvpRules.Capacity(match), 1, match.LinkedAccounts ?? [], cancellationToken);
+        await NotifyMembersAsync(ownerId, matchId, promoted, NotificationType.Promoted, cancellationToken);
+        return promoted.Count;
     }
 
     // Avec la promotion automatique, une place libre (retrait, ou places agrandies par l'organisateur) va au premier de
@@ -337,8 +363,9 @@ public sealed class InvitationService
     {
         if (match.AutoPromote)
         {
-            await _store.PromoteWaitingAsync(
+            var promoted = await _store.PromoteWaitingAsync(
                 ownerId, targetId, RsvpRules.Capacity(match), null, match.LinkedAccounts ?? [], cancellationToken);
+            await NotifyMembersAsync(ownerId, targetId, promoted, NotificationType.Promoted, cancellationToken);
         }
     }
 
@@ -360,6 +387,88 @@ public sealed class InvitationService
         }
     }
 
+    // Un match annulé l'emporte sur un changement de date ou de lieu : une seule notification, la plus utile.
+    private static NotificationType? NotificationOfChange(MatchSnapshot before, MatchSnapshot after)
+    {
+        if (after.Status == MatchStatus.Cancelled && before.Status != MatchStatus.Cancelled)
+        {
+            return NotificationType.MatchCancelled;
+        }
+
+        var place = (before.Location ?? "").Trim() != (after.Location ?? "").Trim();
+        return after.Status != MatchStatus.Cancelled && (before.StartsAt != after.StartsAt || place)
+            ? NotificationType.MatchChanged
+            : null;
+    }
+
+    /// <summary>
+    /// Écrit la même notification pour chacune de ces personnes, vers la page du match qu'elles ont rejointe. Le titre
+    /// est celui du lien le plus récent : le serveur ne connaît pas le match.
+    /// </summary>
+    private async Task NotifyMembersAsync(
+        Guid ownerId,
+        Guid matchId,
+        IReadOnlyCollection<Guid> users,
+        NotificationType type,
+        CancellationToken cancellationToken)
+    {
+        if (_notifications is null || users.Count == 0)
+        {
+            return;
+        }
+
+        var members = await _store.MembersAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken);
+        var title = (await _store.ListAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken))
+            .OrderByDescending(link => link.CreatedAt)
+            .Select(link => link.Title)
+            .FirstOrDefault() ?? "";
+        var now = _clock.GetUtcNow();
+        var records = users
+            .Select(user => (User: user, Member: members.Where(member => member.UserId == user)
+                .OrderByDescending(member => member.JoinedAt)
+                .FirstOrDefault()))
+            .Where(item => item.Member is not null)
+            .Select(item => new NotificationRecord(
+                Guid.CreateVersion7(),
+                item.User,
+                type,
+                InvitationTarget.Match,
+                matchId,
+                item.Member!.InvitationId,
+                title,
+                null,
+                null,
+                now,
+                null))
+            .ToList();
+        if (records.Count > 0)
+        {
+            await _notifications.AddAsync(records, cancellationToken);
+        }
+    }
+
+    // Prévient l'organisateur : quelqu'un est entré, ou a répondu.
+    private async Task NotifyOrganizerAsync(
+        Guid ownerId,
+        InvitationTarget target,
+        Guid targetId,
+        string title,
+        NotificationType type,
+        string? actor,
+        RsvpResponse? response,
+        CancellationToken cancellationToken)
+    {
+        if (_notifications is null)
+        {
+            return;
+        }
+
+        await _notifications.AddAsync(
+            [new NotificationRecord(
+                Guid.CreateVersion7(), ownerId, type, target, targetId, null, title, actor, response, _clock.GetUtcNow(), null)],
+            cancellationToken);
+    }
+
     // Le retrait des « peut-être » trop tardifs se fait à la lecture : le serveur gratuit s'endort, il n'y a pas de
     // tâche planifiée.
     private async Task RemoveLateMaybesAsync(
@@ -367,7 +476,8 @@ public sealed class InvitationService
     {
         if (match.MaybeAction == MaybeAction.Remove && RsvpRules.MaybeDeadline(match) <= now)
         {
-            await _store.RemoveMaybesAsync(ownerId, targetId, now, cancellationToken);
+            var removed = await _store.RemoveMaybesAsync(ownerId, targetId, now, cancellationToken);
+            await NotifyMembersAsync(ownerId, targetId, removed, NotificationType.MaybeRemoved, cancellationToken);
         }
     }
 
@@ -458,6 +568,19 @@ public sealed class InvitationService
         {
             case AcceptOutcome.Joined or AcceptOutcome.AlreadyMember:
                 var invitation = result.Invitation!;
+                if (result.Outcome == AcceptOutcome.Joined)
+                {
+                    await NotifyOrganizerAsync(
+                        invitation.OwnerId,
+                        invitation.Target,
+                        invitation.TargetId,
+                        invitation.Title,
+                        NotificationType.MemberJoined,
+                        InvitationRules.CleanDisplayName(request.DisplayName),
+                        null,
+                        cancellationToken);
+                }
+
                 var joined = new JoinedInvitation(
                     invitation.Id,
                     invitation.Target,

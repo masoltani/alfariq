@@ -118,16 +118,15 @@ public interface IInvitationStore
     /// Fait passer de « en attente » à « Je viens » les premiers de la liste, dans la limite des places libres
     /// (<paramref name="capacity"/> moins les « Je viens »), et d'au plus <paramref name="max"/> personnes si ce nombre
     /// est donné. Les <paramref name="excluded"/> ne prennent pas de place : s'ils attendent, ils entrent aussitôt.
-    /// Rend le nombre de personnes promues.
+    /// Rend les personnes promues.
     /// </summary>
-    Task<int> PromoteWaitingAsync(
+    Task<IReadOnlyList<Guid>> PromoteWaitingAsync(
         Guid ownerId, Guid targetId, int capacity, int? max, IReadOnlyCollection<Guid> excluded, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Retire les « peut-être » d'un match : leur réponse devient « retiré automatiquement ». Rend le nombre de joueurs
-    /// retirés.
+    /// Retire les « peut-être » d'un match : leur réponse devient « retiré automatiquement ». Rend les joueurs retirés.
     /// </summary>
-    Task<int> RemoveMaybesAsync(Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken);
+    Task<IReadOnlyList<Guid>> RemoveMaybesAsync(Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>Retire l'instantané ; faux s'il n'y en avait pas.</summary>
     Task<bool> DeleteSnapshotAsync(

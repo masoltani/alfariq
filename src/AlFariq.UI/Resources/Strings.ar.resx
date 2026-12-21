@@ -872,6 +872,27 @@
   <data name="PlayerLink_Aria" xml:space="preserve"><value>اللاعب المراد ربطه بـ {0}</value></data>
   <data name="PlayerLink_Refused" xml:space="preserve"><value>تعذّر الربط: هذا اللاعب أو هذا الحساب مرتبط بالفعل.</value></data>
   <data name="PlayerLink_Republish" xml:space="preserve"><value>انشر المباراة من جديد لتؤخذ الأماكن في الحسبان.</value></data>
+  <data name="Notif_Title" xml:space="preserve"><value>الإشعارات</value></data>
+  <data name="Notif_MoreHint" xml:space="preserve"><value>المدعوون الذين يردّون، والأماكن التي تُشغر، والمباريات التي تتغيّر.</value></data>
+  <data name="Notif_Open" xml:space="preserve"><value>عرض الإشعارات</value></data>
+  <data name="Notif_NeedAccount" xml:space="preserve"><value>سجّل الدخول لتلقّي الإشعارات.</value></data>
+  <data name="Notif_Empty" xml:space="preserve"><value>لا جديد حاليًا.</value></data>
+  <data name="Notif_Offline" xml:space="preserve"><value>لا اتصال: هذه آخر الإشعارات المستلمة. ستظهر الجديدة عند عودة الاتصال.</value></data>
+  <data name="Notif_UnreadCount" xml:space="preserve"><value>غير المقروءة: {0}</value></data>
+  <data name="Notif_MarkAll" xml:space="preserve"><value>تعليم الكل كمقروء</value></data>
+  <data name="Notif_Badge" xml:space="preserve"><value>{0} إشعارات غير مقروءة</value></data>
+  <data name="Notif_Someone" xml:space="preserve"><value>شخص ما</value></data>
+  <data name="Notif_MemberJoined" xml:space="preserve"><value>انضمّ {0} إلى «{1}».</value></data>
+  <data name="Notif_RsvpAnswered_Yes" xml:space="preserve"><value>{0} سيحضر «{1}».</value></data>
+  <data name="Notif_RsvpAnswered_Maybe" xml:space="preserve"><value>ردّ {0} بـ«ربما» على «{1}».</value></data>
+  <data name="Notif_RsvpAnswered_No" xml:space="preserve"><value>{0} لن يحضر «{1}».</value></data>
+  <data name="Notif_RsvpAnswered_Withdrawn" xml:space="preserve"><value>انسحب {0} من «{1}».</value></data>
+  <data name="Notif_RsvpAnswered_Waiting" xml:space="preserve"><value>{0} في قائمة الانتظار لـ«{1}».</value></data>
+  <data name="Notif_RsvpAnswered" xml:space="preserve"><value>ردّ {0} على «{1}».</value></data>
+  <data name="Notif_Promoted" xml:space="preserve"><value>شغر مكان: ستحضر «{1}».</value></data>
+  <data name="Notif_MaybeRemoved" xml:space="preserve"><value>أُزلت من «{1}»: لم يُؤكَّد ردّك «ربما» في الوقت المناسب.</value></data>
+  <data name="Notif_MatchChanged" xml:space="preserve"><value>تغيّر موعد «{1}» أو مكانها.</value></data>
+  <data name="Notif_MatchCancelled" xml:space="preserve"><value>أُلغيت «{1}».</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>

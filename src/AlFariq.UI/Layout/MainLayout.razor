@@ -6,6 +6,8 @@
 @inject AlFariq.Application.IStoragePersistence StoragePersistence
 @inject AlFariq.Application.Auth.IAccountService Account
 @inject AlFariq.Application.Sync.ISyncService Sync
+@inject AlFariq.Application.Notifications.INotificationFeed Notifications
+@inject NavigationManager Navigation
 
 <div class="app-shell">
     <OfflineBanner />
@@ -46,14 +48,34 @@
         // US-022 : envoie les modifications faites hors ligne et reçoit celles des autres appareils.
         await Sync.InitializeAsync();
 
+        // US-031 : le badge des notifications, remis à jour à l'ouverture, au retour du réseau et en changeant d'écran.
+        Navigation.LocationChanged += OnLocationChanged;
+        await Notifications.RefreshUnreadAsync();
+
         // US-002 : demande au navigateur de ne pas effacer les données locales (sans effet s'il ne le propose pas).
         await StoragePersistence.RequestAsync();
+    }
+
+    private DateTimeOffset _unreadCheckedAt;
+
+    // Pas plus d'une relecture du badge toutes les 30 secondes : la navigation ne doit pas charger le serveur.
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs args)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (now - _unreadCheckedAt < TimeSpan.FromSeconds(30))
+        {
+            return;
+        }
+
+        _unreadCheckedAt = now;
+        _ = Notifications.RefreshUnreadAsync();
     }
 
     private void OnConnectivityChanged()
     {
         if (Connectivity.IsOnline)
         {
+            _ = Notifications.RefreshUnreadAsync();
             _ = Account.RefreshIfNeededAsync();
             _ = Sync.SyncNowAsync();
         }
@@ -66,5 +88,9 @@
         _dataVersion++;
     }
 
-    public void Dispose() => Connectivity.Changed -= OnConnectivityChanged;
+    public void Dispose()
+    {
+        Connectivity.Changed -= OnConnectivityChanged;
+        Navigation.LocationChanged -= OnLocationChanged;
+    }
 }

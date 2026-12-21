@@ -39,6 +39,15 @@
         </div>
     }
 
+    @if (Invitations.IsAvailable && Account.Session is not null)
+    {
+        <div class="card">
+            <h2>@L["Notif_Title"]</h2>
+            <p>@L["Notif_MoreHint"]</p>
+            <a class="button button--small button--ghost" href="notifications">@L["Notif_Open"]</a>
+        </div>
+    }
+
     <div class="card">
         <h2>@L["Backup_Title"]</h2>
         <p>@L["Backup_MoreHint"]</p>

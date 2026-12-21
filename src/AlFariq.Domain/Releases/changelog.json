@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.39.0",
+      "date": "2026-12-20",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Un centre de notifications dans l'appli (menu « Plus », avec un badge de non lues) : l'organisateur voit qui rejoint son équipe ou son match et chaque réponse ; l'invité est prévenu quand il obtient une place, quand son « peut-être » est retiré, ou quand le match change de date ou de lieu ou est annulé. Une notification mène à l'écran concerné ; les notifications se marquent comme lues et les dernières reçues restent visibles hors ligne.",
+            "en": "A notification center in the app (“More” menu, with an unread badge): the organizer sees who joins their team or match and every answer; a guest is told when they get a place, when their “maybe” is removed, or when the match changes date or place or is cancelled. A notification leads to the relevant screen; notifications can be marked as read and the latest ones stay visible offline.",
+            "ar": "مركز إشعارات داخل التطبيق (قائمة «المزيد» مع شارة لغير المقروء): يرى المنظّم من ينضم إلى فريقه أو مباراته وكل ردّ؛ ويُبلَّغ المدعو عند حصوله على مكان، أو إزالة ردّه «ربما»، أو تغيّر موعد المباراة أو مكانها أو إلغائها. يقود الإشعار إلى الشاشة المعنية، ويمكن تعليمه كمقروء، وتبقى آخر الإشعارات ظاهرة دون اتصال."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.38.0",
       "date": "2026-12-20",
       "changes": [

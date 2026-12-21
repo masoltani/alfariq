@@ -395,9 +395,9 @@ public sealed class PostgresInvitationStore : IInvitationStore
             return written ? response : (RsvpResponse?)null;
         });
 
-    public Task<int> PromoteWaitingAsync(
+    public Task<IReadOnlyList<Guid>> PromoteWaitingAsync(
         Guid ownerId, Guid targetId, int capacity, int? max, IReadOnlyCollection<Guid> excluded, CancellationToken cancellationToken) =>
-        WithConnectionAsync(async connection =>
+        WithConnectionAsync<IReadOnlyList<Guid>>(async connection =>
         {
             await using var transaction = await connection.BeginTransactionAsync(
                 IsolationLevel.ReadCommitted, cancellationToken);
@@ -413,13 +413,22 @@ public sealed class PostgresInvitationStore : IInvitationStore
                 "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Waiting' AND user_id <> ALL(@excluded) " +
                 "ORDER BY answered_at, user_id " +
                 "LIMIT LEAST(@max, GREATEST(0, @capacity - (SELECT count(*) FROM alfariq.rsvp_responses " +
-                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Yes' AND user_id <> ALL(@excluded))))))",
+                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Yes' AND user_id <> ALL(@excluded)))))) " +
+                "RETURNING user_id",
                 ("owner", ownerId),
                 ("targetId", targetId),
                 ("capacity", capacity),
                 ("max", max ?? int.MaxValue),
                 ("excluded", excluded.ToArray()));
-            var promoted = await command.ExecuteNonQueryAsync(cancellationToken);
+            var promoted = new List<Guid>();
+            await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    promoted.Add(reader.GetGuid(0));
+                }
+            }
+
             await transaction.CommitAsync(cancellationToken);
             return promoted;
         });
@@ -440,19 +449,26 @@ public sealed class PostgresInvitationStore : IInvitationStore
         await lockCommand.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    public Task<int> RemoveMaybesAsync(
+    public Task<IReadOnlyList<Guid>> RemoveMaybesAsync(
         Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken) =>
-        WithConnectionAsync(async connection =>
+        WithConnectionAsync<IReadOnlyList<Guid>>(async connection =>
         {
             await using var command = PostgresSyncStore.Command(
                 connection,
                 null,
                 "UPDATE alfariq.rsvp_responses SET response = 'Removed', answered_at = @now " +
-                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Maybe'",
+                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Maybe' RETURNING user_id",
                 ("now", now),
                 ("owner", ownerId),
                 ("targetId", targetId));
-            return await command.ExecuteNonQueryAsync(cancellationToken);
+            var removed = new List<Guid>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                removed.Add(reader.GetGuid(0));
+            }
+
+            return removed;
         });
 
     public Task<MemberView?> MemberViewAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken) =>

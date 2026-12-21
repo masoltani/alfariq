@@ -1,4 +1,6 @@
+@implements IDisposable
 @inject IStringLocalizer<Strings> L
+@inject AlFariq.Application.Notifications.INotificationFeed Notifications
 
 <nav class="bottom-nav" aria-label="@L["Nav_Label"]">
     <NavLink class="bottom-nav__item" href="" Match="NavLinkMatch.All" ActiveClass="is-active">
@@ -16,5 +18,18 @@
     <NavLink class="bottom-nav__item" href="plus" ActiveClass="is-active">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg>
         <span>@L["Nav_More"]</span>
+        @if (Notifications.Unread > 0)
+        {
+            @* US-031 : les notifications se trouvent sous « Plus » ; le badge les signale. *@
+            <span class="bottom-nav__badge" role="status" aria-label="@L["Notif_Badge", Notifications.Unread]">@(Notifications.Unread > 99 ? "99+" : Notifications.Unread.ToString())</span>
+        }
     </NavLink>
 </nav>
+
+@code {
+    protected override void OnInitialized() => Notifications.Changed += OnChanged;
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Notifications.Changed -= OnChanged;
+}

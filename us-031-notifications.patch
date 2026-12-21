@@ -1,0 +1,2304 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 1281c1b..1ba47b8 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.38.0</Version>
++    <Version>0.39.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/backend.md b/docs/backend.md
+index 40ace73..89aa87a 100644
+--- a/docs/backend.md
++++ b/docs/backend.md
+@@ -41,6 +41,7 @@ Ne jamais modifier une migration déjà appliquée dans un environnement.
+ - **Synchronisation (US-022)** : `POST /sync`, protégé par le jeton Supabase. Variables de l'API : `Supabase__Url` (obligatoire pour la synchronisation) et, pour un ancien projet à clé partagée, `Supabase__JwtSecret`. Voir `docs/sync.md`.
+ - **Invitations (US-026)** : `POST /invitations`, `GET /invitations`, `DELETE /invitations/{id}`, `POST /invitations/accept`, `GET /invitations/joined`, `POST /invitations/preview` et la page d'aperçu publique `GET /i/{jeton}`. Variables de l'API : `Invitations__PublicUrl` (adresse publique de l'API, celle que porte le lien partagé ; sinon l'adresse de la requête) et `Invitations__AppUrl` (adresse de la PWA, vers laquelle mène la page d'aperçu, par exemple `https://masoltani.github.io/alfariq`). Les jetons sont stockés hachés, ne sont jamais journalisés (ne pas ajouter de journal du chemin de `/i/…`) et les points d'entrée ont une limite de débit (30 par minute). La migration `Invitations` doit être appliquée avant le déploiement.
+ - **Partage de l'équipe (US-067)** : `PUT` et `DELETE /invitations/shared/team/{équipe}`, `GET /invitations/joined/{adhésion}/team` et `DELETE /invitations/joined/{adhésion}`. Table `shared_snapshots` (migration `SharedSnapshots`, à appliquer avant le déploiement) : une copie JSON de 64 Ko au plus par organisateur et par équipe, lue seulement par ceux qui sont entrés par un lien de cette équipe. **US-068** : même table pour un match (`PUT` et `DELETE /invitations/shared/match/{match}`, `GET /invitations/joined/{adhésion}/match`), sans migration de plus.
++- **Notifications (US-031)** : `GET /notifications`, `GET /notifications/unread`, `POST /notifications/read`. Table `notifications` (migration `Notifications`, à appliquer avant le déploiement) ; création à la volée, sans tâche planifiée.
+ - **Liaison joueur ↔ compte (US-028)** : pas de table ni de migration ; le compte des membres est renvoyé à l'organisateur de leurs liens, et la copie du match porte les comptes reliés.
+ - **Liste d'attente (US-029)** : `POST /invitations/shared/match/{match}/promote` (organisateur). Migration `WaitingList` (à appliquer avant le déploiement) ; comptage de places sous `pg_advisory_xact_lock`.
+ - **Réponses des invités (US-027)** : `POST /invitations/joined/{adhésion}/respond`. Table `rsvp_responses` (migration `Rsvp`, à appliquer avant le déploiement). Le retrait automatique des « peut-être » se fait à la lecture, sans tâche planifiée.
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index b04968c..be8b284 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -637,6 +637,8 @@ Critères d'acceptation :
+ - Une notification renvoie vers l'écran concerné.
+ - Les notifications reçues hors ligne apparaissent à la prochaine synchronisation.
+ 
++**Note (US-031)** : les notifications sont gardées **côté serveur** (table `notifications`, migration `Notifications`, RLS sans politique) : le serveur écrit le type, le nom de l'équipe ou du match et la personne concernée, **pas le texte**, que l'appli compose dans la langue de la personne. Événements : quelqu'un entre par un lien (organisateur, une seule fois même si le lien est rouvert) ; une réponse, « en attente » comprise (organisateur) ; promotion depuis la liste d'attente ; « peut-être » retiré automatiquement ; match annulé, ou date ou lieu modifiés à la republication (invités, une seule notification, l'annulation l'emportant ; la première publication ne notifie personne). **Sans tâche planifiée** : comme pour le retrait des « peut-être » et la promotion, ces événements sont détectés quand quelqu'un lit ou répond (Render gratuit s'endort) ; une promotion constatée à la lecture notifie donc au moment de cette lecture. Chaque personne garde 100 notifications au plus et 60 jours. Endpoints : `GET /notifications`, `GET /notifications/unread` (badge), `POST /notifications/read` (identifiants, ou toutes) ; toujours limités à la personne connectée. Côté appli : écran `/notifications` (depuis « Plus »), badge sur « Plus », relu à l'ouverture, au retour du réseau et en changeant d'écran (au plus toutes les 30 s) ; une notification mène à `equipes/…`, `matchs/…` (organisateur) ou `adhesions/…` (invité) et se marque lue en l'ouvrant. **Hors ligne** : la dernière liste reçue est gardée sur l'appareil, par compte, et signalée comme telle ; les nouvelles apparaissent à la lecture suivante. **Limites** : marquer comme lu demande le réseau (rien n'est mis en attente) ; pas de notification d'invitation reçue (le lien passe par la messagerie) ni pour les équipes modifiées ; le rappel avant match est l'US-045 et le push l'US-072.
++
+ ### US-067 — Voir l'équipe que j'ai rejointe
+ En tant que joueur ayant rejoint une équipe par invitation, je veux voir cette équipe (nom, effectif, rôles, matchs à venir) afin de savoir ce qui m'attend.
+ Priorité : M — Taille : M — Dépend de : US-025, US-026
+diff --git a/src/AlFariq.Api/Invitations/InvitationService.cs b/src/AlFariq.Api/Invitations/InvitationService.cs
+index 3f0f8fb..3da9c0a 100644
+--- a/src/AlFariq.Api/Invitations/InvitationService.cs
++++ b/src/AlFariq.Api/Invitations/InvitationService.cs
+@@ -45,11 +45,14 @@ public sealed class InvitationService
+ 
+     private readonly IInvitationStore _store;
+     private readonly TimeProvider _clock;
++    private readonly INotificationStore? _notifications;
+ 
+-    public InvitationService(IInvitationStore store, TimeProvider clock)
++    /// <param name="notifications">Où écrire les notifications (US-031) ; sans lui, rien n'est notifié.</param>
++    public InvitationService(IInvitationStore store, TimeProvider clock, INotificationStore? notifications = null)
+     {
+         _store = store;
+         _clock = clock;
++        _notifications = notifications;
+     }
+ 
+     /// <exception cref="InvitationRequestException">Demande invalide, ou trop de liens actifs.</exception>
+@@ -217,8 +220,22 @@ public sealed class InvitationService
+         }
+ 
+         var now = _clock.GetUtcNow();
++        var previous = ParseMatch(await _store.GetSnapshotAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken));
+         await _store.SaveSnapshotAsync(
+             new SnapshotRecord(ownerId, InvitationTarget.Match, matchId, content, now), cancellationToken);
++
++        // US-031 : ceux qui ont rejoint le match sont prévenus quand il est annulé, ou quand sa date ou son lieu change.
++        if (previous is not null)
++        {
++            var type = NotificationOfChange(previous, snapshot);
++            if (type is { } change)
++            {
++                var members = await _store.MembersAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken);
++                await NotifyMembersAsync(
++                    ownerId, matchId, members.Select(member => member.UserId).Distinct().ToList(), change, cancellationToken);
++            }
++        }
++
+         return new SnapshotPublished(now);
+     }
+ 
+@@ -312,6 +329,13 @@ public sealed class InvitationService
+                 409, "locked", "Ta réponse a changé entre-temps : recharge la page.");
+         }
+ 
++        // US-031 : l'organisateur est prévenu de chaque réponse, avec ce qui a été gardé (« en attente » compris).
++        var actor = (await _store.MembersAsync(ownerId, InvitationTarget.Match, targetId, cancellationToken))
++            .FirstOrDefault(member => member.UserId == userId)?.DisplayName;
++        await NotifyOrganizerAsync(
++            ownerId, InvitationTarget.Match, targetId, view.Invitation.Title, NotificationType.RsvpAnswered, actor, saved,
++            cancellationToken);
++
+         return await BuildRsvpAsync(ownerId, targetId, userId, match, now, cancellationToken);
+     }
+ 
+@@ -326,8 +350,10 @@ public sealed class InvitationService
+         var match = ParseMatch(snapshot)
+             ?? throw new InvitationRequestException(
+                 404, "not_published", "Le match n'est pas publié : publie-le d'abord pour ses invités.");
+-        return await _store.PromoteWaitingAsync(
++        var promoted = await _store.PromoteWaitingAsync(
+             ownerId, matchId, RsvpRules.Capacity(match), 1, match.LinkedAccounts ?? [], cancellationToken);
++        await NotifyMembersAsync(ownerId, matchId, promoted, NotificationType.Promoted, cancellationToken);
++        return promoted.Count;
+     }
+ 
+     // Avec la promotion automatique, une place libre (retrait, ou places agrandies par l'organisateur) va au premier de
+@@ -337,8 +363,9 @@ public sealed class InvitationService
+     {
+         if (match.AutoPromote)
+         {
+-            await _store.PromoteWaitingAsync(
++            var promoted = await _store.PromoteWaitingAsync(
+                 ownerId, targetId, RsvpRules.Capacity(match), null, match.LinkedAccounts ?? [], cancellationToken);
++            await NotifyMembersAsync(ownerId, targetId, promoted, NotificationType.Promoted, cancellationToken);
+         }
+     }
+ 
+@@ -360,6 +387,88 @@ public sealed class InvitationService
+         }
+     }
+ 
++    // Un match annulé l'emporte sur un changement de date ou de lieu : une seule notification, la plus utile.
++    private static NotificationType? NotificationOfChange(MatchSnapshot before, MatchSnapshot after)
++    {
++        if (after.Status == MatchStatus.Cancelled && before.Status != MatchStatus.Cancelled)
++        {
++            return NotificationType.MatchCancelled;
++        }
++
++        var place = (before.Location ?? "").Trim() != (after.Location ?? "").Trim();
++        return after.Status != MatchStatus.Cancelled && (before.StartsAt != after.StartsAt || place)
++            ? NotificationType.MatchChanged
++            : null;
++    }
++
++    /// <summary>
++    /// Écrit la même notification pour chacune de ces personnes, vers la page du match qu'elles ont rejointe. Le titre
++    /// est celui du lien le plus récent : le serveur ne connaît pas le match.
++    /// </summary>
++    private async Task NotifyMembersAsync(
++        Guid ownerId,
++        Guid matchId,
++        IReadOnlyCollection<Guid> users,
++        NotificationType type,
++        CancellationToken cancellationToken)
++    {
++        if (_notifications is null || users.Count == 0)
++        {
++            return;
++        }
++
++        var members = await _store.MembersAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken);
++        var title = (await _store.ListAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken))
++            .OrderByDescending(link => link.CreatedAt)
++            .Select(link => link.Title)
++            .FirstOrDefault() ?? "";
++        var now = _clock.GetUtcNow();
++        var records = users
++            .Select(user => (User: user, Member: members.Where(member => member.UserId == user)
++                .OrderByDescending(member => member.JoinedAt)
++                .FirstOrDefault()))
++            .Where(item => item.Member is not null)
++            .Select(item => new NotificationRecord(
++                Guid.CreateVersion7(),
++                item.User,
++                type,
++                InvitationTarget.Match,
++                matchId,
++                item.Member!.InvitationId,
++                title,
++                null,
++                null,
++                now,
++                null))
++            .ToList();
++        if (records.Count > 0)
++        {
++            await _notifications.AddAsync(records, cancellationToken);
++        }
++    }
++
++    // Prévient l'organisateur : quelqu'un est entré, ou a répondu.
++    private async Task NotifyOrganizerAsync(
++        Guid ownerId,
++        InvitationTarget target,
++        Guid targetId,
++        string title,
++        NotificationType type,
++        string? actor,
++        RsvpResponse? response,
++        CancellationToken cancellationToken)
++    {
++        if (_notifications is null)
++        {
++            return;
++        }
++
++        await _notifications.AddAsync(
++            [new NotificationRecord(
++                Guid.CreateVersion7(), ownerId, type, target, targetId, null, title, actor, response, _clock.GetUtcNow(), null)],
++            cancellationToken);
++    }
++
+     // Le retrait des « peut-être » trop tardifs se fait à la lecture : le serveur gratuit s'endort, il n'y a pas de
+     // tâche planifiée.
+     private async Task RemoveLateMaybesAsync(
+@@ -367,7 +476,8 @@ public sealed class InvitationService
+     {
+         if (match.MaybeAction == MaybeAction.Remove && RsvpRules.MaybeDeadline(match) <= now)
+         {
+-            await _store.RemoveMaybesAsync(ownerId, targetId, now, cancellationToken);
++            var removed = await _store.RemoveMaybesAsync(ownerId, targetId, now, cancellationToken);
++            await NotifyMembersAsync(ownerId, targetId, removed, NotificationType.MaybeRemoved, cancellationToken);
+         }
+     }
+ 
+@@ -458,6 +568,19 @@ public sealed class InvitationService
+         {
+             case AcceptOutcome.Joined or AcceptOutcome.AlreadyMember:
+                 var invitation = result.Invitation!;
++                if (result.Outcome == AcceptOutcome.Joined)
++                {
++                    await NotifyOrganizerAsync(
++                        invitation.OwnerId,
++                        invitation.Target,
++                        invitation.TargetId,
++                        invitation.Title,
++                        NotificationType.MemberJoined,
++                        InvitationRules.CleanDisplayName(request.DisplayName),
++                        null,
++                        cancellationToken);
++                }
++
+                 var joined = new JoinedInvitation(
+                     invitation.Id,
+                     invitation.Target,
+diff --git a/src/AlFariq.Api/Invitations/NotificationEndpoints.cs b/src/AlFariq.Api/Invitations/NotificationEndpoints.cs
+new file mode 100644
+index 0000000..ea69d05
+--- /dev/null
++++ b/src/AlFariq.Api/Invitations/NotificationEndpoints.cs
+@@ -0,0 +1,71 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Api;
++
++/// <summary>Les points d'entrée des notifications (US-031). Chacun ne parle que de la personne connectée.</summary>
++public static class NotificationEndpoints
++{
++    public static IEndpointRouteBuilder MapNotificationEndpoints(this IEndpointRouteBuilder endpoints)
++    {
++        ArgumentNullException.ThrowIfNull(endpoints);
++
++        endpoints.MapGet("/notifications", ListAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(InvitationEndpoints.RateLimitPolicy);
++        endpoints.MapGet("/notifications/unread", UnreadAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(InvitationEndpoints.RateLimitPolicy);
++        endpoints.MapPost("/notifications/read", MarkReadAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(InvitationEndpoints.RateLimitPolicy);
++        return endpoints;
++    }
++
++    private static Task<IResult> ListAsync(HttpContext http, CancellationToken cancellationToken) =>
++        RunAsync(http, async (service, userId) =>
++        {
++            var list = await service.ListAsync(userId, cancellationToken);
++            http.Response.Headers.CacheControl = "no-store";
++            return Results.Ok(list);
++        });
++
++    private static Task<IResult> UnreadAsync(HttpContext http, CancellationToken cancellationToken) =>
++        RunAsync(http, async (service, userId) =>
++        {
++            http.Response.Headers.CacheControl = "no-store";
++            return Results.Ok(new UnreadCount(await service.UnreadAsync(userId, cancellationToken)));
++        });
++
++    private static Task<IResult> MarkReadAsync(
++        MarkReadRequest request, HttpContext http, CancellationToken cancellationToken) =>
++        RunAsync(http, async (service, userId) =>
++            Results.Ok(await service.MarkReadAsync(userId, request, cancellationToken)));
++
++    private static async Task<IResult> RunAsync(HttpContext http, Func<NotificationService, Guid, Task<IResult>> action)
++    {
++        if (!Guid.TryParse(http.User.FindFirst("sub")?.Value, out var userId))
++        {
++            return Problem(401, "unauthorized", "Jeton sans identifiant.");
++        }
++
++        var service = http.RequestServices.GetService<NotificationService>();
++        if (service is null)
++        {
++            return Problem(503, "unavailable", "La base de données n'est pas configurée.");
++        }
++
++        try
++        {
++            return await action(service, userId);
++        }
++        catch (InvitationRequestException exception)
++        {
++            return Problem(exception.Status, exception.Code, exception.Message);
++        }
++    }
++
++    private static IResult Problem(int status, string code, string detail) => Results.Problem(
++        statusCode: status,
++        detail: detail,
++        extensions: new Dictionary<string, object?> { ["code"] = code });
++}
+diff --git a/src/AlFariq.Api/Invitations/NotificationService.cs b/src/AlFariq.Api/Invitations/NotificationService.cs
+new file mode 100644
+index 0000000..7a31ba3
+--- /dev/null
++++ b/src/AlFariq.Api/Invitations/NotificationService.cs
+@@ -0,0 +1,62 @@
++using AlFariq.Domain;
++using AlFariq.Infrastructure;
++
++namespace AlFariq.Api;
++
++/// <summary>
++/// Les notifications d'une personne (US-031) : lire, marquer comme lues. Les créer est le travail de
++/// <see cref="InvitationService"/>, qui sait ce qui vient de se passer. Pas de tâche planifiée : le serveur gratuit
++/// s'endort, les notifications se lisent donc à la demande de l'appli.
++/// </summary>
++public sealed class NotificationService
++{
++    private const int PageSize = NotificationRules.MaxKept;
++
++    private readonly INotificationStore _store;
++    private readonly TimeProvider _clock;
++
++    public NotificationService(INotificationStore store, TimeProvider clock)
++    {
++        _store = store;
++        _clock = clock;
++    }
++
++    /// <summary>Les notifications de la personne, les plus récentes d'abord ; les trop anciennes sont supprimées.</summary>
++    public async Task<NotificationList> ListAsync(Guid userId, CancellationToken cancellationToken)
++    {
++        await _store.PurgeAsync(userId, _clock.GetUtcNow().AddDays(-NotificationRules.KeptDays), cancellationToken);
++        var items = await _store.ListAsync(userId, PageSize, cancellationToken);
++        var unread = await _store.CountUnreadAsync(userId, cancellationToken);
++        return new NotificationList(items.Select(ToContract).ToList(), unread);
++    }
++
++    /// <summary>Le nombre de non lues : de quoi afficher le badge sans tout charger.</summary>
++    public Task<int> UnreadAsync(Guid userId, CancellationToken cancellationToken) =>
++        _store.CountUnreadAsync(userId, cancellationToken);
++
++    /// <summary>Marque comme lues les notifications données, ou toutes si la liste est absente.</summary>
++    /// <exception cref="InvitationRequestException"><c>invalid</c> : trop d'identifiants ou identifiant vide.</exception>
++    public async Task<NotificationList> MarkReadAsync(
++        Guid userId, MarkReadRequest request, CancellationToken cancellationToken)
++    {
++        if (request is null || request.Ids is { } ids && (ids.Count > NotificationRules.MaxKept || ids.Contains(Guid.Empty)))
++        {
++            throw new InvitationRequestException(400, "invalid", "Liste de notifications invalide.");
++        }
++
++        await _store.MarkReadAsync(userId, request.Ids, _clock.GetUtcNow(), cancellationToken);
++        return await ListAsync(userId, cancellationToken);
++    }
++
++    private static AppNotification ToContract(NotificationRecord record) => new(
++        record.Id,
++        record.Type,
++        record.Target,
++        record.TargetId,
++        record.InvitationId,
++        record.Title,
++        record.Actor,
++        record.Response,
++        record.CreatedAt,
++        record.ReadAt is not null);
++}
+diff --git a/src/AlFariq.Api/Program.cs b/src/AlFariq.Api/Program.cs
+index dccba67..dea4a0b 100644
+--- a/src/AlFariq.Api/Program.cs
++++ b/src/AlFariq.Api/Program.cs
+@@ -46,6 +46,7 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
+ {
+     builder.Services.AddScoped<SyncService>();
+     builder.Services.AddScoped<InvitationService>();
++    builder.Services.AddScoped<NotificationService>();
+ }
+ 
+ // US-026 : où mène un lien d'invitation (adresses publiques, jamais de secret).
+@@ -110,6 +111,7 @@ app.UseRateLimiter();
+ app.MapHealthEndpoints();
+ app.MapSyncEndpoints();
+ app.MapInvitationEndpoints();
++app.MapNotificationEndpoints();
+ 
+ await app.RunAsync();
+ return 0;
+diff --git a/src/AlFariq.Application/Invitations/IInvitationService.cs b/src/AlFariq.Application/Invitations/IInvitationService.cs
+index 367913f..2c7d31f 100644
+--- a/src/AlFariq.Application/Invitations/IInvitationService.cs
++++ b/src/AlFariq.Application/Invitations/IInvitationService.cs
+@@ -112,6 +112,16 @@ public interface IInvitationService
+     /// </summary>
+     Task<InvitationResult<int>> PromoteNextAsync(Guid matchId, CancellationToken cancellationToken = default);
+ 
++    /// <summary>Mes notifications (US-031), les plus récentes d'abord.</summary>
++    Task<InvitationResult<NotificationList>> ListNotificationsAsync(CancellationToken cancellationToken = default);
++
++    /// <summary>Le nombre de mes notifications non lues (US-031), pour le badge.</summary>
++    Task<InvitationResult<int>> UnreadNotificationsAsync(CancellationToken cancellationToken = default);
++
++    /// <summary>Marque des notifications comme lues (US-031) ; sans identifiant, toutes. Rend la liste à jour.</summary>
++    Task<InvitationResult<NotificationList>> MarkNotificationsReadAsync(
++        IReadOnlyList<Guid>? ids, CancellationToken cancellationToken = default);
++
+     /// <summary>Je me retire de l'équipe ou du match que j'ai rejoint ; la place est rendue au lien.</summary>
+     Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default);
+ }
+diff --git a/src/AlFariq.Application/Notifications/INotificationFeed.cs b/src/AlFariq.Application/Notifications/INotificationFeed.cs
+new file mode 100644
+index 0000000..c6e8fb1
+--- /dev/null
++++ b/src/AlFariq.Application/Notifications/INotificationFeed.cs
+@@ -0,0 +1,30 @@
++using AlFariq.Application.Invitations;
++using AlFariq.Domain;
++
++namespace AlFariq.Application.Notifications;
++
++/// <summary>
++/// Mes notifications (US-031). Chaque lecture réussie est gardée sur l'appareil, sous l'identifiant du compte : sans
++/// réseau, les dernières reçues restent visibles, et celles reçues entre-temps apparaissent à la lecture suivante.
++/// </summary>
++public interface INotificationFeed
++{
++    /// <summary>Le nombre de non lues, tel qu'on le sait ; 0 sans compte connecté.</summary>
++    int Unread { get; }
++
++    /// <summary>Levé quand <see cref="Unread"/> change.</summary>
++    event Action? Changed;
++
++    /// <summary>Mes notifications ; les dernières reçues si le serveur ne répond pas.</summary>
++    Task<SharedResult<NotificationList>> RefreshAsync(CancellationToken cancellationToken = default);
++
++    /// <summary>Remet le badge à jour sans charger la liste ; garde la dernière valeur connue si le serveur ne répond pas.</summary>
++    Task RefreshUnreadAsync(CancellationToken cancellationToken = default);
++
++    /// <summary>
++    /// Marque des notifications comme lues, ou toutes si <paramref name="ids"/> est nul. Il faut le réseau : rien n'est
++    /// mis en attente.
++    /// </summary>
++    Task<SharedResult<NotificationList>> MarkReadAsync(
++        IReadOnlyList<Guid>? ids, CancellationToken cancellationToken = default);
++}
+diff --git a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+index c372454..40f59bb 100644
+--- a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
++++ b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+@@ -123,6 +123,23 @@ public sealed class InvitationClient : IInvitationService
+             : InvitationResult<int>.Failure(result.Problem!.Value);
+     }
+ 
++    public Task<InvitationResult<NotificationList>> ListNotificationsAsync(CancellationToken cancellationToken = default) =>
++        SendAsync<NotificationList>(HttpMethod.Get, "notifications", null, signedIn: true, cancellationToken);
++
++    public async Task<InvitationResult<int>> UnreadNotificationsAsync(CancellationToken cancellationToken = default)
++    {
++        var result = await SendAsync<UnreadCount>(
++            HttpMethod.Get, "notifications/unread", null, signedIn: true, cancellationToken);
++        return result.Succeeded
++            ? InvitationResult<int>.Success(result.Value!.Unread)
++            : InvitationResult<int>.Failure(result.Problem!.Value);
++    }
++
++    public Task<InvitationResult<NotificationList>> MarkNotificationsReadAsync(
++        IReadOnlyList<Guid>? ids, CancellationToken cancellationToken = default) =>
++        SendAsync<NotificationList>(
++            HttpMethod.Post, "notifications/read", new MarkReadRequest(ids), signedIn: true, cancellationToken);
++
+     public async Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default)
+     {
+         var result = await SendAsync<object>(
+diff --git a/src/AlFariq.Client.Core/Invitations/NotificationFeed.cs b/src/AlFariq.Client.Core/Invitations/NotificationFeed.cs
+new file mode 100644
+index 0000000..b8c51b6
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Invitations/NotificationFeed.cs
+@@ -0,0 +1,149 @@
++using System.Text.Json;
++using AlFariq.Application.Auth;
++using AlFariq.Application.Invitations;
++using AlFariq.Application.Notifications;
++using AlFariq.Client.Core.Storage;
++using AlFariq.Domain;
++
++namespace AlFariq.Client.Core.Invitations;
++
++/// <summary>
++/// <see cref="INotificationFeed"/> : lit les notifications sur le serveur et en garde une copie dans le magasin
++/// technique de l'appareil, sous l'identifiant du compte (jamais synchronisé, jamais lu par un autre compte).
++/// </summary>
++public sealed class NotificationFeed : INotificationFeed
++{
++    private readonly IInvitationService _invitations;
++    private readonly IDocumentStore _store;
++    private readonly IAccountService _account;
++    private int _unread;
++    private string? _unreadFor;
++
++    public NotificationFeed(IInvitationService invitations, IDocumentStore store, IAccountService account)
++    {
++        _invitations = invitations;
++        _store = store;
++        _account = account;
++    }
++
++    public event Action? Changed;
++
++    // Le badge d'un compte ne s'affiche pas pour un autre compte sur le même appareil.
++    public int Unread => _unreadFor is not null && _unreadFor == UserId ? _unread : 0;
++
++    private string? UserId => _account.Session is { UserId: { Length: > 0 } userId } ? userId : null;
++
++    public async Task<SharedResult<NotificationList>> RefreshAsync(CancellationToken cancellationToken = default)
++    {
++        var result = await _invitations.ListNotificationsAsync(cancellationToken);
++        if (result.Succeeded)
++        {
++            await SaveAsync(result.Value!);
++            SetUnread(result.Value!.Unread);
++            return SharedResult<NotificationList>.Success(result.Value!);
++        }
++
++        return await FallbackAsync(result.Problem!.Value);
++    }
++
++    public async Task RefreshUnreadAsync(CancellationToken cancellationToken = default)
++    {
++        if (UserId is null)
++        {
++            return;
++        }
++
++        var result = await _invitations.UnreadNotificationsAsync(cancellationToken);
++        if (result.Succeeded)
++        {
++            SetUnread(result.Value);
++        }
++        else if (await LoadAsync() is { } cached)
++        {
++            // Hors ligne : le badge garde ce qu'on savait.
++            SetUnread(cached.Unread);
++        }
++    }
++
++    public async Task<SharedResult<NotificationList>> MarkReadAsync(
++        IReadOnlyList<Guid>? ids, CancellationToken cancellationToken = default)
++    {
++        var result = await _invitations.MarkNotificationsReadAsync(ids, cancellationToken);
++        if (!result.Succeeded)
++        {
++            return SharedResult<NotificationList>.Failure(result.Problem!.Value);
++        }
++
++        await SaveAsync(result.Value!);
++        SetUnread(result.Value!.Unread);
++        return SharedResult<NotificationList>.Success(result.Value!);
++    }
++
++    private void SetUnread(int value)
++    {
++        var userId = UserId;
++        if (userId is null || (_unreadFor == userId && _unread == value))
++        {
++            return;
++        }
++
++        _unreadFor = userId;
++        _unread = value;
++        Changed?.Invoke();
++    }
++
++    // Les problèmes de réseau ou de serveur n'effacent rien : on montre ce qu'on avait, signalé comme tel.
++    private async Task<SharedResult<NotificationList>> FallbackAsync(InvitationProblem problem)
++    {
++        if (problem is InvitationProblem.Offline or InvitationProblem.Server or InvitationProblem.TooMany
++            or InvitationProblem.Unauthorized or InvitationProblem.Unavailable
++            && await LoadAsync() is { } cached)
++        {
++            return SharedResult<NotificationList>.Success(cached, fromCache: true);
++        }
++
++        return SharedResult<NotificationList>.Failure(problem);
++    }
++
++    private string? Key => UserId is { } userId ? $"notifications:{userId}" : null;
++
++    private async Task<NotificationList?> LoadAsync()
++    {
++        if (Key is not { } key)
++        {
++            return null;
++        }
++
++        try
++        {
++            var json = await _store.GetAsync(LocalSchema.MetaStore, key);
++            return json is null ? null : LocalJson.Deserialize<NotificationList>(json);
++        }
++        catch (JsonException)
++        {
++            return null;
++        }
++        catch (InvalidOperationException)
++        {
++            return null;
++        }
++    }
++
++    // Garder une copie est un confort : si le stockage refuse, la lecture réussie reste valable.
++    private async Task SaveAsync(NotificationList list)
++    {
++        if (Key is not { } key)
++        {
++            return;
++        }
++
++        try
++        {
++            await _store.PutAsync(LocalSchema.MetaStore, key, LocalJson.Serialize(list));
++        }
++        catch (Exception exception) when (exception is not OperationCanceledException)
++        {
++            // Pas de copie locale cette fois.
++        }
++    }
++}
+diff --git a/src/AlFariq.Client.Core/Sync/SyncDependencyInjection.cs b/src/AlFariq.Client.Core/Sync/SyncDependencyInjection.cs
+index d1fd84c..d7693cd 100644
+--- a/src/AlFariq.Client.Core/Sync/SyncDependencyInjection.cs
++++ b/src/AlFariq.Client.Core/Sync/SyncDependencyInjection.cs
+@@ -1,5 +1,6 @@
+ using AlFariq.Application.Auth;
+ using AlFariq.Application.Invitations;
++using AlFariq.Application.Notifications;
+ using AlFariq.Application.Sync;
+ using AlFariq.Client.Core.Invitations;
+ using AlFariq.Client.Core.Storage;
+@@ -41,6 +42,12 @@ public static class SyncDependencyInjection
+             sp.GetRequiredService<IInvitationService>(),
+             sp.GetRequiredService<IDocumentStore>(),
+             sp.GetRequiredService<IAccountService>()));
++
++        // US-031 : mes notifications, gardées sur l'appareil pour le hors ligne.
++        services.TryAddSingleton<INotificationFeed>(sp => new NotificationFeed(
++            sp.GetRequiredService<IInvitationService>(),
++            sp.GetRequiredService<IDocumentStore>(),
++            sp.GetRequiredService<IAccountService>()));
+         return services;
+     }
+ }
+diff --git a/src/AlFariq.Domain/Notifications/NotificationContracts.cs b/src/AlFariq.Domain/Notifications/NotificationContracts.cs
+new file mode 100644
+index 0000000..1506abf
+--- /dev/null
++++ b/src/AlFariq.Domain/Notifications/NotificationContracts.cs
+@@ -0,0 +1,91 @@
++using System.Text.Json.Serialization;
++
++namespace AlFariq.Domain;
++
++/// <summary>Ce qui s'est passé (US-031). Le texte affiché vient de l'appli, dans la langue de la personne.</summary>
++[JsonConverter(typeof(JsonStringEnumConverter<NotificationType>))]
++public enum NotificationType
++{
++    /// <summary>Pour l'organisateur : quelqu'un est entré par un de ses liens.</summary>
++    MemberJoined,
++
++    /// <summary>Pour l'organisateur : un invité a répondu à son match.</summary>
++    RsvpAnswered,
++
++    /// <summary>Pour l'invité : il a quitté la liste d'attente et a une place.</summary>
++    Promoted,
++
++    /// <summary>Pour l'invité : son « peut-être » n'a pas été confirmé à temps, il est retiré.</summary>
++    MaybeRemoved,
++
++    /// <summary>Pour l'invité : la date ou le lieu du match a changé.</summary>
++    MatchChanged,
++
++    /// <summary>Pour l'invité : le match est annulé.</summary>
++    MatchCancelled,
++}
++
++/// <summary>Une notification, telle que l'appli l'affiche.</summary>
++/// <param name="Target">Équipe ou match concerné.</param>
++/// <param name="TargetId">Son identifiant chez l'organisateur.</param>
++/// <param name="InvitationId">
++/// Le lien par lequel l'invité est entré : il mène à la page du match. Nul pour une notification destinée à l'organisateur.
++/// </param>
++/// <param name="Title">Le nom de l'équipe ou du match au moment de l'événement.</param>
++/// <param name="Actor">La personne concernée (celle qui est entrée ou qui a répondu), pour l'organisateur.</param>
++/// <param name="Response">La réponse donnée, pour <see cref="NotificationType.RsvpAnswered"/>.</param>
++public sealed record AppNotification(
++    Guid Id,
++    NotificationType Type,
++    InvitationTarget Target,
++    Guid TargetId,
++    Guid? InvitationId,
++    string Title,
++    string? Actor,
++    RsvpResponse? Response,
++    DateTimeOffset CreatedAt,
++    bool IsRead);
++
++/// <summary>Les notifications d'une personne, les plus récentes d'abord.</summary>
++/// <param name="Unread">Le nombre de non lues, même au-delà de celles que la liste contient.</param>
++public sealed record NotificationList(IReadOnlyList<AppNotification> Items, int Unread);
++
++/// <summary>Le nombre de notifications non lues, pour le badge.</summary>
++public sealed record UnreadCount(int Unread);
++
++/// <summary>Marque des notifications comme lues ; sans identifiant, toutes.</summary>
++public sealed record MarkReadRequest(IReadOnlyList<Guid>? Ids);
++
++/// <summary>Les règles des notifications (US-031).</summary>
++public static class NotificationRules
++{
++    /// <summary>Combien de notifications une personne garde ; les plus anciennes disparaissent.</summary>
++    public const int MaxKept = 100;
++
++    /// <summary>Au bout de combien de jours une notification disparaît.</summary>
++    public const int KeptDays = 60;
++
++    /// <summary>Pour qui est la notification : l'organisateur ou l'invité.</summary>
++    public static bool ForOrganizer(NotificationType type) =>
++        type is NotificationType.MemberJoined or NotificationType.RsvpAnswered;
++
++    /// <summary>
++    /// L'écran où mène la notification, relatif à la base de l'appli ; null si elle n'en a pas.
++    /// L'organisateur va à son équipe ou son match ; l'invité à la page qu'il a rejointe.
++    /// </summary>
++    public static string? Route(AppNotification notification)
++    {
++        ArgumentNullException.ThrowIfNull(notification);
++
++        if (ForOrganizer(notification.Type))
++        {
++            return notification.Target == InvitationTarget.Team
++                ? $"equipes/{notification.TargetId}"
++                : $"matchs/{notification.TargetId}";
++        }
++
++        return notification.InvitationId is { } invitation
++            ? notification.Target == InvitationTarget.Team ? $"adhesions/{invitation}" : $"adhesions/match/{invitation}"
++            : null;
++    }
++}
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index c947234..1447339 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.39.0",
++      "date": "2026-12-20",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Un centre de notifications dans l'appli (menu « Plus », avec un badge de non lues) : l'organisateur voit qui rejoint son équipe ou son match et chaque réponse ; l'invité est prévenu quand il obtient une place, quand son « peut-être » est retiré, ou quand le match change de date ou de lieu ou est annulé. Une notification mène à l'écran concerné ; les notifications se marquent comme lues et les dernières reçues restent visibles hors ligne.",
++            "en": "A notification center in the app (“More” menu, with an unread badge): the organizer sees who joins their team or match and every answer; a guest is told when they get a place, when their “maybe” is removed, or when the match changes date or place or is cancelled. A notification leads to the relevant screen; notifications can be marked as read and the latest ones stay visible offline.",
++            "ar": "مركز إشعارات داخل التطبيق (قائمة «المزيد» مع شارة لغير المقروء): يرى المنظّم من ينضم إلى فريقه أو مباراته وكل ردّ؛ ويُبلَّغ المدعو عند حصوله على مكان، أو إزالة ردّه «ربما»، أو تغيّر موعد المباراة أو مكانها أو إلغائها. يقود الإشعار إلى الشاشة المعنية، ويمكن تعليمه كمقروء، وتبقى آخر الإشعارات ظاهرة دون اتصال."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.38.0",
+       "date": "2026-12-20",
+diff --git a/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs b/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs
+index d741346..8f8406e 100644
+--- a/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs
++++ b/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs
+@@ -42,6 +42,7 @@ public static class DatabaseServiceCollectionExtensions
+             services.AddDbContext<AlFariqDbContext>(options => options.UseAlFariqDatabase(urlOrConnectionString));
+             services.AddScoped<ISyncStore, PostgresSyncStore>();
+             services.AddScoped<IInvitationStore, PostgresInvitationStore>();
++            services.AddScoped<INotificationStore, PostgresNotificationStore>();
+         }
+ 
+         return services;
+diff --git a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+index 7a528ee..8c67702 100644
+--- a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+@@ -118,16 +118,15 @@ public interface IInvitationStore
+     /// Fait passer de « en attente » à « Je viens » les premiers de la liste, dans la limite des places libres
+     /// (<paramref name="capacity"/> moins les « Je viens »), et d'au plus <paramref name="max"/> personnes si ce nombre
+     /// est donné. Les <paramref name="excluded"/> ne prennent pas de place : s'ils attendent, ils entrent aussitôt.
+-    /// Rend le nombre de personnes promues.
++    /// Rend les personnes promues.
+     /// </summary>
+-    Task<int> PromoteWaitingAsync(
++    Task<IReadOnlyList<Guid>> PromoteWaitingAsync(
+         Guid ownerId, Guid targetId, int capacity, int? max, IReadOnlyCollection<Guid> excluded, CancellationToken cancellationToken);
+ 
+     /// <summary>
+-    /// Retire les « peut-être » d'un match : leur réponse devient « retiré automatiquement ». Rend le nombre de joueurs
+-    /// retirés.
++    /// Retire les « peut-être » d'un match : leur réponse devient « retiré automatiquement ». Rend les joueurs retirés.
+     /// </summary>
+-    Task<int> RemoveMaybesAsync(Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken);
++    Task<IReadOnlyList<Guid>> RemoveMaybesAsync(Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken);
+ 
+     /// <summary>Retire l'instantané ; faux s'il n'y en avait pas.</summary>
+     Task<bool> DeleteSnapshotAsync(
+diff --git a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+index f9c154d..8866f02 100644
+--- a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+@@ -395,9 +395,9 @@ public sealed class PostgresInvitationStore : IInvitationStore
+             return written ? response : (RsvpResponse?)null;
+         });
+ 
+-    public Task<int> PromoteWaitingAsync(
++    public Task<IReadOnlyList<Guid>> PromoteWaitingAsync(
+         Guid ownerId, Guid targetId, int capacity, int? max, IReadOnlyCollection<Guid> excluded, CancellationToken cancellationToken) =>
+-        WithConnectionAsync(async connection =>
++        WithConnectionAsync<IReadOnlyList<Guid>>(async connection =>
+         {
+             await using var transaction = await connection.BeginTransactionAsync(
+                 IsolationLevel.ReadCommitted, cancellationToken);
+@@ -413,13 +413,22 @@ public sealed class PostgresInvitationStore : IInvitationStore
+                 "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Waiting' AND user_id <> ALL(@excluded) " +
+                 "ORDER BY answered_at, user_id " +
+                 "LIMIT LEAST(@max, GREATEST(0, @capacity - (SELECT count(*) FROM alfariq.rsvp_responses " +
+-                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Yes' AND user_id <> ALL(@excluded))))))",
++                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Yes' AND user_id <> ALL(@excluded)))))) " +
++                "RETURNING user_id",
+                 ("owner", ownerId),
+                 ("targetId", targetId),
+                 ("capacity", capacity),
+                 ("max", max ?? int.MaxValue),
+                 ("excluded", excluded.ToArray()));
+-            var promoted = await command.ExecuteNonQueryAsync(cancellationToken);
++            var promoted = new List<Guid>();
++            await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
++            {
++                while (await reader.ReadAsync(cancellationToken))
++                {
++                    promoted.Add(reader.GetGuid(0));
++                }
++            }
++
+             await transaction.CommitAsync(cancellationToken);
+             return promoted;
+         });
+@@ -440,19 +449,26 @@ public sealed class PostgresInvitationStore : IInvitationStore
+         await lockCommand.ExecuteNonQueryAsync(cancellationToken);
+     }
+ 
+-    public Task<int> RemoveMaybesAsync(
++    public Task<IReadOnlyList<Guid>> RemoveMaybesAsync(
+         Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken) =>
+-        WithConnectionAsync(async connection =>
++        WithConnectionAsync<IReadOnlyList<Guid>>(async connection =>
+         {
+             await using var command = PostgresSyncStore.Command(
+                 connection,
+                 null,
+                 "UPDATE alfariq.rsvp_responses SET response = 'Removed', answered_at = @now " +
+-                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Maybe'",
++                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Maybe' RETURNING user_id",
+                 ("now", now),
+                 ("owner", ownerId),
+                 ("targetId", targetId));
+-            return await command.ExecuteNonQueryAsync(cancellationToken);
++            var removed = new List<Guid>();
++            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++            while (await reader.ReadAsync(cancellationToken))
++            {
++                removed.Add(reader.GetGuid(0));
++            }
++
++            return removed;
+         });
+ 
+     public Task<MemberView?> MemberViewAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken) =>
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261222000000_Notifications.Designer.cs b/src/AlFariq.Infrastructure/Migrations/20261222000000_Notifications.Designer.cs
+new file mode 100644
+index 0000000..ba784b0
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261222000000_Notifications.Designer.cs
+@@ -0,0 +1,28 @@
++// <auto-generated />
++using AlFariq.Infrastructure;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Infrastructure;
++using Microsoft.EntityFrameworkCore.Migrations;
++using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++[DbContext(typeof(AlFariqDbContext))]
++[Migration("20261222000000_Notifications")]
++partial class Notifications
++{
++    /// <inheritdoc />
++    protected override void BuildTargetModel(ModelBuilder modelBuilder)
++    {
++#pragma warning disable 612, 618
++        modelBuilder
++            .HasDefaultSchema("alfariq")
++            .HasAnnotation("ProductVersion", "10.0.0")
++            .HasAnnotation("Relational:MaxIdentifierLength", 63);
++
++        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
++#pragma warning restore 612, 618
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261222000000_Notifications.cs b/src/AlFariq.Infrastructure/Migrations/20261222000000_Notifications.cs
+new file mode 100644
+index 0000000..1bef010
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261222000000_Notifications.cs
+@@ -0,0 +1,54 @@
++using Microsoft.EntityFrameworkCore.Migrations;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++/// <summary>
++/// Les notifications de chaque personne (US-031), écrites en SQL et lues par <c>PostgresNotificationStore</c>. Le
++/// texte n'est pas gardé : seulement le type et ce qu'il faut pour le composer dans la langue de la personne. Sécurité
++/// au niveau des lignes (RLS) sans politique, comme les autres tables : seule l'API y accède.
++/// </summary>
++public partial class Notifications : Migration
++{
++    protected override void Up(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.Sql("""
++            CREATE TABLE alfariq.notifications (
++                id uuid NOT NULL,
++                user_id uuid NOT NULL,
++                type text NOT NULL,
++                target text NOT NULL,
++                target_id uuid NOT NULL,
++                invitation_id uuid NULL,
++                title text NOT NULL,
++                actor text NULL,
++                response text NULL,
++                created_at timestamptz NOT NULL,
++                read_at timestamptz NULL,
++                CONSTRAINT pk_notifications PRIMARY KEY (id),
++                CONSTRAINT ck_notifications_type CHECK (type IN
++                    ('MemberJoined', 'RsvpAnswered', 'Promoted', 'MaybeRemoved', 'MatchChanged', 'MatchCancelled')),
++                CONSTRAINT ck_notifications_target CHECK (target IN ('Team', 'Match'))
++            )
++            """);
++        migrationBuilder.Sql(
++            "CREATE INDEX ix_notifications_user_created ON alfariq.notifications (user_id, created_at DESC)");
++        migrationBuilder.Sql("ALTER TABLE alfariq.notifications ENABLE ROW LEVEL SECURITY");
++        migrationBuilder.Sql("""
++            DO $$
++            BEGIN
++                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
++                    REVOKE ALL ON alfariq.notifications FROM anon;
++                END IF;
++                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
++                    REVOKE ALL ON alfariq.notifications FROM authenticated;
++                END IF;
++            END
++            $$
++            """);
++    }
++
++    protected override void Down(MigrationBuilder migrationBuilder) =>
++        migrationBuilder.Sql("DROP TABLE IF EXISTS alfariq.notifications");
++}
+diff --git a/src/AlFariq.Infrastructure/Notifications/INotificationStore.cs b/src/AlFariq.Infrastructure/Notifications/INotificationStore.cs
+new file mode 100644
+index 0000000..cc84fc8
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Notifications/INotificationStore.cs
+@@ -0,0 +1,40 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Infrastructure;
++
++/// <summary>Une notification, telle que la base la garde.</summary>
++public sealed record NotificationRecord(
++    Guid Id,
++    Guid UserId,
++    NotificationType Type,
++    InvitationTarget Target,
++    Guid TargetId,
++    Guid? InvitationId,
++    string Title,
++    string? Actor,
++    RsvpResponse? Response,
++    DateTimeOffset CreatedAt,
++    DateTimeOffset? ReadAt);
++
++/// <summary>Là où le serveur garde les notifications de chaque personne (US-031).</summary>
++public interface INotificationStore
++{
++    /// <summary>Ajoute des notifications ; chaque personne n'en garde que les plus récentes.</summary>
++    Task AddAsync(IReadOnlyCollection<NotificationRecord> notifications, CancellationToken cancellationToken);
++
++    /// <summary>Les notifications de cette personne, les plus récentes d'abord, au plus <paramref name="limit"/>.</summary>
++    Task<IReadOnlyList<NotificationRecord>> ListAsync(Guid userId, int limit, CancellationToken cancellationToken);
++
++    /// <summary>Le nombre de notifications non lues de cette personne.</summary>
++    Task<int> CountUnreadAsync(Guid userId, CancellationToken cancellationToken);
++
++    /// <summary>
++    /// Marque comme lues les notifications données (sans identifiant : toutes) ; celles d'un autre compte sont ignorées.
++    /// Rend le nombre de notifications qui viennent de passer à « lue ».
++    /// </summary>
++    Task<int> MarkReadAsync(
++        Guid userId, IReadOnlyCollection<Guid>? ids, DateTimeOffset now, CancellationToken cancellationToken);
++
++    /// <summary>Supprime les notifications de cette personne plus anciennes que <paramref name="before"/>.</summary>
++    Task<int> PurgeAsync(Guid userId, DateTimeOffset before, CancellationToken cancellationToken);
++}
+diff --git a/src/AlFariq.Infrastructure/Notifications/PostgresNotificationStore.cs b/src/AlFariq.Infrastructure/Notifications/PostgresNotificationStore.cs
+new file mode 100644
+index 0000000..848b44a
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Notifications/PostgresNotificationStore.cs
+@@ -0,0 +1,139 @@
++using System.Data.Common;
++using AlFariq.Domain;
++using Microsoft.EntityFrameworkCore;
++
++namespace AlFariq.Infrastructure;
++
++/// <summary><see cref="INotificationStore"/> sur PostgreSQL, en SQL direct comme les autres magasins.</summary>
++public sealed class PostgresNotificationStore : INotificationStore
++{
++    private readonly AlFariqDbContext _db;
++
++    public PostgresNotificationStore(AlFariqDbContext db) => _db = db;
++
++    public Task AddAsync(IReadOnlyCollection<NotificationRecord> notifications, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            foreach (var notification in notifications)
++            {
++                await using var insert = PostgresSyncStore.Command(
++                    connection,
++                    null,
++                    "INSERT INTO alfariq.notifications " +
++                    "(id, user_id, type, target, target_id, invitation_id, title, actor, response, created_at, read_at) " +
++                    "VALUES (@id, @user, @type, @target, @targetId, @invitation, @title, @actor, @response, @created, @read)",
++                    ("id", notification.Id),
++                    ("user", notification.UserId),
++                    ("type", notification.Type.ToString()),
++                    ("target", notification.Target.ToString()),
++                    ("targetId", notification.TargetId),
++                    ("invitation", notification.InvitationId),
++                    ("title", notification.Title),
++                    ("actor", notification.Actor),
++                    ("response", notification.Response?.ToString()),
++                    ("created", notification.CreatedAt),
++                    ("read", notification.ReadAt));
++                await insert.ExecuteNonQueryAsync(cancellationToken);
++            }
++
++            // Chaque personne ne garde que les plus récentes : la table ne grossit pas sans fin.
++            foreach (var user in notifications.Select(notification => notification.UserId).Distinct())
++            {
++                await using var trim = PostgresSyncStore.Command(
++                    connection,
++                    null,
++                    "DELETE FROM alfariq.notifications WHERE user_id = @user AND id IN (" +
++                    "SELECT id FROM alfariq.notifications WHERE user_id = @user " +
++                    "ORDER BY created_at DESC, id DESC OFFSET @kept)",
++                    ("user", user),
++                    ("kept", NotificationRules.MaxKept));
++                await trim.ExecuteNonQueryAsync(cancellationToken);
++            }
++
++            return 0;
++        });
++
++    public Task<IReadOnlyList<NotificationRecord>> ListAsync(Guid userId, int limit, CancellationToken cancellationToken) =>
++        WithConnectionAsync<IReadOnlyList<NotificationRecord>>(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "SELECT id, type, target, target_id, invitation_id, title, actor, response, created_at, read_at " +
++                "FROM alfariq.notifications WHERE user_id = @user ORDER BY created_at DESC, id DESC LIMIT @limit",
++                ("user", userId),
++                ("limit", limit));
++            var list = new List<NotificationRecord>();
++            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++            while (await reader.ReadAsync(cancellationToken))
++            {
++                list.Add(new NotificationRecord(
++                    reader.GetGuid(0),
++                    userId,
++                    Enum.Parse<NotificationType>(reader.GetString(1)),
++                    Enum.Parse<InvitationTarget>(reader.GetString(2)),
++                    reader.GetGuid(3),
++                    reader.IsDBNull(4) ? null : reader.GetGuid(4),
++                    reader.GetString(5),
++                    reader.IsDBNull(6) ? null : reader.GetString(6),
++                    reader.IsDBNull(7) ? null : Enum.Parse<RsvpResponse>(reader.GetString(7)),
++                    reader.GetFieldValue<DateTimeOffset>(8),
++                    reader.IsDBNull(9) ? null : reader.GetFieldValue<DateTimeOffset>(9)));
++            }
++
++            return list;
++        });
++
++    public Task<int> CountUnreadAsync(Guid userId, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "SELECT count(*) FROM alfariq.notifications WHERE user_id = @user AND read_at IS NULL",
++                ("user", userId));
++            return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
++        });
++
++    public Task<int> MarkReadAsync(
++        Guid userId, IReadOnlyCollection<Guid>? ids, DateTimeOffset now, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            // Toujours « user_id = moi » : on ne marque jamais la notification d'un autre.
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "UPDATE alfariq.notifications SET read_at = @now WHERE user_id = @user AND read_at IS NULL " +
++                "AND (@all OR id = ANY(@ids))",
++                ("now", now),
++                ("user", userId),
++                ("all", ids is null),
++                ("ids", ids?.ToArray() ?? []));
++            return await command.ExecuteNonQueryAsync(cancellationToken);
++        });
++
++    public Task<int> PurgeAsync(Guid userId, DateTimeOffset before, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "DELETE FROM alfariq.notifications WHERE user_id = @user AND created_at < @before",
++                ("user", userId),
++                ("before", before));
++            return await command.ExecuteNonQueryAsync(cancellationToken);
++        });
++
++    private async Task<T> WithConnectionAsync<T>(Func<DbConnection, Task<T>> action)
++    {
++        await _db.Database.OpenConnectionAsync();
++        try
++        {
++            return await action(_db.Database.GetDbConnection());
++        }
++        finally
++        {
++            await _db.Database.CloseConnectionAsync();
++        }
++    }
++}
+diff --git a/src/AlFariq.UI/Layout/BottomNav.razor b/src/AlFariq.UI/Layout/BottomNav.razor
+index 78010a2..24cfd17 100644
+--- a/src/AlFariq.UI/Layout/BottomNav.razor
++++ b/src/AlFariq.UI/Layout/BottomNav.razor
+@@ -1,4 +1,6 @@
++@implements IDisposable
+ @inject IStringLocalizer<Strings> L
++@inject AlFariq.Application.Notifications.INotificationFeed Notifications
+ 
+ <nav class="bottom-nav" aria-label="@L["Nav_Label"]">
+     <NavLink class="bottom-nav__item" href="" Match="NavLinkMatch.All" ActiveClass="is-active">
+@@ -16,5 +18,18 @@
+     <NavLink class="bottom-nav__item" href="plus" ActiveClass="is-active">
+         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg>
+         <span>@L["Nav_More"]</span>
++        @if (Notifications.Unread > 0)
++        {
++            @* US-031 : les notifications se trouvent sous « Plus » ; le badge les signale. *@
++            <span class="bottom-nav__badge" role="status" aria-label="@L["Notif_Badge", Notifications.Unread]">@(Notifications.Unread > 99 ? "99+" : Notifications.Unread.ToString())</span>
++        }
+     </NavLink>
+ </nav>
++
++@code {
++    protected override void OnInitialized() => Notifications.Changed += OnChanged;
++
++    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
++
++    public void Dispose() => Notifications.Changed -= OnChanged;
++}
+diff --git a/src/AlFariq.UI/Layout/MainLayout.razor b/src/AlFariq.UI/Layout/MainLayout.razor
+index 649b4e5..d1fc7b5 100644
+--- a/src/AlFariq.UI/Layout/MainLayout.razor
++++ b/src/AlFariq.UI/Layout/MainLayout.razor
+@@ -6,6 +6,8 @@
+ @inject AlFariq.Application.IStoragePersistence StoragePersistence
+ @inject AlFariq.Application.Auth.IAccountService Account
+ @inject AlFariq.Application.Sync.ISyncService Sync
++@inject AlFariq.Application.Notifications.INotificationFeed Notifications
++@inject NavigationManager Navigation
+ 
+ <div class="app-shell">
+     <OfflineBanner />
+@@ -46,14 +48,34 @@
+         // US-022 : envoie les modifications faites hors ligne et reçoit celles des autres appareils.
+         await Sync.InitializeAsync();
+ 
++        // US-031 : le badge des notifications, remis à jour à l'ouverture, au retour du réseau et en changeant d'écran.
++        Navigation.LocationChanged += OnLocationChanged;
++        await Notifications.RefreshUnreadAsync();
++
+         // US-002 : demande au navigateur de ne pas effacer les données locales (sans effet s'il ne le propose pas).
+         await StoragePersistence.RequestAsync();
+     }
+ 
++    private DateTimeOffset _unreadCheckedAt;
++
++    // Pas plus d'une relecture du badge toutes les 30 secondes : la navigation ne doit pas charger le serveur.
++    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs args)
++    {
++        var now = DateTimeOffset.UtcNow;
++        if (now - _unreadCheckedAt < TimeSpan.FromSeconds(30))
++        {
++            return;
++        }
++
++        _unreadCheckedAt = now;
++        _ = Notifications.RefreshUnreadAsync();
++    }
++
+     private void OnConnectivityChanged()
+     {
+         if (Connectivity.IsOnline)
+         {
++            _ = Notifications.RefreshUnreadAsync();
+             _ = Account.RefreshIfNeededAsync();
+             _ = Sync.SyncNowAsync();
+         }
+@@ -66,5 +88,9 @@
+         _dataVersion++;
+     }
+ 
+-    public void Dispose() => Connectivity.Changed -= OnConnectivityChanged;
++    public void Dispose()
++    {
++        Connectivity.Changed -= OnConnectivityChanged;
++        Navigation.LocationChanged -= OnLocationChanged;
++    }
+ }
+diff --git a/src/AlFariq.UI/Pages/More.razor b/src/AlFariq.UI/Pages/More.razor
+index 864bb2f..08b5eb5 100644
+--- a/src/AlFariq.UI/Pages/More.razor
++++ b/src/AlFariq.UI/Pages/More.razor
+@@ -39,6 +39,15 @@
+         </div>
+     }
+ 
++    @if (Invitations.IsAvailable && Account.Session is not null)
++    {
++        <div class="card">
++            <h2>@L["Notif_Title"]</h2>
++            <p>@L["Notif_MoreHint"]</p>
++            <a class="button button--small button--ghost" href="notifications">@L["Notif_Open"]</a>
++        </div>
++    }
++
+     <div class="card">
+         <h2>@L["Backup_Title"]</h2>
+         <p>@L["Backup_MoreHint"]</p>
+diff --git a/src/AlFariq.UI/Pages/Notifications.razor b/src/AlFariq.UI/Pages/Notifications.razor
+new file mode 100644
+index 0000000..b9331be
+--- /dev/null
++++ b/src/AlFariq.UI/Pages/Notifications.razor
+@@ -0,0 +1,178 @@
++@page "/notifications"
++@using AlFariq.Application.Invitations
++@using AlFariq.Application.Notifications
++@inject IStringLocalizer<Strings> L
++@inject IInvitationService Invitations
++@inject INotificationFeed Feed
++@inject NavigationManager Navigation
++@inject TimeProvider Clock
++
++<PageTitle>@L["Notif_Title"] · @L["App_Name"]</PageTitle>
++
++<section class="page">
++    <h1>@L["Notif_Title"]</h1>
++
++    @if (!Invitations.IsAvailable)
++    {
++        <div class="card">
++            <p>@L["Invite_Problem_Unavailable"]</p>
++        </div>
++    }
++    else if (!Invitations.IsSignedIn)
++    {
++        <div class="card">
++            <p>@L["Notif_NeedAccount"]</p>
++            <div class="actions">
++                <a class="button button--small" href="compte">@L["Invite_OpenAccount"]</a>
++            </div>
++        </div>
++    }
++    else if (_problem is { } problem)
++    {
++        <div class="card" role="alert">
++            <p>@L[InvitePanel.ProblemKey(problem)]</p>
++        </div>
++    }
++    else if (_items is null)
++    {
++        <div class="card">
++            <p role="status">@L["Join_Loading"]</p>
++        </div>
++    }
++    else
++    {
++        <div class="card">
++            @if (_fromCache)
++            {
++                <p class="hint" role="status">@L["Notif_Offline"]</p>
++            }
++
++            @if (_items.Count == 0)
++            {
++                <p>@L["Notif_Empty"]</p>
++            }
++            else
++            {
++                <div class="actions">
++                    <span class="hint" role="status">@L["Notif_UnreadCount", _unread]</span>
++                    @if (_unread > 0)
++                    {
++                        <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                                @onclick="MarkAllAsync">@L["Notif_MarkAll"]</button>
++                    }
++                </div>
++                <ul class="notif-list">
++                    @foreach (var item in _items)
++                    {
++                        <li @key="item.Id" class="@(item.IsRead ? "notif" : "notif notif--unread")">
++                            <button type="button" class="notif__button" disabled="@_busy" @onclick="() => OpenAsync(item)">
++                                <span class="notif__text" dir="auto">@Text(item)</span>
++                                <span class="notif__date">@Date(item.CreatedAt)</span>
++                            </button>
++                        </li>
++                    }
++                </ul>
++            }
++
++            @if (_error is not null)
++            {
++                <p class="field__error" role="alert">@L[_error]</p>
++            }
++        </div>
++    }
++</section>
++
++@code {
++    private IReadOnlyList<AppNotification>? _items;
++    private InvitationProblem? _problem;
++    private bool _fromCache;
++    private bool _busy;
++    private int _unread;
++    private string? _error;
++
++    protected override async Task OnInitializedAsync()
++    {
++        if (!Invitations.IsAvailable || !Invitations.IsSignedIn)
++        {
++            return;
++        }
++
++        var result = await Feed.RefreshAsync();
++        if (result.Succeeded)
++        {
++            Show(result.Value!, result.FromCache);
++        }
++        else
++        {
++            _problem = result.Problem;
++        }
++    }
++
++    private void Show(NotificationList list, bool fromCache)
++    {
++        _items = list.Items;
++        _unread = list.Unread;
++        _fromCache = fromCache;
++    }
++
++    // Ouvrir une notification la marque comme lue (si le réseau le permet) puis mène à l'écran concerné.
++    private async Task OpenAsync(AppNotification item)
++    {
++        _busy = true;
++        _error = null;
++        try
++        {
++            if (!item.IsRead)
++            {
++                var result = await Feed.MarkReadAsync([item.Id]);
++                if (result.Succeeded)
++                {
++                    Show(result.Value!, fromCache: false);
++                }
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++
++        if (NotificationRules.Route(item) is { } route)
++        {
++            Navigation.NavigateTo(route);
++        }
++    }
++
++    private async Task MarkAllAsync()
++    {
++        _busy = true;
++        _error = null;
++        try
++        {
++            var result = await Feed.MarkReadAsync(null);
++            if (result.Succeeded)
++            {
++                Show(result.Value!, fromCache: false);
++            }
++            else
++            {
++                _error = InvitePanel.ProblemKey(result.Problem!.Value);
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    internal static string TextKey(AppNotification item) => item.Type switch
++    {
++        NotificationType.RsvpAnswered when item.Response is { } response => $"Notif_RsvpAnswered_{response}",
++        _ => $"Notif_{item.Type}",
++    };
++
++    private string Text(AppNotification item) =>
++        L[TextKey(item), item.Actor is { Length: > 0 } actor ? actor : L["Notif_Someone"].Value, item.Title].Value;
++
++    private string Date(DateTimeOffset value) =>
++        MatchLabels.LongDate(MatchSchedule.ToLocal(value, Clock.LocalTimeZone));
++}
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index bd84827..f9722ff 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -872,6 +872,27 @@
+   <data name="PlayerLink_Aria" xml:space="preserve"><value>اللاعب المراد ربطه بـ {0}</value></data>
+   <data name="PlayerLink_Refused" xml:space="preserve"><value>تعذّر الربط: هذا اللاعب أو هذا الحساب مرتبط بالفعل.</value></data>
+   <data name="PlayerLink_Republish" xml:space="preserve"><value>انشر المباراة من جديد لتؤخذ الأماكن في الحسبان.</value></data>
++  <data name="Notif_Title" xml:space="preserve"><value>الإشعارات</value></data>
++  <data name="Notif_MoreHint" xml:space="preserve"><value>المدعوون الذين يردّون، والأماكن التي تُشغر، والمباريات التي تتغيّر.</value></data>
++  <data name="Notif_Open" xml:space="preserve"><value>عرض الإشعارات</value></data>
++  <data name="Notif_NeedAccount" xml:space="preserve"><value>سجّل الدخول لتلقّي الإشعارات.</value></data>
++  <data name="Notif_Empty" xml:space="preserve"><value>لا جديد حاليًا.</value></data>
++  <data name="Notif_Offline" xml:space="preserve"><value>لا اتصال: هذه آخر الإشعارات المستلمة. ستظهر الجديدة عند عودة الاتصال.</value></data>
++  <data name="Notif_UnreadCount" xml:space="preserve"><value>غير المقروءة: {0}</value></data>
++  <data name="Notif_MarkAll" xml:space="preserve"><value>تعليم الكل كمقروء</value></data>
++  <data name="Notif_Badge" xml:space="preserve"><value>{0} إشعارات غير مقروءة</value></data>
++  <data name="Notif_Someone" xml:space="preserve"><value>شخص ما</value></data>
++  <data name="Notif_MemberJoined" xml:space="preserve"><value>انضمّ {0} إلى «{1}».</value></data>
++  <data name="Notif_RsvpAnswered_Yes" xml:space="preserve"><value>{0} سيحضر «{1}».</value></data>
++  <data name="Notif_RsvpAnswered_Maybe" xml:space="preserve"><value>ردّ {0} بـ«ربما» على «{1}».</value></data>
++  <data name="Notif_RsvpAnswered_No" xml:space="preserve"><value>{0} لن يحضر «{1}».</value></data>
++  <data name="Notif_RsvpAnswered_Withdrawn" xml:space="preserve"><value>انسحب {0} من «{1}».</value></data>
++  <data name="Notif_RsvpAnswered_Waiting" xml:space="preserve"><value>{0} في قائمة الانتظار لـ«{1}».</value></data>
++  <data name="Notif_RsvpAnswered" xml:space="preserve"><value>ردّ {0} على «{1}».</value></data>
++  <data name="Notif_Promoted" xml:space="preserve"><value>شغر مكان: ستحضر «{1}».</value></data>
++  <data name="Notif_MaybeRemoved" xml:space="preserve"><value>أُزلت من «{1}»: لم يُؤكَّد ردّك «ربما» في الوقت المناسب.</value></data>
++  <data name="Notif_MatchChanged" xml:space="preserve"><value>تغيّر موعد «{1}» أو مكانها.</value></data>
++  <data name="Notif_MatchCancelled" xml:space="preserve"><value>أُلغيت «{1}».</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index c926580..668f9e5 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -872,6 +872,27 @@
+   <data name="PlayerLink_Aria" xml:space="preserve"><value>Player to link to {0}</value></data>
+   <data name="PlayerLink_Refused" xml:space="preserve"><value>Can’t link: this player or this account is already linked.</value></data>
+   <data name="PlayerLink_Republish" xml:space="preserve"><value>Publish the match again so the places take it into account.</value></data>
++  <data name="Notif_Title" xml:space="preserve"><value>Notifications</value></data>
++  <data name="Notif_MoreHint" xml:space="preserve"><value>Guests who answer, places that open up, matches that change.</value></data>
++  <data name="Notif_Open" xml:space="preserve"><value>See notifications</value></data>
++  <data name="Notif_NeedAccount" xml:space="preserve"><value>Sign in to receive notifications.</value></data>
++  <data name="Notif_Empty" xml:space="preserve"><value>Nothing new for now.</value></data>
++  <data name="Notif_Offline" xml:space="preserve"><value>No connection: these are the last notifications received. New ones will appear when you are back online.</value></data>
++  <data name="Notif_UnreadCount" xml:space="preserve"><value>Unread: {0}</value></data>
++  <data name="Notif_MarkAll" xml:space="preserve"><value>Mark all as read</value></data>
++  <data name="Notif_Badge" xml:space="preserve"><value>{0} unread notifications</value></data>
++  <data name="Notif_Someone" xml:space="preserve"><value>Someone</value></data>
++  <data name="Notif_MemberJoined" xml:space="preserve"><value>{0} joined “{1}”.</value></data>
++  <data name="Notif_RsvpAnswered_Yes" xml:space="preserve"><value>{0} is coming to “{1}”.</value></data>
++  <data name="Notif_RsvpAnswered_Maybe" xml:space="preserve"><value>{0} answered “maybe” for “{1}”.</value></data>
++  <data name="Notif_RsvpAnswered_No" xml:space="preserve"><value>{0} is not coming to “{1}”.</value></data>
++  <data name="Notif_RsvpAnswered_Withdrawn" xml:space="preserve"><value>{0} withdrew from “{1}”.</value></data>
++  <data name="Notif_RsvpAnswered_Waiting" xml:space="preserve"><value>{0} is on the waiting list for “{1}”.</value></data>
++  <data name="Notif_RsvpAnswered" xml:space="preserve"><value>{0} answered for “{1}”.</value></data>
++  <data name="Notif_Promoted" xml:space="preserve"><value>A place opened up: you are coming to “{1}”.</value></data>
++  <data name="Notif_MaybeRemoved" xml:space="preserve"><value>You were removed from “{1}”: your “maybe” was not confirmed in time.</value></data>
++  <data name="Notif_MatchChanged" xml:space="preserve"><value>“{1}” has a new date or place.</value></data>
++  <data name="Notif_MatchCancelled" xml:space="preserve"><value>“{1}” is cancelled.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index 3f5a8ca..cbdb9f8 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -892,6 +892,27 @@
+   <data name="PlayerLink_Aria" xml:space="preserve"><value>Joueur à relier à {0}</value></data>
+   <data name="PlayerLink_Refused" xml:space="preserve"><value>Liaison impossible : ce joueur ou ce compte est déjà relié.</value></data>
+   <data name="PlayerLink_Republish" xml:space="preserve"><value>Publie de nouveau le match pour que les places en tiennent compte.</value></data>
++  <data name="Notif_Title" xml:space="preserve"><value>Notifications</value></data>
++  <data name="Notif_MoreHint" xml:space="preserve"><value>Les invités qui répondent, les places qui se libèrent, les matchs qui changent.</value></data>
++  <data name="Notif_Open" xml:space="preserve"><value>Voir les notifications</value></data>
++  <data name="Notif_NeedAccount" xml:space="preserve"><value>Connecte-toi pour recevoir des notifications.</value></data>
++  <data name="Notif_Empty" xml:space="preserve"><value>Rien de nouveau pour le moment.</value></data>
++  <data name="Notif_Offline" xml:space="preserve"><value>Pas de connexion : voici les dernières notifications reçues. Les nouvelles apparaîtront au retour du réseau.</value></data>
++  <data name="Notif_UnreadCount" xml:space="preserve"><value>Non lues : {0}</value></data>
++  <data name="Notif_MarkAll" xml:space="preserve"><value>Tout marquer comme lu</value></data>
++  <data name="Notif_Badge" xml:space="preserve"><value>{0} notifications non lues</value></data>
++  <data name="Notif_Someone" xml:space="preserve"><value>Quelqu'un</value></data>
++  <data name="Notif_MemberJoined" xml:space="preserve"><value>{0} a rejoint « {1} ».</value></data>
++  <data name="Notif_RsvpAnswered_Yes" xml:space="preserve"><value>{0} vient à « {1} ».</value></data>
++  <data name="Notif_RsvpAnswered_Maybe" xml:space="preserve"><value>{0} a répondu « peut-être » pour « {1} ».</value></data>
++  <data name="Notif_RsvpAnswered_No" xml:space="preserve"><value>{0} ne vient pas à « {1} ».</value></data>
++  <data name="Notif_RsvpAnswered_Withdrawn" xml:space="preserve"><value>{0} s'est retiré de « {1} ».</value></data>
++  <data name="Notif_RsvpAnswered_Waiting" xml:space="preserve"><value>{0} est en liste d'attente pour « {1} ».</value></data>
++  <data name="Notif_RsvpAnswered" xml:space="preserve"><value>{0} a répondu pour « {1} ».</value></data>
++  <data name="Notif_Promoted" xml:space="preserve"><value>Une place s'est libérée : tu viens à « {1} ».</value></data>
++  <data name="Notif_MaybeRemoved" xml:space="preserve"><value>Tu as été retiré de « {1} » : ton « peut-être » n'a pas été confirmé à temps.</value></data>
++  <data name="Notif_MatchChanged" xml:space="preserve"><value>« {1} » a changé de date ou de lieu.</value></data>
++  <data name="Notif_MatchCancelled" xml:space="preserve"><value>« {1} » est annulé.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>
+diff --git a/src/AlFariq.UI/wwwroot/css/app.css b/src/AlFariq.UI/wwwroot/css/app.css
+index 70e4127..ccc1f0d 100644
+--- a/src/AlFariq.UI/wwwroot/css/app.css
++++ b/src/AlFariq.UI/wwwroot/css/app.css
+@@ -1215,6 +1215,7 @@ h1:focus {
+ }
+ 
+ .bottom-nav__item {
++  position: relative;
+   display: flex;
+   flex-direction: column;
+   align-items: center;
+@@ -1241,6 +1242,62 @@ h1:focus {
+   font-weight: 600;
+ }
+ 
++/* ---------- Notifications (US-031) ---------- */
++
++.bottom-nav__badge {
++  position: absolute;
++  top: 2px;
++  inset-inline-start: calc(50% + 6px);
++  min-width: 18px;
++  padding: 0 5px;
++  border-radius: 999px;
++  background: var(--color-primary);
++  color: var(--color-primary-contrast);
++  font-size: 0.6875rem;
++  font-weight: 700;
++  line-height: 18px;
++  text-align: center;
++}
++
++.notif-list {
++  list-style: none;
++  margin: 0.5rem 0 0;
++  padding: 0;
++}
++
++.notif {
++  border-top: 1px solid var(--color-border);
++}
++
++.notif__button {
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++  width: 100%;
++  min-height: 44px;
++  padding: 0.625rem 0;
++  border: 0;
++  background: none;
++  color: var(--color-text);
++  font: inherit;
++  text-align: start;
++  cursor: pointer;
++}
++
++.notif--unread .notif__text {
++  font-weight: 700;
++}
++
++.notif--unread .notif__button {
++  border-inline-start: 4px solid var(--color-primary);
++  padding-inline-start: 0.5rem;
++}
++
++.notif__date {
++  color: var(--color-muted);
++  font-size: 0.8125rem;
++}
++
+ /* ---------- Statistiques (US-014) ---------- */
+ 
+ .segmented.stats-criterion {
+diff --git a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+index 8245141..f5efb8f 100644
+--- a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
++++ b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+@@ -256,7 +256,7 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+         }
+     }
+ 
+-    public Task<int> PromoteWaitingAsync(
++    public Task<IReadOnlyList<Guid>> PromoteWaitingAsync(
+         Guid ownerId, Guid targetId, int capacity, int? max, IReadOnlyCollection<Guid> excluded, CancellationToken cancellationToken)
+     {
+         lock (_gate)
+@@ -279,26 +279,26 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+                 _rsvps[index] = _rsvps[index] with { Response = RsvpResponse.Yes };
+             }
+ 
+-            return Task.FromResult(first.Count);
++            return Task.FromResult<IReadOnlyList<Guid>>(first);
+         }
+     }
+ 
+-    public Task<int> RemoveMaybesAsync(Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken)
++    public Task<IReadOnlyList<Guid>> RemoveMaybesAsync(Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken)
+     {
+         lock (_gate)
+         {
+-            var count = 0;
++            var removed = new List<Guid>();
+             for (var i = 0; i < _rsvps.Count; i++)
+             {
+                 if (_rsvps[i].OwnerId == ownerId && _rsvps[i].TargetId == targetId
+                     && _rsvps[i].Response == RsvpResponse.Maybe)
+                 {
+                     _rsvps[i] = _rsvps[i] with { Response = RsvpResponse.Removed, AnsweredAt = now };
+-                    count++;
++                    removed.Add(_rsvps[i].UserId);
+                 }
+             }
+ 
+-            return Task.FromResult(count);
++            return Task.FromResult<IReadOnlyList<Guid>>(removed);
+         }
+     }
+ }
+diff --git a/tests/AlFariq.Api.Tests/InMemoryNotificationStore.cs b/tests/AlFariq.Api.Tests/InMemoryNotificationStore.cs
+new file mode 100644
+index 0000000..bbe1903
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/InMemoryNotificationStore.cs
+@@ -0,0 +1,89 @@
++using AlFariq.Domain;
++using AlFariq.Infrastructure;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>Un <see cref="INotificationStore"/> en mémoire pour les tests, avec les mêmes règles que PostgreSQL.</summary>
++public sealed class InMemoryNotificationStore : INotificationStore
++{
++    private readonly object _gate = new();
++    private readonly List<NotificationRecord> _items = [];
++
++    public IReadOnlyList<NotificationRecord> All
++    {
++        get
++        {
++            lock (_gate)
++            {
++                return _items.ToList();
++            }
++        }
++    }
++
++    public Task AddAsync(IReadOnlyCollection<NotificationRecord> notifications, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            _items.AddRange(notifications);
++            foreach (var user in notifications.Select(notification => notification.UserId).Distinct())
++            {
++                var surplus = _items.Where(item => item.UserId == user)
++                    .OrderByDescending(item => item.CreatedAt)
++                    .ThenByDescending(item => item.Id)
++                    .Skip(NotificationRules.MaxKept)
++                    .ToList();
++                _items.RemoveAll(surplus.Contains);
++            }
++        }
++
++        return Task.CompletedTask;
++    }
++
++    public Task<IReadOnlyList<NotificationRecord>> ListAsync(Guid userId, int limit, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult<IReadOnlyList<NotificationRecord>>(_items
++                .Where(item => item.UserId == userId)
++                .OrderByDescending(item => item.CreatedAt)
++                .ThenByDescending(item => item.Id)
++                .Take(limit)
++                .ToList());
++        }
++    }
++
++    public Task<int> CountUnreadAsync(Guid userId, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult(_items.Count(item => item.UserId == userId && item.ReadAt is null));
++        }
++    }
++
++    public Task<int> MarkReadAsync(
++        Guid userId, IReadOnlyCollection<Guid>? ids, DateTimeOffset now, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            var count = 0;
++            for (var i = 0; i < _items.Count; i++)
++            {
++                if (_items[i].UserId == userId && _items[i].ReadAt is null && (ids is null || ids.Contains(_items[i].Id)))
++                {
++                    _items[i] = _items[i] with { ReadAt = now };
++                    count++;
++                }
++            }
++
++            return Task.FromResult(count);
++        }
++    }
++
++    public Task<int> PurgeAsync(Guid userId, DateTimeOffset before, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult(_items.RemoveAll(item => item.UserId == userId && item.CreatedAt < before));
++        }
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/NotificationServiceTests.cs b/tests/AlFariq.Api.Tests/NotificationServiceTests.cs
+new file mode 100644
+index 0000000..6fcfce0
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/NotificationServiceTests.cs
+@@ -0,0 +1,241 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>US-031 : les notifications créées par les invitations, les réponses et les changements de match.</summary>
++public class NotificationServiceTests
++{
++    private const string LinkBase = "https://api.example.test";
++
++    private static readonly DateTimeOffset Start = new(2026, 12, 20, 10, 0, 0, TimeSpan.Zero);
++    private static readonly DateTimeOffset Kickoff = new(2026, 12, 24, 20, 0, 0, TimeSpan.Zero);
++
++    private readonly InMemoryInvitationStore _store = new();
++    private readonly InMemoryNotificationStore _notifications = new();
++    private readonly MovingClock _clock = new(Start);
++    private readonly InvitationService _service;
++    private readonly NotificationService _reader;
++    private readonly Guid _organizer = Guid.NewGuid();
++    private readonly Guid _matchId = Guid.NewGuid();
++
++    public NotificationServiceTests()
++    {
++        _service = new InvitationService(_store, _clock, _notifications);
++        _reader = new NotificationService(_notifications, _clock);
++    }
++
++    private static MatchSnapshot Match(
++        MatchStatus status = MatchStatus.Planned, DateTimeOffset? at = null, string location = "Stade", MaybeAction action = MaybeAction.Remind) =>
++        new(at ?? Kickoff, 60, SportCatalog.FootballCode, 2, true, location, status, ["Karim"], 24, action, true);
++
++    private Task PublishAsync(MatchSnapshot match) =>
++        _service.PublishMatchAsync(_organizer, _matchId, match, CancellationToken.None);
++
++    private async Task<(Guid User, Guid Invitation)> JoinAsync(string name)
++    {
++        var created = await _service.CreateAsync(
++            _organizer,
++            new CreateInvitationRequest(InvitationTarget.Match, _matchId, "Match du jeudi", Kickoff, null, 20, 7),
++            LinkBase,
++            CancellationToken.None);
++        var token = created.Link[(created.Link.LastIndexOf('/') + 1)..];
++        var user = Guid.NewGuid();
++        var accepted = await _service.AcceptAsync(user, new AcceptInvitationRequest(token, name), CancellationToken.None);
++        return (user, accepted.Joined.InvitationId);
++    }
++
++    private Task RespondAsync(Guid user, Guid invitation, RsvpAnswer answer) =>
++        _service.RespondAsync(user, invitation, new RespondRequest(answer), CancellationToken.None);
++
++    private Task<NotificationList> ListAsync(Guid user) => _reader.ListAsync(user, CancellationToken.None);
++
++    [Fact]
++    public async Task The_organizer_is_told_when_someone_joins_and_when_a_guest_answers()
++    {
++        // Arrange
++        await PublishAsync(Match());
++
++        // Act
++        var guest = await JoinAsync("Sami");
++        _clock.Advance(TimeSpan.FromMinutes(1));
++        await RespondAsync(guest.User, guest.Invitation, RsvpAnswer.Yes);
++        var list = await ListAsync(_organizer);
++
++        // Assert
++        list.Unread.Should().Be(2);
++        list.Items.Select(item => item.Type).Should().Equal(NotificationType.RsvpAnswered, NotificationType.MemberJoined);
++        list.Items[0].Actor.Should().Be("Sami");
++        list.Items[0].Response.Should().Be(RsvpResponse.Yes);
++        list.Items[0].Title.Should().Be("Match du jeudi");
++        list.Items[0].InvitationId.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task Joining_again_by_the_same_link_does_not_notify_twice()
++    {
++        // Arrange
++        await PublishAsync(Match());
++        var created = await _service.CreateAsync(
++            _organizer,
++            new CreateInvitationRequest(InvitationTarget.Match, _matchId, "Match", Kickoff, null, 20, 7),
++            LinkBase,
++            CancellationToken.None);
++        var token = created.Link[(created.Link.LastIndexOf('/') + 1)..];
++        var user = Guid.NewGuid();
++
++        // Act
++        await _service.AcceptAsync(user, new AcceptInvitationRequest(token, "Sami"), CancellationToken.None);
++        await _service.AcceptAsync(user, new AcceptInvitationRequest(token, "Sami"), CancellationToken.None);
++
++        // Assert
++        (await ListAsync(_organizer)).Items.Should().ContainSingle();
++    }
++
++    [Fact]
++    public async Task A_guest_promoted_from_the_waiting_list_is_told_and_led_to_the_match()
++    {
++        // Arrange
++        await PublishAsync(Match());
++        var first = await JoinAsync("Sami");
++        var second = await JoinAsync("Nour");
++        await RespondAsync(first.User, first.Invitation, RsvpAnswer.Yes);
++        _clock.Advance(TimeSpan.FromMinutes(1));
++        await RespondAsync(second.User, second.Invitation, RsvpAnswer.Yes);
++
++        // Act
++        await RespondAsync(first.User, first.Invitation, RsvpAnswer.Withdraw);
++        await _service.SharedMatchAsync(second.User, second.Invitation, CancellationToken.None);
++        var list = await ListAsync(second.User);
++
++        // Assert
++        var promoted = list.Items.Should().ContainSingle().Subject;
++        promoted.Type.Should().Be(NotificationType.Promoted);
++        promoted.InvitationId.Should().Be(second.Invitation);
++        NotificationRules.Route(promoted).Should().Be($"adhesions/match/{second.Invitation}");
++    }
++
++    [Fact]
++    public async Task A_late_maybe_removed_automatically_is_told()
++    {
++        // Arrange
++        await PublishAsync(Match(action: MaybeAction.Remove));
++        var guest = await JoinAsync("Sami");
++        await RespondAsync(guest.User, guest.Invitation, RsvpAnswer.Maybe);
++        _clock.Advance(Kickoff - Start - TimeSpan.FromHours(2));
++
++        // Act
++        await _service.SharedMatchAsync(guest.User, guest.Invitation, CancellationToken.None);
++        var list = await ListAsync(guest.User);
++
++        // Assert
++        list.Items.Should().ContainSingle().Which.Type.Should().Be(NotificationType.MaybeRemoved);
++    }
++
++    [Fact]
++    public async Task A_new_date_or_place_tells_every_member_once()
++    {
++        // Arrange
++        await PublishAsync(Match());
++        var first = await JoinAsync("Sami");
++        var second = await JoinAsync("Nour");
++
++        // Act
++        await PublishAsync(Match(at: Kickoff.AddHours(1)));
++        await PublishAsync(Match(at: Kickoff.AddHours(1)));
++        var firstList = await ListAsync(first.User);
++        var secondList = await ListAsync(second.User);
++
++        // Assert
++        firstList.Items.Should().ContainSingle().Which.Type.Should().Be(NotificationType.MatchChanged);
++        secondList.Items.Should().ContainSingle();
++    }
++
++    [Fact]
++    public async Task A_cancelled_match_tells_members_it_is_cancelled_and_nothing_else()
++    {
++        // Arrange
++        await PublishAsync(Match());
++        var guest = await JoinAsync("Sami");
++
++        // Act
++        await PublishAsync(Match(status: MatchStatus.Cancelled, at: Kickoff.AddHours(1)));
++        var list = await ListAsync(guest.User);
++
++        // Assert
++        list.Items.Should().ContainSingle().Which.Type.Should().Be(NotificationType.MatchCancelled);
++    }
++
++    [Fact]
++    public async Task The_first_publication_notifies_nobody()
++    {
++        // Arrange
++        var guest = await JoinAsync("Sami");
++
++        // Act
++        await PublishAsync(Match());
++
++        // Assert
++        (await ListAsync(guest.User)).Items.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task Marking_as_read_lowers_the_unread_count_and_ignores_other_accounts()
++    {
++        // Arrange
++        await PublishAsync(Match());
++        var guest = await JoinAsync("Sami");
++        await RespondAsync(guest.User, guest.Invitation, RsvpAnswer.Yes);
++        var mine = (await ListAsync(_organizer)).Items;
++
++        // Act
++        var stranger = await _reader.MarkReadAsync(Guid.NewGuid(), new MarkReadRequest(mine.Select(item => item.Id).ToList()), CancellationToken.None);
++        var after = await _reader.MarkReadAsync(_organizer, new MarkReadRequest([mine[0].Id]), CancellationToken.None);
++
++        // Assert
++        stranger.Unread.Should().Be(0);
++        (await _reader.UnreadAsync(_organizer, CancellationToken.None)).Should().Be(1);
++        after.Items.Single(item => item.Id == mine[0].Id).IsRead.Should().BeTrue();
++        (await _reader.MarkReadAsync(_organizer, new MarkReadRequest(null), CancellationToken.None)).Unread.Should().Be(0);
++    }
++
++    [Fact]
++    public async Task Old_notifications_disappear_and_only_the_latest_are_kept()
++    {
++        // Arrange
++        await PublishAsync(Match());
++        await JoinAsync("Sami");
++        _clock.Advance(TimeSpan.FromDays(NotificationRules.KeptDays + 1));
++
++        // Act
++        var list = await ListAsync(_organizer);
++
++        // Assert
++        list.Items.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task An_empty_or_oversized_read_request_is_refused()
++    {
++        // Arrange
++        var tooMany = Enumerable.Range(0, NotificationRules.MaxKept + 1).Select(_ => Guid.NewGuid()).ToList();
++
++        // Act
++        var empty = () => _reader.MarkReadAsync(_organizer, new MarkReadRequest([Guid.Empty]), CancellationToken.None);
++        var big = () => _reader.MarkReadAsync(_organizer, new MarkReadRequest(tooMany), CancellationToken.None);
++
++        // Assert
++        (await empty.Should().ThrowAsync<InvitationRequestException>()).Which.Code.Should().Be("invalid");
++        (await big.Should().ThrowAsync<InvitationRequestException>()).Which.Code.Should().Be("invalid");
++    }
++
++    private sealed class MovingClock : TimeProvider
++    {
++        private DateTimeOffset _now;
++
++        public MovingClock(DateTimeOffset now) => _now = now;
++
++        public void Advance(TimeSpan by) => _now += by;
++
++        public override DateTimeOffset GetUtcNow() => _now;
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/NotificationFeedTests.cs b/tests/AlFariq.Client.Core.Tests/NotificationFeedTests.cs
+new file mode 100644
+index 0000000..30f41c4
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/NotificationFeedTests.cs
+@@ -0,0 +1,190 @@
++using System.Net;
++using System.Text.Json;
++using AlFariq.Application.Invitations;
++using AlFariq.Client.Core.Invitations;
++using AlFariq.Client.Core.Storage;
++using AlFariq.Client.Core.Sync;
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>US-031 : le centre de notifications, avec une copie gardée pour le hors ligne et un badge.</summary>
++public sealed class NotificationFeedTests
++{
++    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
++    private static readonly DateTimeOffset Now = new(2026, 12, 20, 10, 0, 0, TimeSpan.Zero);
++
++    private readonly Fixture _fixture = new();
++    private readonly StubHttpHandler _server = new();
++    private readonly FakeAccount _account = new();
++    private readonly InMemoryDocumentStore _store = new();
++
++    private NotificationFeed Feed() => new(
++        new InvitationClient(new HttpClient(_server), new SyncOptions { ApiUrl = "https://api.example.test" }, _account),
++        _store,
++        _account);
++
++    private AppNotification Notification(NotificationType type = NotificationType.Promoted, bool read = false) => new(
++        _fixture.Create<Guid>(), type, InvitationTarget.Match, _fixture.Create<Guid>(), _fixture.Create<Guid>(),
++        "Match du jeudi", "Sami", null, Now, read);
++
++    private void ServerReturns(params AppNotification[] items) =>
++        _server.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.OK,
++            JsonSerializer.Serialize(new NotificationList(items, items.Count(item => !item.IsRead)), Web));
++
++    [Fact]
++    public async Task The_notifications_are_read_from_the_server_and_the_badge_counts_the_unread()
++    {
++        // Arrange
++        ServerReturns(Notification(), Notification(read: true));
++        var feed = Feed();
++
++        // Act
++        var result = await feed.RefreshAsync();
++
++        // Assert
++        result.Succeeded.Should().BeTrue();
++        result.FromCache.Should().BeFalse();
++        result.Value!.Items.Should().HaveCount(2);
++        feed.Unread.Should().Be(1);
++        var sent = _server.Requests.Should().ContainSingle().Subject;
++        sent.Uri.AbsoluteUri.Should().Be("https://api.example.test/notifications");
++        sent.Bearer.Should().Be("token");
++    }
++
++    [Fact]
++    public async Task Without_network_the_last_notifications_received_are_shown_and_marked_as_such()
++    {
++        // Arrange
++        ServerReturns(Notification(NotificationType.MatchCancelled));
++        await Feed().RefreshAsync();
++        _server.Fail();
++
++        // Act
++        var result = await Feed().RefreshAsync();
++
++        // Assert
++        result.Succeeded.Should().BeTrue();
++        result.FromCache.Should().BeTrue();
++        result.Value!.Items.Single().Type.Should().Be(NotificationType.MatchCancelled);
++    }
++
++    [Fact]
++    public async Task Without_network_and_without_a_copy_the_problem_is_reported()
++    {
++        // Arrange
++        _server.Fail();
++
++        // Act
++        var result = await Feed().RefreshAsync();
++
++        // Assert
++        result.Succeeded.Should().BeFalse();
++        result.Problem.Should().Be(InvitationProblem.Offline);
++    }
++
++    [Fact]
++    public async Task New_notifications_appear_at_the_next_reading_after_the_network_returns()
++    {
++        // Arrange
++        var first = Notification();
++        ServerReturns(first);
++        await Feed().RefreshAsync();
++        _server.Fail();
++        await Feed().RefreshAsync();
++        var second = Notification(NotificationType.MatchChanged);
++        ServerReturns(second, first);
++
++        // Act
++        var result = await Feed().RefreshAsync();
++
++        // Assert
++        result.FromCache.Should().BeFalse();
++        result.Value!.Items.Select(item => item.Id).Should().Equal(second.Id, first.Id);
++    }
++
++    [Fact]
++    public async Task The_badge_is_refreshed_without_loading_the_list_and_keeps_its_value_offline()
++    {
++        // Arrange
++        _server.Respond = _ => StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(new UnreadCount(3), Web));
++        var feed = Feed();
++        var changes = 0;
++        feed.Changed += () => changes++;
++
++        // Act
++        await feed.RefreshUnreadAsync();
++        var online = feed.Unread;
++        _server.Fail();
++        await feed.RefreshUnreadAsync();
++
++        // Assert
++        online.Should().Be(3);
++        feed.Unread.Should().Be(3);
++        changes.Should().Be(1);
++        _server.Requests.First().Uri.AbsoluteUri.Should().Be("https://api.example.test/notifications/unread");
++    }
++
++    [Fact]
++    public async Task Marking_as_read_updates_the_list_the_badge_and_the_copy()
++    {
++        // Arrange
++        var item = Notification();
++        ServerReturns(item);
++        var feed = Feed();
++        await feed.RefreshAsync();
++        ServerReturns(item with { IsRead = true });
++
++        // Act
++        var result = await feed.MarkReadAsync([item.Id]);
++        var markRequest = _server.Requests.Last();
++        _server.Fail();
++        var offline = await Feed().RefreshAsync();
++
++        // Assert
++        result.Succeeded.Should().BeTrue();
++        feed.Unread.Should().Be(0);
++        offline.Value!.Items.Single().IsRead.Should().BeTrue();
++        markRequest.Method.Should().Be(HttpMethod.Post);
++    }
++
++    [Fact]
++    public async Task Marking_as_read_needs_the_network()
++    {
++        // Arrange
++        var item = Notification();
++        ServerReturns(item);
++        var feed = Feed();
++        await feed.RefreshAsync();
++        _server.Fail();
++
++        // Act
++        var result = await feed.MarkReadAsync(null);
++
++        // Assert
++        result.Succeeded.Should().BeFalse();
++        result.Problem.Should().Be(InvitationProblem.Offline);
++        feed.Unread.Should().Be(1);
++    }
++
++    [Fact]
++    public async Task Another_account_on_the_same_device_sees_neither_the_copy_nor_the_badge()
++    {
++        // Arrange
++        ServerReturns(Notification());
++        var feed = Feed();
++        await feed.RefreshAsync();
++        _account.Session = _account.Session! with { UserId = "user-2" };
++        _server.Fail();
++
++        // Act
++        var result = await Feed().RefreshAsync();
++
++        // Assert
++        result.Succeeded.Should().BeFalse();
++        feed.Unread.Should().Be(0);
++    }
++}
+diff --git a/tests/AlFariq.Domain.Tests/NotificationRulesTests.cs b/tests/AlFariq.Domain.Tests/NotificationRulesTests.cs
+new file mode 100644
+index 0000000..533610a
+--- /dev/null
++++ b/tests/AlFariq.Domain.Tests/NotificationRulesTests.cs
+@@ -0,0 +1,70 @@
++namespace AlFariq.Domain.Tests;
++
++/// <summary>US-031 : à qui s'adresse une notification et où elle mène.</summary>
++public class NotificationRulesTests
++{
++    private static AppNotification Make(NotificationType type, InvitationTarget target, Guid? invitation) => new(
++        Guid.NewGuid(), type, target, Guid.Parse("11111111-1111-1111-1111-111111111111"), invitation, "Titre", null, null,
++        new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.Zero), false);
++
++    [Theory]
++    [InlineData(NotificationType.MemberJoined, true)]
++    [InlineData(NotificationType.RsvpAnswered, true)]
++    [InlineData(NotificationType.Promoted, false)]
++    [InlineData(NotificationType.MaybeRemoved, false)]
++    [InlineData(NotificationType.MatchChanged, false)]
++    [InlineData(NotificationType.MatchCancelled, false)]
++    public void Only_a_join_or_an_answer_is_for_the_organizer(NotificationType type, bool expected)
++    {
++        // Arrange
++
++        // Act
++        var forOrganizer = NotificationRules.ForOrganizer(type);
++
++        // Assert
++        forOrganizer.Should().Be(expected);
++    }
++
++    [Fact]
++    public void The_organizer_is_led_to_the_match_or_the_team()
++    {
++        // Arrange
++        var match = Make(NotificationType.RsvpAnswered, InvitationTarget.Match, null);
++        var team = Make(NotificationType.MemberJoined, InvitationTarget.Team, null);
++
++        // Act
++        var matchRoute = NotificationRules.Route(match);
++        var teamRoute = NotificationRules.Route(team);
++
++        // Assert
++        matchRoute.Should().Be("matchs/11111111-1111-1111-1111-111111111111");
++        teamRoute.Should().Be("equipes/11111111-1111-1111-1111-111111111111");
++    }
++
++    [Fact]
++    public void A_guest_is_led_to_the_page_he_joined()
++    {
++        // Arrange
++        var invitation = Guid.Parse("22222222-2222-2222-2222-222222222222");
++        var notification = Make(NotificationType.Promoted, InvitationTarget.Match, invitation);
++
++        // Act
++        var route = NotificationRules.Route(notification);
++
++        // Assert
++        route.Should().Be("adhesions/match/22222222-2222-2222-2222-222222222222");
++    }
++
++    [Fact]
++    public void A_guest_notification_without_a_link_leads_nowhere()
++    {
++        // Arrange
++        var notification = Make(NotificationType.MatchCancelled, InvitationTarget.Match, null);
++
++        // Act
++        var route = NotificationRules.Route(notification);
++
++        // Assert
++        route.Should().BeNull();
++    }
++}

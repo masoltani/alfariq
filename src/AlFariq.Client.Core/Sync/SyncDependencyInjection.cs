@@ -1,5 +1,6 @@
 using AlFariq.Application.Auth;
 using AlFariq.Application.Invitations;
+using AlFariq.Application.Notifications;
 using AlFariq.Application.Sync;
 using AlFariq.Client.Core.Invitations;
 using AlFariq.Client.Core.Storage;
@@ -38,6 +39,12 @@ public static class SyncDependencyInjection
 
         // US-067 : ce que je vois des équipes rejointes, gardé sur l'appareil pour le hors ligne.
         services.TryAddSingleton<ISharedViewService>(sp => new SharedViewService(
+            sp.GetRequiredService<IInvitationService>(),
+            sp.GetRequiredService<IDocumentStore>(),
+            sp.GetRequiredService<IAccountService>()));
+
+        // US-031 : mes notifications, gardées sur l'appareil pour le hors ligne.
+        services.TryAddSingleton<INotificationFeed>(sp => new NotificationFeed(
             sp.GetRequiredService<IInvitationService>(),
             sp.GetRequiredService<IDocumentStore>(),
             sp.GetRequiredService<IAccountService>()));
