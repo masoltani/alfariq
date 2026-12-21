@@ -67,8 +67,9 @@ public sealed record CreatedInvitation(InvitationInfo Invitation, string Link);
 
 /// <summary>Une personne entrée grâce à un lien.</summary>
 /// <param name="Response">Sa réponse au match (US-027) ; null pour une équipe ou s'il n'a pas répondu.</param>
+/// <param name="WaitingRank">Son rang dans la liste d'attente (US-029), à partir de 1 ; null s'il n'y est pas.</param>
 public sealed record InvitationMember(
-    Guid InvitationId, string DisplayName, DateTimeOffset JoinedAt, RsvpResponse? Response = null);
+    Guid InvitationId, string DisplayName, DateTimeOffset JoinedAt, RsvpResponse? Response = null, int? WaitingRank = null);
 
 /// <summary>Les liens d'une équipe ou d'un match, et ceux qui les ont utilisés.</summary>
 /// <param name="SharedAt">Quand l'équipe a été publiée pour ses membres (US-067) ; null si elle ne l'est pas.</param>

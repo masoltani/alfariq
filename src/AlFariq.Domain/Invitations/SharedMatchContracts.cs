@@ -22,7 +22,8 @@ public sealed record MatchSnapshot(
     IReadOnlyList<string> Players,
     int MaybeHoursBefore = RsvpRules.DefaultMaybeHours,
     MaybeAction MaybeAction = MaybeAction.Remind,
-    bool ShowAnswers = false)
+    bool ShowAnswers = false,
+    bool AutoPromote = true)
 {
     /// <summary>Le nombre de joueurs attendus.</summary>
     public int Expected => (SingleTeam ? 1 : 2) * PlayersPerSide;

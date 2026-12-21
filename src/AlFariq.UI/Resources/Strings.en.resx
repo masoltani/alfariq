@@ -856,6 +856,15 @@
   <data name="Rsvp_Status_No" xml:space="preserve"><value>Not coming</value></data>
   <data name="Rsvp_Status_Withdrawn" xml:space="preserve"><value>Withdrawn</value></data>
   <data name="Rsvp_Status_Removed" xml:space="preserve"><value>Removed automatically</value></data>
+  <data name="Rsvp_Status_Waiting" xml:space="preserve"><value>On the waiting list</value></data>
+  <data name="Rsvp_WaitingRank" xml:space="preserve"><value>The match is full: you are number {0} on the waiting list. If a place opens up, it is yours.</value></data>
+  <data name="Rsvp_WaitingManual" xml:space="preserve"><value>The match is full: you are number {0} on the waiting list. The organiser will let you in if a place opens up.</value></data>
+  <data name="Rsvp_WaitingCount" xml:space="preserve"><value>{0} on the waiting list</value></data>
+  <data name="Rsvp_Promote" xml:space="preserve"><value>Let in the first person on the waiting list</value></data>
+  <data name="Rsvp_Promoted" xml:space="preserve"><value>The first person on the waiting list now has a place.</value></data>
+  <data name="Rsvp_NoPromotion" xml:space="preserve"><value>Nobody to let in: no waiting list, or no free place.</value></data>
+  <data name="Rsvp_WaitingRankOf" xml:space="preserve"><value>No. {0}</value></data>
+  <data name="RsvpSettings_AutoPromote" xml:space="preserve"><value>When a place opens up, the first person on the waiting list takes it automatically</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>

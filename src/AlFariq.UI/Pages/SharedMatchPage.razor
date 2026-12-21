@@ -73,6 +73,11 @@
                     <p>@L["Rsvp_NotAnswered"]</p>
                 }
 
+                @if (rsvp.MyResponse == RsvpResponse.Waiting && rsvp.WaitingRank is { } waitingRank)
+                {
+                    <p class="field__warning" role="status">@L[match.AutoPromote ? "Rsvp_WaitingRank" : "Rsvp_WaitingManual", waitingRank]</p>
+                }
+
                 @if (rsvp.MyResponse == RsvpResponse.Maybe && rsvp.MaybeDeadline is { } deadline)
                 {
                     <p class="field__warning" role="status">@L["Rsvp_MaybeDeadline", Date(deadline)]</p>
@@ -111,7 +116,7 @@
                     <p class="field__error" role="alert">@L[ProblemKey(respondError)]</p>
                 }
 
-                <p class="hint">@L["Rsvp_Counts", rsvp.Yes, rsvp.Maybe, rsvp.No]</p>
+                <p class="hint">@L["Rsvp_Counts", rsvp.Yes, rsvp.Maybe, rsvp.No]@(rsvp.Waiting > 0 ? " · " + L["Rsvp_WaitingCount", rsvp.Waiting].Value : "")</p>
                 @if (rsvp.Answers is { Count: > 0 } entries)
                 {
                     <ul class="player-list">
@@ -119,7 +124,7 @@
                         {
                             <li>
                                 <span class="player-list__name" dir="auto">@entry.Name</span>
-                                <span class="player-list__details"><span class="badge">@L[RsvpStatusKey(entry.Response)]</span></span>
+                                <span class="player-list__details"><span class="badge">@L[RsvpStatusKey(entry.Response)]@(entry.WaitingRank is { } entryRank ? " " + L["Rsvp_WaitingRankOf", entryRank].Value : "")</span></span>
                             </li>
                         }
                     </ul>

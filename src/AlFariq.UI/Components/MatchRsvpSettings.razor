@@ -27,6 +27,12 @@
                 @L["RsvpSettings_Show"]
             </label>
         </div>
+        <div class="field">
+            <label>
+                <input type="checkbox" @bind="_autoPromote" />
+                @L["RsvpSettings_AutoPromote"]
+            </label>
+        </div>
         <div class="actions">
             <button type="submit" class="button button--small" disabled="@_busy">@L["RsvpSettings_Save"]</button>
         </div>
@@ -48,6 +54,7 @@
     private int _hours;
     private MaybeAction _action;
     private bool _show;
+    private bool _autoPromote;
     private bool _busy;
     private bool _saved;
     private string? _error;
@@ -67,6 +74,7 @@
         _hours = Match.MaybeHoursBefore;
         _action = Match.MaybeAction;
         _show = Match.ShowAnswers;
+        _autoPromote = Match.AutoPromote;
     }
 
     private async Task SaveAsync()
@@ -76,7 +84,7 @@
         _error = null;
         try
         {
-            await Service.SetRsvpPolicyAsync(Match.Id, _hours, _action, _show);
+            await Service.SetRsvpPolicyAsync(Match.Id, _hours, _action, _show, _autoPromote);
             _saved = true;
             await OnChanged.InvokeAsync();
         }

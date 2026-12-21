@@ -101,9 +101,21 @@ public interface IInvitationStore
 
     /// <summary>
     /// Écrit la réponse seulement si l'invité n'avait pas répondu ou si sa réponse actuelle est l'une de
-    /// <paramref name="allowedPrevious"/> (cas vide : il ne doit pas avoir répondu). Faux si quelqu'un a répondu entre-temps.
+    /// <paramref name="allowedPrevious"/> (cas vide : il ne doit pas avoir répondu). Rend la réponse gardée, ou null si
+    /// quelqu'un a répondu entre-temps. Un « Je viens » devient « en attente » quand les <paramref name="capacity"/>
+    /// places sont prises (US-029) ; la place se compte et s'écrit sous un verrou, pour que deux arrivées en même temps
+    /// ne prennent pas la dernière place toutes les deux. <paramref name="capacity"/> nul : pas de limite.
     /// </summary>
-    Task<bool> SaveRsvpAsync(RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, CancellationToken cancellationToken);
+    Task<RsvpResponse?> SaveRsvpAsync(
+        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, int? capacity, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Fait passer de « en attente » à « Je viens » les premiers de la liste, dans la limite des places libres
+    /// (<paramref name="capacity"/> moins les « Je viens »), et d'au plus <paramref name="max"/> personnes si ce nombre
+    /// est donné. Rend le nombre de personnes promues.
+    /// </summary>
+    Task<int> PromoteWaitingAsync(
+        Guid ownerId, Guid targetId, int capacity, int? max, CancellationToken cancellationToken);
 
     /// <summary>
     /// Retire les « peut-être » d'un match : leur réponse devient « retiré automatiquement ». Rend le nombre de joueurs

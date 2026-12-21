@@ -341,15 +341,39 @@ public sealed class PostgresInvitationStore : IInvitationStore
                 : null;
         });
 
-    public Task<bool> SaveRsvpAsync(
-        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, CancellationToken cancellationToken) =>
+    public Task<RsvpResponse?> SaveRsvpAsync(
+        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, int? capacity, CancellationToken cancellationToken) =>
         WithConnectionAsync(async connection =>
         {
+            await using var transaction = await connection.BeginTransactionAsync(
+                IsolationLevel.ReadCommitted, cancellationToken);
+            await LockMatchAsync(connection, transaction, record.OwnerId, record.TargetId, cancellationToken);
+
+            // Sous le verrou, la place se compte puis s'écrit : la dernière place ne va qu'à une personne. Les autres
+            // « Je viens » vont en liste d'attente, dans l'ordre d'arrivée.
+            var response = record.Response;
+            if (response == RsvpResponse.Yes && capacity is { } limit)
+            {
+                await using var count = PostgresSyncStore.Command(
+                    connection,
+                    transaction,
+                    "SELECT count(*) FROM alfariq.rsvp_responses WHERE owner_id = @owner AND target_id = @targetId " +
+                    "AND response = 'Yes' AND user_id <> @user",
+                    ("owner", record.OwnerId),
+                    ("targetId", record.TargetId),
+                    ("user", record.UserId));
+                var taken = Convert.ToInt32(await count.ExecuteScalarAsync(cancellationToken));
+                if (taken >= limit)
+                {
+                    response = RsvpResponse.Waiting;
+                }
+            }
+
             // Une seule instruction : la réponse n'est écrite que si l'actuelle est l'une des permises. Deux appuis
             // en même temps ne peuvent donc pas se croiser.
             await using var command = PostgresSyncStore.Command(
                 connection,
-                null,
+                transaction,
                 "INSERT INTO alfariq.rsvp_responses (owner_id, target_id, user_id, response, answered_at) " +
                 "VALUES (@owner, @targetId, @user, @response, @answered) " +
                 "ON CONFLICT (owner_id, target_id, user_id) DO UPDATE " +
@@ -358,11 +382,56 @@ public sealed class PostgresInvitationStore : IInvitationStore
                 ("owner", record.OwnerId),
                 ("targetId", record.TargetId),
                 ("user", record.UserId),
-                ("response", record.Response.ToString()),
+                ("response", response.ToString()),
                 ("answered", record.AnsweredAt),
-                ("allowed", allowedPrevious.Select(response => response.ToString()).ToArray()));
-            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+                ("allowed", allowedPrevious.Select(item => item.ToString()).ToArray()));
+            var written = await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+            await transaction.CommitAsync(cancellationToken);
+            return written ? response : (RsvpResponse?)null;
         });
+
+    public Task<int> PromoteWaitingAsync(
+        Guid ownerId, Guid targetId, int capacity, int? max, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var transaction = await connection.BeginTransactionAsync(
+                IsolationLevel.ReadCommitted, cancellationToken);
+            await LockMatchAsync(connection, transaction, ownerId, targetId, cancellationToken);
+
+            // Les premiers arrivés d'abord ; à égalité, l'identifiant départage pour que l'ordre soit stable.
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                "UPDATE alfariq.rsvp_responses SET response = 'Yes' WHERE owner_id = @owner AND target_id = @targetId " +
+                "AND user_id IN (SELECT user_id FROM alfariq.rsvp_responses " +
+                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Waiting' " +
+                "ORDER BY answered_at, user_id " +
+                "LIMIT LEAST(@max, GREATEST(0, @capacity - (SELECT count(*) FROM alfariq.rsvp_responses " +
+                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Yes'))))",
+                ("owner", ownerId),
+                ("targetId", targetId),
+                ("capacity", capacity),
+                ("max", max ?? int.MaxValue));
+            var promoted = await command.ExecuteNonQueryAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return promoted;
+        });
+
+    // Un verrou par match, tenu jusqu'à la fin de la transaction : compter les places et les écrire ne se croise pas.
+    private static async Task LockMatchAsync(
+        System.Data.Common.DbConnection connection,
+        System.Data.Common.DbTransaction transaction,
+        Guid ownerId,
+        Guid targetId,
+        CancellationToken cancellationToken)
+    {
+        await using var lockCommand = PostgresSyncStore.Command(
+            connection,
+            transaction,
+            "SELECT pg_advisory_xact_lock(hashtextextended(@key, 0))",
+            ("key", $"rsvp:{ownerId}:{targetId}"));
+        await lockCommand.ExecuteNonQueryAsync(cancellationToken);
+    }
 
     public Task<int> RemoveMaybesAsync(
         Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken) =>

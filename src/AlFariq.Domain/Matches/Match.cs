@@ -71,6 +71,12 @@ public sealed class Match : Entity
     /// <summary>US-027 : vrai si les invités voient qui a répondu quoi ; sinon seul l'organisateur le voit.</summary>
     public bool ShowAnswers { get; set; }
 
+    /// <summary>
+    /// Vrai (par défaut) : quand une place se libère, le premier de la liste d'attente la prend tout seul (US-029) ;
+    /// faux : l'organisateur le décide.
+    /// </summary>
+    public bool AutoPromote { get; set; } = true;
+
     /// <summary>Le chronomètre (US-019), jamais lancé tant que l'organisateur ne le décide pas.</summary>
     public MatchClock Clock { get; set; } = MatchClock.Empty;
 

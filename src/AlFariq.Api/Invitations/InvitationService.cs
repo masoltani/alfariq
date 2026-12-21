@@ -105,15 +105,18 @@ public sealed class InvitationService
         // US-027 : pour un match, l'organisateur voit qui a répondu quoi (les « peut-être » trop tardifs sont retirés
         // à la lecture, sans tâche planifiée).
         IReadOnlyDictionary<Guid, RsvpResponse> answers = new Dictionary<Guid, RsvpResponse>();
+        IReadOnlyDictionary<Guid, int> ranks = new Dictionary<Guid, int>();
         if (target == InvitationTarget.Match)
         {
             if (ParseMatch(snapshot) is { } match)
             {
                 await RemoveLateMaybesAsync(ownerId, targetId, match, now, cancellationToken);
+                await PromoteIfAutoAsync(ownerId, targetId, match, cancellationToken);
             }
 
-            answers = (await _store.ListRsvpAsync(ownerId, targetId, cancellationToken))
-                .ToDictionary(record => record.UserId, record => record.Response);
+            var records = await _store.ListRsvpAsync(ownerId, targetId, cancellationToken);
+            answers = records.ToDictionary(record => record.UserId, record => record.Response);
+            ranks = RsvpRules.WaitingRanks(records.Select(record => (record.UserId, record.Response, record.AnsweredAt)));
         }
 
         return new InvitationList(
@@ -122,7 +125,8 @@ public sealed class InvitationService
                     member.InvitationId,
                     member.DisplayName,
                     member.JoinedAt,
-                    answers.TryGetValue(member.UserId, out var response) ? response : null))
+                    answers.TryGetValue(member.UserId, out var response) ? response : null,
+                    ranks.TryGetValue(member.UserId, out var rank) ? rank : null))
                 .ToList(),
             snapshot?.PublishedAt);
     }
@@ -293,15 +297,44 @@ public sealed class InvitationService
         }
 
         // L'écriture vérifie elle-même la réponse d'avant : deux appuis en même temps ne se croisent pas.
+        await PromoteIfAutoAsync(ownerId, targetId, match, cancellationToken);
         var saved = await _store.SaveRsvpAsync(
-            new RsvpRecord(ownerId, targetId, userId, next, now), RsvpRules.Sources(next), cancellationToken);
-        if (!saved)
+            new RsvpRecord(ownerId, targetId, userId, next, now),
+            RsvpRules.Sources(next),
+            RsvpRules.Capacity(match),
+            cancellationToken);
+        if (saved is null)
         {
             throw new InvitationRequestException(
                 409, "locked", "Ta réponse a changé entre-temps : recharge la page.");
         }
 
         return await BuildRsvpAsync(ownerId, targetId, userId, match, now, cancellationToken);
+    }
+
+    /// <summary>
+    /// L'organisateur fait passer en « Je viens » le premier de la liste d'attente, s'il reste une place (US-029).
+    /// Utile quand il a choisi de décider lui-même. Rend le nombre de personnes promues (0 ou 1).
+    /// </summary>
+    /// <exception cref="InvitationRequestException"><c>not_published</c> : le match n'a pas été publié.</exception>
+    public async Task<int> PromoteNextAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken)
+    {
+        var snapshot = await _store.GetSnapshotAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken);
+        var match = ParseMatch(snapshot)
+            ?? throw new InvitationRequestException(
+                404, "not_published", "Le match n'est pas publié : publie-le d'abord pour ses invités.");
+        return await _store.PromoteWaitingAsync(ownerId, matchId, RsvpRules.Capacity(match), 1, cancellationToken);
+    }
+
+    // Avec la promotion automatique, une place libre (retrait, ou places agrandies par l'organisateur) va au premier de
+    // la liste dès qu'on regarde le match : pas de tâche planifiée, le serveur gratuit s'endort.
+    private async Task PromoteIfAutoAsync(
+        Guid ownerId, Guid targetId, MatchSnapshot match, CancellationToken cancellationToken)
+    {
+        if (match.AutoPromote)
+        {
+            await _store.PromoteWaitingAsync(ownerId, targetId, RsvpRules.Capacity(match), null, cancellationToken);
+        }
     }
 
     private static MatchSnapshot? ParseMatch(SnapshotRecord? snapshot)
@@ -337,7 +370,9 @@ public sealed class InvitationService
         Guid ownerId, Guid targetId, Guid userId, MatchSnapshot match, DateTimeOffset now, CancellationToken cancellationToken)
     {
         await RemoveLateMaybesAsync(ownerId, targetId, match, now, cancellationToken);
+        await PromoteIfAutoAsync(ownerId, targetId, match, cancellationToken);
         var records = await _store.ListRsvpAsync(ownerId, targetId, cancellationToken);
+        var ranks = RsvpRules.WaitingRanks(records.Select(record => (record.UserId, record.Response, record.AnsweredAt)));
 
         IReadOnlyList<RsvpEntry>? answers = null;
         if (match.ShowAnswers)
@@ -347,7 +382,8 @@ public sealed class InvitationService
                 .ToDictionary(group => group.Key, group => group.First().DisplayName);
             answers = records
                 .Where(record => names.ContainsKey(record.UserId))
-                .Select(record => new RsvpEntry(names[record.UserId], record.Response))
+                .Select(record => new RsvpEntry(
+                    names[record.UserId], record.Response, ranks.TryGetValue(record.UserId, out var entryRank) ? entryRank : null))
                 .OrderBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
         }
@@ -358,7 +394,9 @@ public sealed class InvitationService
             records.Count(record => record.Response == RsvpResponse.Maybe),
             records.Count(record => record.Response == RsvpResponse.No),
             RsvpRules.MaybeDeadline(match),
-            answers);
+            answers,
+            ranks.Count,
+            ranks.TryGetValue(userId, out var mine) ? mine : null);
     }
 
     /// <summary>Le membre se retire ; sa place est rendue au lien. Faux s'il n'était pas membre.</summary>

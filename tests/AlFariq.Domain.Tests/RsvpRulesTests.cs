@@ -17,6 +17,7 @@ public class RsvpRulesTests
     [InlineData(RsvpResponse.Maybe, RsvpAnswer.Yes, RsvpResponse.Yes)]
     [InlineData(RsvpResponse.Maybe, RsvpAnswer.Withdraw, RsvpResponse.Withdrawn)]
     [InlineData(RsvpResponse.Yes, RsvpAnswer.Withdraw, RsvpResponse.Withdrawn)]
+    [InlineData(RsvpResponse.Waiting, RsvpAnswer.Withdraw, RsvpResponse.Withdrawn)]
     public void A_permitted_change_gives_the_new_response(RsvpResponse? current, RsvpAnswer answer, RsvpResponse expected)
     {
         // Arrange
@@ -138,5 +139,54 @@ public class RsvpRulesTests
 
         // Assert
         left.Should().Be(5);
+    }
+
+    [Fact]
+    public void The_capacity_for_guests_is_what_the_organizer_has_not_filled()
+    {
+        // Arrange
+        var match = Match() with { Players = ["Karim", "Sami"] };
+
+        // Act
+        var capacity = RsvpRules.Capacity(match);
+
+        // Assert
+        capacity.Should().Be(8);
+    }
+
+    [Fact]
+    public void Waiting_ranks_follow_the_order_of_arrival_and_ignore_other_answers()
+    {
+        // Arrange
+        var early = Guid.NewGuid();
+        var late = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var records = new[]
+        {
+            (late, RsvpResponse.Waiting, Kickoff.AddHours(-2)),
+            (other, RsvpResponse.Yes, Kickoff.AddHours(-5)),
+            (early, RsvpResponse.Waiting, Kickoff.AddHours(-3)),
+        };
+
+        // Act
+        var ranks = RsvpRules.WaitingRanks(records);
+
+        // Assert
+        ranks.Should().HaveCount(2);
+        ranks[early].Should().Be(1);
+        ranks[late].Should().Be(2);
+    }
+
+    [Fact]
+    public void A_waiting_guest_can_not_be_removed_by_the_maybe_rule_and_can_not_answer_again()
+    {
+        // Arrange
+
+        // Act
+        var again = RsvpRules.Next(RsvpResponse.Waiting, RsvpAnswer.Yes);
+
+        // Assert
+        again.Should().BeNull();
+        RsvpRules.IsFinal(RsvpResponse.Waiting).Should().BeFalse();
     }
 }

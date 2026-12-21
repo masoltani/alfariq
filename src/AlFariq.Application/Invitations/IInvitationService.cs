@@ -106,6 +106,12 @@ public interface IInvitationService
     Task<InvitationResult<MatchRsvp>> RespondAsync(
         Guid invitationId, RsvpAnswer answer, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Je fais passer en « Je viens » le premier de la liste d'attente de mon match, s'il reste une place (US-029) ;
+    /// rend le nombre de personnes promues.
+    /// </summary>
+    Task<InvitationResult<int>> PromoteNextAsync(Guid matchId, CancellationToken cancellationToken = default);
+
     /// <summary>Je me retire de l'équipe ou du match que j'ai rejoint ; la place est rendue au lien.</summary>
     Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default);
 }
