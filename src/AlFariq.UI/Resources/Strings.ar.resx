@@ -835,7 +835,7 @@
   <data name="MatchShare_Hint" xml:space="preserve"><value>يرى المدعوون نسخة للقراءة فقط: التاريخ والمكان والصيغة والحالة والأماكن المتبقية وأسماء اللاعبين المسجلين، دون ملاحظات أو مستويات. لا تتغير إلا عندما تحدّثها.</value></data>
   <data name="MatchShare_NotPublished" xml:space="preserve"><value>لم تُنشر المباراة بعد: لا يرى المدعوون شيئًا.</value></data>
   <data name="MatchShare_Publish" xml:space="preserve"><value>نشر المباراة</value></data>
-  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>ترى المباراة كما نشرها المنظّم: لا يمكنك تعديلها. ستأتي ردود «سآتي» لاحقًا؛ حاليًا هؤلاء هم اللاعبون الذين سجّلهم المنظّم.</value></data>
+  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>ترى المباراة كما نشرها المنظّم: لا يمكنك تعديلها لكن يمكنك الرد أدناه.</value></data>
   <data name="Shared_Registered" xml:space="preserve"><value>اللاعبون المسجلون</value></data>
   <data name="Shared_NoPlayers" xml:space="preserve"><value>لا يوجد لاعب مسجل بعد.</value></data>
   <data name="Shared_PlacesLeft" xml:space="preserve"><value>{0} (من {1} متوقعين)</value></data>
@@ -843,6 +843,38 @@
   <data name="Shared_LeaveMatchConfirm" xml:space="preserve"><value>نعم، مغادرة المباراة</value></data>
   <data name="Shared_LeaveMatchHint" xml:space="preserve"><value>يمكنك المغادرة في أي وقت. للعودة ستحتاج إلى رابط دعوة.</value></data>
   <data name="Join_SeeMatch" xml:space="preserve"><value>ستجد التاريخ والمكان واللاعبين المسجلين في «انضماماتي».</value></data>
+  <data name="Rsvp_Title" xml:space="preserve"><value>ردّي</value></data>
+  <data name="Rsvp_Mine" xml:space="preserve"><value>ردّك: {0}</value></data>
+  <data name="Rsvp_NotAnswered" xml:space="preserve"><value>لم تردّ بعد.</value></data>
+  <data name="Rsvp_Yes" xml:space="preserve"><value>سآتي</value></data>
+  <data name="Rsvp_Maybe" xml:space="preserve"><value>ربما</value></data>
+  <data name="Rsvp_No" xml:space="preserve"><value>لن آتي</value></data>
+  <data name="Rsvp_Confirm" xml:space="preserve"><value>أؤكد: سآتي</value></data>
+  <data name="Rsvp_Withdraw" xml:space="preserve"><value>الانسحاب</value></data>
+  <data name="Rsvp_Status_Yes" xml:space="preserve"><value>سيأتي</value></data>
+  <data name="Rsvp_Status_Maybe" xml:space="preserve"><value>ربما</value></data>
+  <data name="Rsvp_Status_No" xml:space="preserve"><value>لن يأتي</value></data>
+  <data name="Rsvp_Status_Withdrawn" xml:space="preserve"><value>انسحب</value></data>
+  <data name="Rsvp_Status_Removed" xml:space="preserve"><value>أُزيل تلقائيًا</value></data>
+  <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
+  <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
+  <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>
+  <data name="Rsvp_Closed" xml:space="preserve"><value>لم تعد هذه المباراة تقبل الردود.</value></data>
+  <data name="Rsvp_Counts" xml:space="preserve"><value>{0} سيأتون · {1} ربما · {2} لن يأتوا</value></data>
+  <data name="Rsvp_Refresh" xml:space="preserve"><value>تحديث الردود</value></data>
+  <data name="RsvpSettings_Title" xml:space="preserve"><value>ردود المدعوين</value></data>
+  <data name="RsvpSettings_Hint" xml:space="preserve"><value>حدّد ما يحدث لمن يردّ بـ«ربما». يرى المدعوون هذه الإعدادات عندما تنشر المباراة من جديد.</value></data>
+  <data name="RsvpSettings_Hours" xml:space="preserve"><value>مهلة «ربما» (بالساعات قبل المباراة)</value></data>
+  <data name="RsvpSettings_Action" xml:space="preserve"><value>عند اقتراب المهلة</value></data>
+  <data name="RsvpSettings_Show" xml:space="preserve"><value>إظهار من ردّ بماذا لجميع المدعوين</value></data>
+  <data name="RsvpSettings_Save" xml:space="preserve"><value>حفظ</value></data>
+  <data name="RsvpSettings_Saved" xml:space="preserve"><value>تم حفظ الإعدادات. انشر المباراة من جديد لتطبيقها.</value></data>
+  <data name="RsvpSettings_Invalid" xml:space="preserve"><value>يجب أن تكون المهلة من 1 إلى 168 ساعة.</value></data>
+  <data name="RsvpAction_Remind" xml:space="preserve"><value>تذكير اللاعب داخل التطبيق</value></data>
+  <data name="RsvpAction_Remove" xml:space="preserve"><value>إزالة اللاعب تلقائيًا</value></data>
+  <data name="RsvpAction_None" xml:space="preserve"><value>عدم فعل شيء</value></data>
+  <data name="Invite_Problem_Locked" xml:space="preserve"><value>ردّك نهائي: تحتاج إلى دعوة جديدة من المنظّم.</value></data>
+  <data name="Invite_Problem_Closed" xml:space="preserve"><value>لم تعد هذه المباراة تقبل هذا الرد (انتهت أو أُلغيت أو بدأت أو انتهت المهلة).</value></data>
   <data name="Join_SeeTeam" xml:space="preserve"><value>ستجد الفريق وتشكيلته ومبارياته القادمة في «انضماماتي».</value></data>
   <data name="Invite_Problem_NotPublished" xml:space="preserve"><value>لم ينشر المنظّم الفريق بعد.</value></data>
 </root>

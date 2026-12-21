@@ -128,6 +128,32 @@ public sealed class MatchService
         return await _matches.UpdateAsync(match, cancellationToken);
     }
 
+    /// <summary>
+    /// Règle les réponses des invités (US-027) : délai du « peut-être », action à l'approche du délai, et si les
+    /// invités voient les réponses des autres. Les invités le voient quand l'organisateur republie le match.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">Délai hors limites ou action inconnue.</exception>
+    /// <exception cref="KeyNotFoundException">Le match n'existe pas ou est supprimé.</exception>
+    public async Task<Match> SetRsvpPolicyAsync(
+        Guid id, int maybeHoursBefore, MaybeAction action, bool showAnswers, CancellationToken cancellationToken = default)
+    {
+        if (maybeHoursBefore is < RsvpRules.MinMaybeHours or > RsvpRules.MaxMaybeHours)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maybeHoursBefore));
+        }
+
+        if (!Enum.IsDefined(action))
+        {
+            throw new ArgumentOutOfRangeException(nameof(action));
+        }
+
+        var match = await RequireAsync(id, cancellationToken);
+        match.MaybeHoursBefore = maybeHoursBefore;
+        match.MaybeAction = action;
+        match.ShowAnswers = showAnswers;
+        return await _matches.UpdateAsync(match, cancellationToken);
+    }
+
     /// <summary>Rétablit un match annulé : il redevient « Planifié ».</summary>
     /// <exception cref="KeyNotFoundException">Le match n'existe pas ou est supprimé.</exception>
     /// <exception cref="InvalidOperationException">Le match n'est pas annulé.</exception>

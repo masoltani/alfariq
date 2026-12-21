@@ -855,7 +855,7 @@
   <data name="MatchShare_Hint" xml:space="preserve"><value>Les invités voient une copie en lecture seule : date, lieu, format, statut, places restantes et noms des joueurs inscrits, sans notes ni niveaux. Elle ne change que lorsque tu la mets à jour.</value></data>
   <data name="MatchShare_NotPublished" xml:space="preserve"><value>Le match n'est pas encore publié : les invités ne voient rien.</value></data>
   <data name="MatchShare_Publish" xml:space="preserve"><value>Publier le match</value></data>
-  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>Tu vois le match tel que l'organisateur l'a publié : tu ne peux pas le modifier. Les réponses « Je viens » arriveront plus tard ; pour l'instant, ce sont les joueurs inscrits par l'organisateur.</value></data>
+  <data name="Shared_MatchReadOnly" xml:space="preserve"><value>Tu vois le match tel que l'organisateur l'a publié : tu ne peux pas le modifier, mais tu peux répondre ci-dessous.</value></data>
   <data name="Shared_Registered" xml:space="preserve"><value>Joueurs inscrits</value></data>
   <data name="Shared_NoPlayers" xml:space="preserve"><value>Aucun joueur inscrit pour l'instant.</value></data>
   <data name="Shared_PlacesLeft" xml:space="preserve"><value>{0} (sur {1} attendus)</value></data>
@@ -863,6 +863,38 @@
   <data name="Shared_LeaveMatchConfirm" xml:space="preserve"><value>Oui, quitter le match</value></data>
   <data name="Shared_LeaveMatchHint" xml:space="preserve"><value>Tu peux te retirer quand tu veux. Pour revenir, il faudra un lien d'invitation.</value></data>
   <data name="Join_SeeMatch" xml:space="preserve"><value>Retrouve la date, le lieu et les joueurs inscrits dans « Mes adhésions ».</value></data>
+  <data name="Rsvp_Title" xml:space="preserve"><value>Ma réponse</value></data>
+  <data name="Rsvp_Mine" xml:space="preserve"><value>Ta réponse : {0}</value></data>
+  <data name="Rsvp_NotAnswered" xml:space="preserve"><value>Tu n'as pas encore répondu.</value></data>
+  <data name="Rsvp_Yes" xml:space="preserve"><value>Je viens</value></data>
+  <data name="Rsvp_Maybe" xml:space="preserve"><value>Peut-être</value></data>
+  <data name="Rsvp_No" xml:space="preserve"><value>Je ne viens pas</value></data>
+  <data name="Rsvp_Confirm" xml:space="preserve"><value>Je confirme : je viens</value></data>
+  <data name="Rsvp_Withdraw" xml:space="preserve"><value>Me retirer</value></data>
+  <data name="Rsvp_Status_Yes" xml:space="preserve"><value>Je viens</value></data>
+  <data name="Rsvp_Status_Maybe" xml:space="preserve"><value>Peut-être</value></data>
+  <data name="Rsvp_Status_No" xml:space="preserve"><value>Ne vient pas</value></data>
+  <data name="Rsvp_Status_Withdrawn" xml:space="preserve"><value>Retiré</value></data>
+  <data name="Rsvp_Status_Removed" xml:space="preserve"><value>Retiré automatiquement</value></data>
+  <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
+  <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
+  <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>
+  <data name="Rsvp_Closed" xml:space="preserve"><value>Ce match n'accepte plus de réponses.</value></data>
+  <data name="Rsvp_Counts" xml:space="preserve"><value>{0} viennent · {1} peut-être · {2} ne viennent pas</value></data>
+  <data name="Rsvp_Refresh" xml:space="preserve"><value>Actualiser les réponses</value></data>
+  <data name="RsvpSettings_Title" xml:space="preserve"><value>Réponses des invités</value></data>
+  <data name="RsvpSettings_Hint" xml:space="preserve"><value>Règle ce qui se passe pour un « peut-être ». Les invités voient ces réglages quand tu publies de nouveau le match.</value></data>
+  <data name="RsvpSettings_Hours" xml:space="preserve"><value>Délai du « peut-être » (heures avant le match)</value></data>
+  <data name="RsvpSettings_Action" xml:space="preserve"><value>À l'approche du délai</value></data>
+  <data name="RsvpSettings_Show" xml:space="preserve"><value>Montrer à tous les invités qui a répondu quoi</value></data>
+  <data name="RsvpSettings_Save" xml:space="preserve"><value>Enregistrer</value></data>
+  <data name="RsvpSettings_Saved" xml:space="preserve"><value>Réglages enregistrés. Publie de nouveau le match pour les appliquer.</value></data>
+  <data name="RsvpSettings_Invalid" xml:space="preserve"><value>Le délai doit être de 1 à 168 heures.</value></data>
+  <data name="RsvpAction_Remind" xml:space="preserve"><value>Rappeler le joueur dans l'appli</value></data>
+  <data name="RsvpAction_Remove" xml:space="preserve"><value>Retirer le joueur automatiquement</value></data>
+  <data name="RsvpAction_None" xml:space="preserve"><value>Ne rien faire</value></data>
+  <data name="Invite_Problem_Locked" xml:space="preserve"><value>Ta réponse est définitive : il faut une nouvelle invitation de l'organisateur.</value></data>
+  <data name="Invite_Problem_Closed" xml:space="preserve"><value>Ce match n'accepte plus cette réponse (terminé, annulé, commencé ou délai passé).</value></data>
   <data name="Join_SeeTeam" xml:space="preserve"><value>Retrouve l'équipe, son effectif et ses matchs à venir dans « Mes adhésions ».</value></data>
   <data name="Invite_Problem_NotPublished" xml:space="preserve"><value>L'organisateur n'a pas encore publié l'équipe.</value></data>
 </root>

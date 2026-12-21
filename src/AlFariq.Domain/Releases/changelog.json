@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.36.0",
+      "date": "2026-12-20",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Les invités à un match répondent « Je viens », « Je ne viens pas » ou « Peut-être ». Qui a confirmé peut se retirer ; un refus est définitif (il faut une nouvelle invitation) ; un « peut-être » doit être confirmé ou retiré avant un délai réglé par l'organisateur, qui choisit de rappeler, de retirer automatiquement ou de ne rien faire. L'organisateur voit qui a répondu quoi et décide si les invités le voient aussi.",
+            "en": "Guests invited to a match answer “I'm coming”, “I'm not coming” or “Maybe”. Whoever confirmed can withdraw; a refusal is final (a new invitation is needed); a “maybe” must be confirmed or withdrawn before a deadline set by the organizer, who chooses to remind, remove automatically or do nothing. The organizer sees who answered what and decides whether guests see it too.",
+            "ar": "يردّ المدعوون إلى مباراة بـ«سآتي» أو «لن آتي» أو «ربما». من أكّد يمكنه الانسحاب؛ والرفض نهائي (يلزم دعوة جديدة)؛ و«ربما» يجب تأكيدها أو سحبها قبل مهلة يحددها المنظّم، وهو يختار التذكير أو الإزالة التلقائية أو عدم فعل شيء. يرى المنظّم من ردّ بماذا ويقرر هل يراه المدعوون أيضًا."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.35.0",
       "date": "2026-12-19",
       "changes": [

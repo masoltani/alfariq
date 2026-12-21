@@ -100,11 +100,31 @@ public sealed class InvitationService
         var now = _clock.GetUtcNow();
         var links = await _store.ListAsync(ownerId, target, targetId, cancellationToken);
         var members = await _store.MembersAsync(ownerId, target, targetId, cancellationToken);
+        var snapshot = await _store.GetSnapshotAsync(ownerId, target, targetId, cancellationToken);
+
+        // US-027 : pour un match, l'organisateur voit qui a répondu quoi (les « peut-être » trop tardifs sont retirés
+        // à la lecture, sans tâche planifiée).
+        IReadOnlyDictionary<Guid, RsvpResponse> answers = new Dictionary<Guid, RsvpResponse>();
+        if (target == InvitationTarget.Match)
+        {
+            if (ParseMatch(snapshot) is { } match)
+            {
+                await RemoveLateMaybesAsync(ownerId, targetId, match, now, cancellationToken);
+            }
+
+            answers = (await _store.ListRsvpAsync(ownerId, targetId, cancellationToken))
+                .ToDictionary(record => record.UserId, record => record.Response);
+        }
+
         return new InvitationList(
             links.Select(link => ToInfo(link, now)).ToList(),
-            members.Select(member => new InvitationMember(member.InvitationId, member.DisplayName, member.JoinedAt))
+            members.Select(member => new InvitationMember(
+                    member.InvitationId,
+                    member.DisplayName,
+                    member.JoinedAt,
+                    answers.TryGetValue(member.UserId, out var response) ? response : null))
                 .ToList(),
-            await _store.SnapshotDateAsync(ownerId, target, targetId, cancellationToken));
+            snapshot?.PublishedAt);
     }
 
     /// <summary>
@@ -212,26 +232,133 @@ public sealed class InvitationService
             throw new InvitationRequestException(404, "not_found", "Cette adhésion n'existe pas.");
         }
 
-        MatchSnapshot? match = null;
-        if (view.Snapshot is not null)
-        {
-            try
-            {
-                match = JsonSerializer.Deserialize<MatchSnapshot>(view.Snapshot.Content, Json);
-            }
-            catch (JsonException)
-            {
-                match = null;
-            }
-        }
-
-        if (match is null || SharedMatchRules.Validate(match) is not null)
+        var match = ParseMatch(view.Snapshot);
+        if (match is null)
         {
             throw new InvitationRequestException(
                 404, "not_published", "L'organisateur n'a pas encore publié le match.");
         }
 
-        return new SharedMatchView(invitationId, match, view.Snapshot!.PublishedAt);
+        var rsvp = await BuildRsvpAsync(
+            view.Invitation.OwnerId, view.Invitation.TargetId, userId, match, _clock.GetUtcNow(), cancellationToken);
+        return new SharedMatchView(invitationId, match, view.Snapshot!.PublishedAt, rsvp);
+    }
+
+    /// <summary>
+    /// Enregistre la réponse d'un invité à un match (US-027). On peut répondre une fois, confirmer un « peut-être » ou
+    /// se retirer ; un refus ou un retrait est définitif.
+    /// </summary>
+    /// <exception cref="InvitationRequestException">
+    /// <c>not_found</c>, <c>not_published</c>, <c>closed</c> (match terminé, annulé ou commencé) ou <c>locked</c>
+    /// (changement non permis).
+    /// </exception>
+    public async Task<MatchRsvp> RespondAsync(
+        Guid userId, Guid invitationId, RespondRequest request, CancellationToken cancellationToken)
+    {
+        if (request is null || !Enum.IsDefined(request.Answer))
+        {
+            throw new InvitationRequestException(400, "invalid", "Réponse inconnue.");
+        }
+
+        var view = await _store.MemberViewAsync(userId, invitationId, cancellationToken);
+        if (view is null || view.Invitation.Target != InvitationTarget.Match)
+        {
+            throw new InvitationRequestException(404, "not_found", "Cette adhésion n'existe pas.");
+        }
+
+        var match = ParseMatch(view.Snapshot)
+            ?? throw new InvitationRequestException(
+                404, "not_published", "L'organisateur n'a pas encore publié le match.");
+        var ownerId = view.Invitation.OwnerId;
+        var targetId = view.Invitation.TargetId;
+        var now = _clock.GetUtcNow();
+        if (match.Status != MatchStatus.Planned || match.StartsAt <= now)
+        {
+            throw new InvitationRequestException(409, "closed", "Ce match n'accepte plus de réponses.");
+        }
+
+        await RemoveLateMaybesAsync(ownerId, targetId, match, now, cancellationToken);
+        var deadline = RsvpRules.MaybeDeadline(match);
+        if (request.Answer == RsvpAnswer.Maybe && match.MaybeAction == MaybeAction.Remove && deadline <= now)
+        {
+            throw new InvitationRequestException(
+                409, "closed", "Le délai pour un « peut-être » est passé : réponds par oui ou par non.");
+        }
+
+        var current = await _store.GetRsvpAsync(ownerId, targetId, userId, cancellationToken);
+        if (RsvpRules.Next(current?.Response, request.Answer) is not { } next)
+        {
+            throw new InvitationRequestException(
+                409, "locked", "Ta réponse est définitive : il faut une nouvelle invitation de l'organisateur.");
+        }
+
+        // L'écriture vérifie elle-même la réponse d'avant : deux appuis en même temps ne se croisent pas.
+        var saved = await _store.SaveRsvpAsync(
+            new RsvpRecord(ownerId, targetId, userId, next, now), RsvpRules.Sources(next), cancellationToken);
+        if (!saved)
+        {
+            throw new InvitationRequestException(
+                409, "locked", "Ta réponse a changé entre-temps : recharge la page.");
+        }
+
+        return await BuildRsvpAsync(ownerId, targetId, userId, match, now, cancellationToken);
+    }
+
+    private static MatchSnapshot? ParseMatch(SnapshotRecord? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var match = JsonSerializer.Deserialize<MatchSnapshot>(snapshot.Content, Json);
+            return match is not null && SharedMatchRules.Validate(match) is null ? match : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    // Le retrait des « peut-être » trop tardifs se fait à la lecture : le serveur gratuit s'endort, il n'y a pas de
+    // tâche planifiée.
+    private async Task RemoveLateMaybesAsync(
+        Guid ownerId, Guid targetId, MatchSnapshot match, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (match.MaybeAction == MaybeAction.Remove && RsvpRules.MaybeDeadline(match) <= now)
+        {
+            await _store.RemoveMaybesAsync(ownerId, targetId, now, cancellationToken);
+        }
+    }
+
+    private async Task<MatchRsvp> BuildRsvpAsync(
+        Guid ownerId, Guid targetId, Guid userId, MatchSnapshot match, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        await RemoveLateMaybesAsync(ownerId, targetId, match, now, cancellationToken);
+        var records = await _store.ListRsvpAsync(ownerId, targetId, cancellationToken);
+
+        IReadOnlyList<RsvpEntry>? answers = null;
+        if (match.ShowAnswers)
+        {
+            var names = (await _store.MembersAsync(ownerId, InvitationTarget.Match, targetId, cancellationToken))
+                .GroupBy(member => member.UserId)
+                .ToDictionary(group => group.Key, group => group.First().DisplayName);
+            answers = records
+                .Where(record => names.ContainsKey(record.UserId))
+                .Select(record => new RsvpEntry(names[record.UserId], record.Response))
+                .OrderBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+        }
+
+        return new MatchRsvp(
+            records.FirstOrDefault(record => record.UserId == userId)?.Response,
+            records.Count(record => record.Response == RsvpResponse.Yes),
+            records.Count(record => record.Response == RsvpResponse.Maybe),
+            records.Count(record => record.Response == RsvpResponse.No),
+            RsvpRules.MaybeDeadline(match),
+            answers);
     }
 
     /// <summary>Le membre se retire ; sa place est rendue au lien. Faux s'il n'était pas membre.</summary>
@@ -312,6 +439,8 @@ public sealed class InvitationService
 
     public async Task<JoinedList> JoinedAsync(Guid userId, CancellationToken cancellationToken) =>
         new((await _store.JoinedAsync(userId, cancellationToken))
+            .GroupBy(item => (item.Invitation.OwnerId, item.Invitation.Target, item.Invitation.TargetId))
+            .Select(group => group.MaxBy(item => item.JoinedAt))
             .Select(item => new JoinedInvitation(
                 item.Invitation.Id,
                 item.Invitation.Target,

@@ -199,6 +199,20 @@ public sealed class PostgresInvitationStore : IInvitationStore
                 await count.ExecuteNonQueryAsync(cancellationToken);
             }
 
+            // Entrer par une nouvelle invitation efface une réponse définitive : c'est la « autre invitation » qui permet
+            // de répondre de nouveau (US-027).
+            await using (var reset = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                "DELETE FROM alfariq.rsvp_responses WHERE owner_id = @owner AND target_id = @targetId " +
+                "AND user_id = @user AND response IN ('No', 'Withdrawn', 'Removed')",
+                ("owner", invitation.OwnerId),
+                ("targetId", invitation.TargetId),
+                ("user", userId)))
+            {
+                await reset.ExecuteNonQueryAsync(cancellationToken);
+            }
+
             await transaction.CommitAsync(cancellationToken);
             return new AcceptResult(AcceptOutcome.Joined, invitation with { Uses = invitation.Uses + 1 }, now);
         });
@@ -244,24 +258,6 @@ public sealed class PostgresInvitationStore : IInvitationStore
             return 0;
         });
 
-    public Task<DateTimeOffset?> SnapshotDateAsync(
-        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
-        WithConnectionAsync(async connection =>
-        {
-            await using var command = PostgresSyncStore.Command(
-                connection,
-                null,
-                "SELECT published_at FROM alfariq.shared_snapshots " +
-                "WHERE owner_id = @owner AND target = @target AND target_id = @targetId",
-                ("owner", ownerId),
-                ("target", target.ToString()),
-                ("targetId", targetId));
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            return await reader.ReadAsync(cancellationToken)
-                ? reader.GetFieldValue<DateTimeOffset>(0)
-                : (DateTimeOffset?)null;
-        });
-
     public Task<bool> DeleteSnapshotAsync(
         Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
         WithConnectionAsync(async connection =>
@@ -275,6 +271,112 @@ public sealed class PostgresInvitationStore : IInvitationStore
                 ("target", target.ToString()),
                 ("targetId", targetId));
             return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+        });
+
+    public Task<SnapshotRecord?> GetSnapshotAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "SELECT content, published_at FROM alfariq.shared_snapshots " +
+                "WHERE owner_id = @owner AND target = @target AND target_id = @targetId",
+                ("owner", ownerId),
+                ("target", target.ToString()),
+                ("targetId", targetId));
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            return await reader.ReadAsync(cancellationToken)
+                ? new SnapshotRecord(
+                    ownerId, target, targetId, reader.GetString(0), reader.GetFieldValue<DateTimeOffset>(1))
+                : null;
+        });
+
+    public Task<IReadOnlyList<RsvpRecord>> ListRsvpAsync(
+        Guid ownerId, Guid targetId, CancellationToken cancellationToken) =>
+        WithConnectionAsync<IReadOnlyList<RsvpRecord>>(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "SELECT user_id, response, answered_at FROM alfariq.rsvp_responses " +
+                "WHERE owner_id = @owner AND target_id = @targetId ORDER BY answered_at, user_id LIMIT 1000",
+                ("owner", ownerId),
+                ("targetId", targetId));
+            var list = new List<RsvpRecord>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                list.Add(new RsvpRecord(
+                    ownerId,
+                    targetId,
+                    reader.GetGuid(0),
+                    Enum.Parse<RsvpResponse>(reader.GetString(1)),
+                    reader.GetFieldValue<DateTimeOffset>(2)));
+            }
+
+            return list;
+        });
+
+    public Task<RsvpRecord?> GetRsvpAsync(
+        Guid ownerId, Guid targetId, Guid userId, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "SELECT response, answered_at FROM alfariq.rsvp_responses " +
+                "WHERE owner_id = @owner AND target_id = @targetId AND user_id = @user",
+                ("owner", ownerId),
+                ("targetId", targetId),
+                ("user", userId));
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            return await reader.ReadAsync(cancellationToken)
+                ? new RsvpRecord(
+                    ownerId,
+                    targetId,
+                    userId,
+                    Enum.Parse<RsvpResponse>(reader.GetString(0)),
+                    reader.GetFieldValue<DateTimeOffset>(1))
+                : null;
+        });
+
+    public Task<bool> SaveRsvpAsync(
+        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            // Une seule instruction : la réponse n'est écrite que si l'actuelle est l'une des permises. Deux appuis
+            // en même temps ne peuvent donc pas se croiser.
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "INSERT INTO alfariq.rsvp_responses (owner_id, target_id, user_id, response, answered_at) " +
+                "VALUES (@owner, @targetId, @user, @response, @answered) " +
+                "ON CONFLICT (owner_id, target_id, user_id) DO UPDATE " +
+                "SET response = EXCLUDED.response, answered_at = EXCLUDED.answered_at " +
+                "WHERE alfariq.rsvp_responses.response = ANY(@allowed)",
+                ("owner", record.OwnerId),
+                ("targetId", record.TargetId),
+                ("user", record.UserId),
+                ("response", record.Response.ToString()),
+                ("answered", record.AnsweredAt),
+                ("allowed", allowedPrevious.Select(response => response.ToString()).ToArray()));
+            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+        });
+
+    public Task<int> RemoveMaybesAsync(
+        Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "UPDATE alfariq.rsvp_responses SET response = 'Removed', answered_at = @now " +
+                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Maybe'",
+                ("now", now),
+                ("owner", ownerId),
+                ("targetId", targetId));
+            return await command.ExecuteNonQueryAsync(cancellationToken);
         });
 
     public Task<MemberView?> MemberViewAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken) =>

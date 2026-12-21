@@ -28,6 +28,13 @@ public interface ISharedViewService
     /// <summary>Le match auquel j'ai été invité ; la dernière copie reçue si le serveur ne répond pas.</summary>
     Task<SharedResult<SharedMatchView>> MatchAsync(Guid invitationId, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Je réponds à l'invitation à un match (US-027). Il faut le réseau : la réponse ne se met pas en attente, car
+    /// l'organisateur compte dessus. La copie gardée sur l'appareil est mise à jour.
+    /// </summary>
+    Task<InvitationResult<MatchRsvp>> RespondAsync(
+        Guid invitationId, RsvpAnswer answer, CancellationToken cancellationToken = default);
+
     /// <summary>Je me retire ; ce qui était gardé sur l'appareil pour cette adhésion est effacé.</summary>
     Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default);
 }

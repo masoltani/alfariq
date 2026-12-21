@@ -41,6 +41,9 @@ public static class InvitationEndpoints
         endpoints.MapGet("/invitations/joined/{invitationId:guid}/team", SharedTeamAsync)
             .RequireAuthorization()
             .RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapPost("/invitations/joined/{invitationId:guid}/respond", RespondAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
         endpoints.MapDelete("/invitations/joined/{invitationId:guid}", LeaveAsync)
             .RequireAuthorization()
             .RequireRateLimiting(RateLimitPolicy);
@@ -119,6 +122,11 @@ public static class InvitationEndpoints
             http.Response.Headers.CacheControl = "no-store";
             return Results.Ok(match);
         });
+
+    private static async Task<IResult> RespondAsync(
+        Guid invitationId, RespondRequest request, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            Results.Ok(await service.RespondAsync(userId, invitationId, request, cancellationToken)));
 
     private static async Task<IResult> LeaveAsync(
         Guid invitationId, HttpContext http, CancellationToken cancellationToken) =>

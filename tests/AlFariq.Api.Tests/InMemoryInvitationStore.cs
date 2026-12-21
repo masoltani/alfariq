@@ -13,6 +13,7 @@ public sealed class InMemoryInvitationStore : IInvitationStore
     private readonly List<InvitationRecord> _links = [];
     private readonly List<InvitationMemberRecord> _members = [];
     private readonly Dictionary<(Guid Owner, InvitationTarget Target, Guid TargetId), SnapshotRecord> _snapshots = [];
+    private readonly List<RsvpRecord> _rsvps = [];
 
     public IReadOnlyList<InvitationRecord> Links
     {
@@ -118,6 +119,8 @@ public sealed class InMemoryInvitationStore : IInvitationStore
                 return Task.FromResult(new AcceptResult(refusal, link, null));
             }
 
+            _rsvps.RemoveAll(rsvp => rsvp.OwnerId == link.OwnerId && rsvp.TargetId == link.TargetId
+                && rsvp.UserId == userId && RsvpRules.IsFinal(rsvp.Response));
             _members.Add(new InvitationMemberRecord(link.Id, userId, displayName, now));
             _links[index] = link with { Uses = link.Uses + 1 };
             return Task.FromResult(new AcceptResult(AcceptOutcome.Joined, _links[index], now));
@@ -145,16 +148,6 @@ public sealed class InMemoryInvitationStore : IInvitationStore
         }
 
         return Task.CompletedTask;
-    }
-
-    public Task<DateTimeOffset?> SnapshotDateAsync(
-        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken)
-    {
-        lock (_gate)
-        {
-            return Task.FromResult(
-                _snapshots.TryGetValue((ownerId, target, targetId), out var found) ? found.PublishedAt : (DateTimeOffset?)null);
-        }
     }
 
     public Task<bool> DeleteSnapshotAsync(
@@ -194,6 +187,76 @@ public sealed class InMemoryInvitationStore : IInvitationStore
             var index = _links.FindIndex(link => link.Id == invitationId);
             _links[index] = _links[index] with { Uses = Math.Max(0, _links[index].Uses - 1) };
             return Task.FromResult(true);
+        }
+    }
+
+    public Task<SnapshotRecord?> GetSnapshotAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            _snapshots.TryGetValue((ownerId, target, targetId), out var found);
+            return Task.FromResult(found);
+        }
+    }
+
+    public Task<IReadOnlyList<RsvpRecord>> ListRsvpAsync(Guid ownerId, Guid targetId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<RsvpRecord>>(
+                _rsvps.Where(rsvp => rsvp.OwnerId == ownerId && rsvp.TargetId == targetId).ToList());
+        }
+    }
+
+    public Task<RsvpRecord?> GetRsvpAsync(Guid ownerId, Guid targetId, Guid userId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_rsvps.FirstOrDefault(
+                rsvp => rsvp.OwnerId == ownerId && rsvp.TargetId == targetId && rsvp.UserId == userId));
+        }
+    }
+
+    public Task<bool> SaveRsvpAsync(
+        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var index = _rsvps.FindIndex(rsvp => rsvp.OwnerId == record.OwnerId
+                && rsvp.TargetId == record.TargetId && rsvp.UserId == record.UserId);
+            if (index < 0)
+            {
+                _rsvps.Add(record);
+                return Task.FromResult(true);
+            }
+
+            if (!allowedPrevious.Contains(_rsvps[index].Response))
+            {
+                return Task.FromResult(false);
+            }
+
+            _rsvps[index] = record;
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<int> RemoveMaybesAsync(Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var count = 0;
+            for (var i = 0; i < _rsvps.Count; i++)
+            {
+                if (_rsvps[i].OwnerId == ownerId && _rsvps[i].TargetId == targetId
+                    && _rsvps[i].Response == RsvpResponse.Maybe)
+                {
+                    _rsvps[i] = _rsvps[i] with { Response = RsvpResponse.Removed, AnsweredAt = now };
+                    count++;
+                }
+            }
+
+            return Task.FromResult(count);
         }
     }
 }

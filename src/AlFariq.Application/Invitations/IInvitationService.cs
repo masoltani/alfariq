@@ -27,6 +27,12 @@ public enum InvitationProblem
     /// <summary>L'organisateur n'a pas (ou plus) publié l'équipe (US-067).</summary>
     NotPublished,
 
+    /// <summary>La réponse est définitive : il faut une nouvelle invitation de l'organisateur (US-027).</summary>
+    Locked,
+
+    /// <summary>Le match n'accepte plus de réponses : terminé, annulé, commencé ou délai passé (US-027).</summary>
+    Closed,
+
     /// <summary>Trop de liens actifs, ou trop de demandes en peu de temps.</summary>
     TooMany,
 
@@ -95,6 +101,10 @@ public interface IInvitationService
     /// <summary>Le match auquel j'ai été invité, tel que l'organisateur l'a publié.</summary>
     Task<InvitationResult<SharedMatchView>> GetSharedMatchAsync(
         Guid invitationId, CancellationToken cancellationToken = default);
+
+    /// <summary>Je réponds à l'invitation à un match (US-027) ; rend les réponses à jour.</summary>
+    Task<InvitationResult<MatchRsvp>> RespondAsync(
+        Guid invitationId, RsvpAnswer answer, CancellationToken cancellationToken = default);
 
     /// <summary>Je me retire de l'équipe ou du match que j'ai rejoint ; la place est rendue au lien.</summary>
     Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default);

@@ -50,7 +50,7 @@
                     <dd class="user-text" dir="auto">@match.Location</dd>
                 }
                 <dt>@L["Join_PlacesLeft"]</dt>
-                <dd>@L["Shared_PlacesLeft", match.PlacesLeft, match.Expected]</dd>
+                <dd>@L["Shared_PlacesLeft", shared.PlacesLeft, match.Expected]</dd>
             </dl>
             <p class="hint">@L["Shared_MatchReadOnly"]</p>
             <p class="hint">@L["Shared_PublishedAt", Date(shared.PublishedAt)]</p>
@@ -59,6 +59,73 @@
                 <p class="hint" role="status">@L["Shared_Offline"]</p>
             }
         </article>
+
+        @if (shared.Rsvp is { } rsvp)
+        {
+            <div class="card">
+                <h2>@L["Rsvp_Title"]</h2>
+                @if (rsvp.MyResponse is { } mine)
+                {
+                    <p><strong>@L["Rsvp_Mine", L[RsvpStatusKey(mine)].Value]</strong></p>
+                }
+                else
+                {
+                    <p>@L["Rsvp_NotAnswered"]</p>
+                }
+
+                @if (rsvp.MyResponse == RsvpResponse.Maybe && rsvp.MaybeDeadline is { } deadline)
+                {
+                    <p class="field__warning" role="status">@L["Rsvp_MaybeDeadline", Date(deadline)]</p>
+                }
+
+                @if (rsvp.MyResponse is { } answered && RsvpRules.IsFinal(answered))
+                {
+                    <p class="hint">@L["Rsvp_Locked"]</p>
+                }
+                else if (!IsOpen(match))
+                {
+                    <p class="hint">@L["Rsvp_Closed"]</p>
+                }
+                else
+                {
+                    <div class="actions">
+                        @if (rsvp.MyResponse is null)
+                        {
+                            <button type="button" class="button" disabled="@_busy" @onclick="() => RespondAsync(RsvpAnswer.Yes)">@L["Rsvp_Yes"]</button>
+                            <button type="button" class="button button--ghost" disabled="@_busy" @onclick="() => RespondAsync(RsvpAnswer.Maybe)">@L["Rsvp_Maybe"]</button>
+                            <button type="button" class="button button--ghost" disabled="@_busy" @onclick="() => RespondAsync(RsvpAnswer.No)">@L["Rsvp_No"]</button>
+                        }
+                        else
+                        {
+                            @if (rsvp.MyResponse == RsvpResponse.Maybe)
+                            {
+                                <button type="button" class="button" disabled="@_busy" @onclick="() => RespondAsync(RsvpAnswer.Yes)">@L["Rsvp_Confirm"]</button>
+                            }
+                            <button type="button" class="button button--ghost" disabled="@_busy" @onclick="() => RespondAsync(RsvpAnswer.Withdraw)">@L["Rsvp_Withdraw"]</button>
+                        }
+                    </div>
+                }
+
+                @if (_respondError is { } respondError)
+                {
+                    <p class="field__error" role="alert">@L[ProblemKey(respondError)]</p>
+                }
+
+                <p class="hint">@L["Rsvp_Counts", rsvp.Yes, rsvp.Maybe, rsvp.No]</p>
+                @if (rsvp.Answers is { Count: > 0 } entries)
+                {
+                    <ul class="player-list">
+                        @foreach (var entry in entries)
+                        {
+                            <li>
+                                <span class="player-list__name" dir="auto">@entry.Name</span>
+                                <span class="player-list__details"><span class="badge">@L[RsvpStatusKey(entry.Response)]</span></span>
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
+        }
 
         <div class="card">
             <h2>@L["Shared_Registered"]</h2>
@@ -106,6 +173,7 @@
     private SharedResult<SharedMatchView>? _view;
     private InvitationProblem? _problem;
     private InvitationProblem? _leaveError;
+    private InvitationProblem? _respondError;
     private bool _confirmLeave;
     private bool _busy;
 
@@ -125,6 +193,39 @@
             _problem = result.Problem;
         }
     }
+
+    // Un match terminé, annulé ou commencé n'accepte plus de réponses.
+    private bool IsOpen(MatchSnapshot match) =>
+        match.Status == MatchStatus.Planned && match.StartsAt > Clock.GetUtcNow();
+
+    private async Task RespondAsync(RsvpAnswer answer)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _respondError = null;
+        try
+        {
+            var result = await Shared.RespondAsync(InvitationId, answer);
+            if (result.Succeeded && _view?.Value is { } current)
+            {
+                _view = SharedResult<SharedMatchView>.Success(current with { Rsvp = result.Value });
+            }
+            else if (!result.Succeeded)
+            {
+                _respondError = result.Problem;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    internal static string RsvpStatusKey(RsvpResponse response) => $"Rsvp_Status_{response}";
 
     private async Task LeaveAsync()
     {

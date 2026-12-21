@@ -60,6 +60,17 @@ public sealed class Match : Entity
     /// </summary>
     public MatchMode Mode { get; set; } = MatchMode.TwoTeams;
 
+    /// <summary>
+    /// US-027 : combien d'heures avant le match un invité qui a répondu « peut-être » doit confirmer ou se retirer.
+    /// </summary>
+    public int MaybeHoursBefore { get; set; } = RsvpRules.DefaultMaybeHours;
+
+    /// <summary>US-027 : ce qui se passe quand ce délai approche (rappeler, retirer, ne rien faire).</summary>
+    public MaybeAction MaybeAction { get; set; } = MaybeAction.Remind;
+
+    /// <summary>US-027 : vrai si les invités voient qui a répondu quoi ; sinon seul l'organisateur le voit.</summary>
+    public bool ShowAnswers { get; set; }
+
     /// <summary>Le chronomètre (US-019), jamais lancé tant que l'organisateur ne le décide pas.</summary>
     public MatchClock Clock { get; set; } = MatchClock.Empty;
 
