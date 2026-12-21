@@ -69,7 +69,8 @@ public static class TeamSnapshotBuilder
             names,
             match.MaybeHoursBefore,
             match.MaybeAction,
-            match.ShowAnswers);
+            match.ShowAnswers,
+            match.AutoPromote);
     }
 
     private static string Shorten(string text, int max)

@@ -876,6 +876,15 @@
   <data name="Rsvp_Status_No" xml:space="preserve"><value>Ne vient pas</value></data>
   <data name="Rsvp_Status_Withdrawn" xml:space="preserve"><value>Retiré</value></data>
   <data name="Rsvp_Status_Removed" xml:space="preserve"><value>Retiré automatiquement</value></data>
+  <data name="Rsvp_Status_Waiting" xml:space="preserve"><value>En liste d'attente</value></data>
+  <data name="Rsvp_WaitingRank" xml:space="preserve"><value>Le match est complet : tu es n° {0} sur la liste d'attente. Si une place se libère, tu la prends.</value></data>
+  <data name="Rsvp_WaitingManual" xml:space="preserve"><value>Le match est complet : tu es n° {0} sur la liste d'attente. L'organisateur te fera entrer si une place se libère.</value></data>
+  <data name="Rsvp_WaitingCount" xml:space="preserve"><value>{0} en liste d'attente</value></data>
+  <data name="Rsvp_Promote" xml:space="preserve"><value>Faire entrer le premier de la liste d'attente</value></data>
+  <data name="Rsvp_Promoted" xml:space="preserve"><value>Le premier de la liste d'attente a une place.</value></data>
+  <data name="Rsvp_NoPromotion" xml:space="preserve"><value>Personne à faire entrer : pas de liste d'attente ou pas de place libre.</value></data>
+  <data name="Rsvp_WaitingRankOf" xml:space="preserve"><value>n° {0}</value></data>
+  <data name="RsvpSettings_AutoPromote" xml:space="preserve"><value>Quand une place se libère, le premier de la liste d'attente la prend tout seul</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>

@@ -113,6 +113,16 @@ public sealed class InvitationClient : IInvitationService
             signedIn: true,
             cancellationToken);
 
+    public async Task<InvitationResult<int>> PromoteNextAsync(
+        Guid matchId, CancellationToken cancellationToken = default)
+    {
+        var result = await SendAsync<PromotedResult>(
+            HttpMethod.Post, $"invitations/shared/match/{matchId}/promote", null, signedIn: true, cancellationToken);
+        return result.Succeeded
+            ? InvitationResult<int>.Success(result.Value!.Promoted)
+            : InvitationResult<int>.Failure(result.Problem!.Value);
+    }
+
     public async Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default)
     {
         var result = await SendAsync<object>(

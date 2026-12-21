@@ -35,6 +35,9 @@ public static class InvitationEndpoints
         endpoints.MapDelete("/invitations/shared/match/{matchId:guid}", StopSharingMatchAsync)
             .RequireAuthorization()
             .RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapPost("/invitations/shared/match/{matchId:guid}/promote", PromoteNextAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
         endpoints.MapGet("/invitations/joined/{invitationId:guid}/match", SharedMatchAsync)
             .RequireAuthorization()
             .RequireRateLimiting(RateLimitPolicy);
@@ -122,6 +125,11 @@ public static class InvitationEndpoints
             http.Response.Headers.CacheControl = "no-store";
             return Results.Ok(match);
         });
+
+    private static async Task<IResult> PromoteNextAsync(
+        Guid matchId, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            Results.Ok(new PromotedResult(await service.PromoteNextAsync(userId, matchId, cancellationToken))));
 
     private static async Task<IResult> RespondAsync(
         Guid invitationId, RespondRequest request, HttpContext http, CancellationToken cancellationToken) =>

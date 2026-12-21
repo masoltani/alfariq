@@ -135,7 +135,12 @@ public sealed class MatchService
     /// <exception cref="ArgumentOutOfRangeException">Délai hors limites ou action inconnue.</exception>
     /// <exception cref="KeyNotFoundException">Le match n'existe pas ou est supprimé.</exception>
     public async Task<Match> SetRsvpPolicyAsync(
-        Guid id, int maybeHoursBefore, MaybeAction action, bool showAnswers, CancellationToken cancellationToken = default)
+        Guid id,
+        int maybeHoursBefore,
+        MaybeAction action,
+        bool showAnswers,
+        bool autoPromote = true,
+        CancellationToken cancellationToken = default)
     {
         if (maybeHoursBefore is < RsvpRules.MinMaybeHours or > RsvpRules.MaxMaybeHours)
         {
@@ -151,6 +156,7 @@ public sealed class MatchService
         match.MaybeHoursBefore = maybeHoursBefore;
         match.MaybeAction = action;
         match.ShowAnswers = showAnswers;
+        match.AutoPromote = autoPromote;
         return await _matches.UpdateAsync(match, cancellationToken);
     }
 

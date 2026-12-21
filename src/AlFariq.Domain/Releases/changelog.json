@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.37.0",
+      "date": "2026-12-20",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Quand un match est complet, les invités qui répondent « Je viens » entrent en liste d'attente et voient leur rang. Quand une place se libère, le premier de la liste la prend automatiquement ; l'organisateur peut préférer décider lui-même et faire entrer le premier de la liste d'un bouton.",
+            "en": "When a match is full, guests who answer “I'm coming” join a waiting list and see their rank. When a place opens up, the first person on the list takes it automatically; the organizer can prefer to decide and let in the first person on the list with a button.",
+            "ar": "عندما تكتمل المباراة، يدخل المدعوون الذين يردّون بـ«سأحضر» قائمة الانتظار ويرون ترتيبهم. وعند شغور مكان يأخذه أول شخص في القائمة تلقائيًا؛ ويمكن للمنظّم أن يفضّل القرار بنفسه وإدخال أول شخص بزر."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.36.0",
       "date": "2026-12-20",
       "changes": [

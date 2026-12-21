@@ -856,6 +856,15 @@
   <data name="Rsvp_Status_No" xml:space="preserve"><value>لن يأتي</value></data>
   <data name="Rsvp_Status_Withdrawn" xml:space="preserve"><value>انسحب</value></data>
   <data name="Rsvp_Status_Removed" xml:space="preserve"><value>أُزيل تلقائيًا</value></data>
+  <data name="Rsvp_Status_Waiting" xml:space="preserve"><value>في قائمة الانتظار</value></data>
+  <data name="Rsvp_WaitingRank" xml:space="preserve"><value>المباراة مكتملة: ترتيبك {0} في قائمة الانتظار. إذا شغر مكان فهو لك.</value></data>
+  <data name="Rsvp_WaitingManual" xml:space="preserve"><value>المباراة مكتملة: ترتيبك {0} في قائمة الانتظار. سيُدخلك المنظّم إذا شغر مكان.</value></data>
+  <data name="Rsvp_WaitingCount" xml:space="preserve"><value>{0} في قائمة الانتظار</value></data>
+  <data name="Rsvp_Promote" xml:space="preserve"><value>إدخال أول شخص في قائمة الانتظار</value></data>
+  <data name="Rsvp_Promoted" xml:space="preserve"><value>أصبح لأول شخص في قائمة الانتظار مكان.</value></data>
+  <data name="Rsvp_NoPromotion" xml:space="preserve"><value>لا أحد لإدخاله: لا قائمة انتظار أو لا مكان شاغر.</value></data>
+  <data name="Rsvp_WaitingRankOf" xml:space="preserve"><value>رقم {0}</value></data>
+  <data name="RsvpSettings_AutoPromote" xml:space="preserve"><value>عند شغور مكان، يأخذه أول شخص في قائمة الانتظار تلقائيًا</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>

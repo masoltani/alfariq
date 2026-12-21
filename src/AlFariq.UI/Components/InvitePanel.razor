@@ -130,7 +130,7 @@
                 @if (Target == InvitationTarget.Match)
                 {
                     @* US-027 : l'organisateur voit qui a répondu quoi, à chaque chargement. *@
-                    <p class="hint">@L["Rsvp_Counts", Count(people, RsvpResponse.Yes), Count(people, RsvpResponse.Maybe), Count(people, RsvpResponse.No)]</p>
+                    <p class="hint">@L["Rsvp_Counts", Count(people, RsvpResponse.Yes), Count(people, RsvpResponse.Maybe), Count(people, RsvpResponse.No)]@(Count(people, RsvpResponse.Waiting) > 0 ? " · " + L["Rsvp_WaitingCount", Count(people, RsvpResponse.Waiting)].Value : "")</p>
                 }
                 <ul class="squad-names">
                     @foreach (var member in people.Members)
@@ -139,7 +139,7 @@
                             <span dir="auto">@member.DisplayName</span>
                             @if (Target == InvitationTarget.Match)
                             {
-                                <span class="badge">@L[member.Response is { } response ? $"Rsvp_Status_{response}" : "Rsvp_Status_None"]</span>
+                                <span class="badge">@L[member.Response is { } response ? $"Rsvp_Status_{response}" : "Rsvp_Status_None"]@(member.WaitingRank is { } rank ? " " + L["Rsvp_WaitingRankOf", rank].Value : "")</span>
                             }
                         </li>
                     }
@@ -149,7 +149,16 @@
                     <div class="actions">
                         <button type="button" class="button button--small button--ghost" disabled="@_busy"
                                 @onclick="RefreshAsync">@L["Rsvp_Refresh"]</button>
+                        @if (Count(people, RsvpResponse.Waiting) > 0)
+                        {
+                            <button type="button" class="button button--small" disabled="@_busy"
+                                    @onclick="PromoteAsync">@L["Rsvp_Promote"]</button>
+                        }
                     </div>
+                    @if (_promoteNote is not null)
+                    {
+                        <p class="hint" role="status">@L[_promoteNote]</p>
+                    }
                 }
             }
         }
@@ -161,6 +170,7 @@
 
     private readonly string _uid = Guid.NewGuid().ToString("N")[..6];
     private CreatedInvitation? _created;
+    private string? _promoteNote;
     private InvitationList? _list;
     private int _places;
     private int _days = InvitationRules.DefaultValidityDays;
@@ -284,6 +294,30 @@
 
     private static int Count(InvitationList people, RsvpResponse response) =>
         people.Members.Count(member => member.Response == response);
+
+    private async Task PromoteAsync()
+    {
+        _busy = true;
+        _error = null;
+        _promoteNote = null;
+        try
+        {
+            var result = await Invitations.PromoteNextAsync(TargetId);
+            if (result.Succeeded)
+            {
+                _promoteNote = result.Value > 0 ? "Rsvp_Promoted" : "Rsvp_NoPromotion";
+                await LoadAsync();
+            }
+            else
+            {
+                _error = ProblemKey(result.Problem!.Value);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
 
     private async Task RefreshAsync()
     {

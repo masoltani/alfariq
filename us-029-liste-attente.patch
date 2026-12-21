@@ -1,0 +1,1242 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index f06eb05..c1efd27 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.36.0</Version>
++    <Version>0.37.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/backend.md b/docs/backend.md
+index d9c3f74..f6cdd96 100644
+--- a/docs/backend.md
++++ b/docs/backend.md
+@@ -41,6 +41,7 @@ Ne jamais modifier une migration déjà appliquée dans un environnement.
+ - **Synchronisation (US-022)** : `POST /sync`, protégé par le jeton Supabase. Variables de l'API : `Supabase__Url` (obligatoire pour la synchronisation) et, pour un ancien projet à clé partagée, `Supabase__JwtSecret`. Voir `docs/sync.md`.
+ - **Invitations (US-026)** : `POST /invitations`, `GET /invitations`, `DELETE /invitations/{id}`, `POST /invitations/accept`, `GET /invitations/joined`, `POST /invitations/preview` et la page d'aperçu publique `GET /i/{jeton}`. Variables de l'API : `Invitations__PublicUrl` (adresse publique de l'API, celle que porte le lien partagé ; sinon l'adresse de la requête) et `Invitations__AppUrl` (adresse de la PWA, vers laquelle mène la page d'aperçu, par exemple `https://masoltani.github.io/alfariq`). Les jetons sont stockés hachés, ne sont jamais journalisés (ne pas ajouter de journal du chemin de `/i/…`) et les points d'entrée ont une limite de débit (30 par minute). La migration `Invitations` doit être appliquée avant le déploiement.
+ - **Partage de l'équipe (US-067)** : `PUT` et `DELETE /invitations/shared/team/{équipe}`, `GET /invitations/joined/{adhésion}/team` et `DELETE /invitations/joined/{adhésion}`. Table `shared_snapshots` (migration `SharedSnapshots`, à appliquer avant le déploiement) : une copie JSON de 64 Ko au plus par organisateur et par équipe, lue seulement par ceux qui sont entrés par un lien de cette équipe. **US-068** : même table pour un match (`PUT` et `DELETE /invitations/shared/match/{match}`, `GET /invitations/joined/{adhésion}/match`), sans migration de plus.
++- **Liste d'attente (US-029)** : `POST /invitations/shared/match/{match}/promote` (organisateur). Migration `WaitingList` (à appliquer avant le déploiement) ; comptage de places sous `pg_advisory_xact_lock`.
+ - **Réponses des invités (US-027)** : `POST /invitations/joined/{adhésion}/respond`. Table `rsvp_responses` (migration `Rsvp`, à appliquer avant le déploiement). Le retrait automatique des « peut-être » se fait à la lecture, sans tâche planifiée.
+ - **Santé** : `GET /health` (processus vivant, version, commit) ; `GET /health/ready` (base joignable et à jour, 503 sinon).
+ - **Journaux** : Render → service → Logs (une ligne JSON par événement). Une réponse d'erreur contient `traceId` : le rechercher dans les journaux.
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index dc31eb0..085e7da 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -616,6 +616,8 @@ Critères d'acceptation :
+ - Un joueur peut être marqué « remplaçant » dans la composition.
+ - Le rang d'attente est visible par le joueur concerné.
+ 
++**Note (US-029)** : la capacité des invités est le format du match (joueurs par équipe × équipes) moins les joueurs inscrits par l'organisateur. Un « Je viens » reçu quand elle est atteinte est gardé comme **« en liste d'attente »** (`RsvpResponse.Waiting`, migration `WaitingList` : la contrainte de la table accepte la valeur). Le compte des places et l'écriture se font sous un verrou par match (`pg_advisory_xact_lock`) : la dernière place ne va qu'à une personne. Le rang n'est pas stocké : il se déduit de l'heure de réponse (égalité départagée par identifiant), donc personne n'est renuméroté quand quelqu'un se retire. Un « peut-être » confirmé alors que le match s'est rempli passe aussi en attente. Qui est en attente peut se retirer (définitif, comme pour « Je viens »). **Promotion** : réglage de l'organisateur `AutoPromote` (automatique par défaut), publié avec la copie du match. Automatique : à chaque lecture ou réponse, les places libres vont aux premiers de la liste (aussi quand l'organisateur republie avec plus de places) ; pas de tâche planifiée, Render gratuit s'endort. Manuel : bouton « Faire entrer le premier de la liste d'attente » (`POST /invitations/shared/match/{id}/promote`), sans effet s'il ne reste pas de place. Le joueur est « prévenu » par le changement de statut visible sur la page du match ; les vraies notifications arrivent avec l'US-031. **Remplaçants** : dans cette version, le remplaçant est le joueur hors du terrain de la composition (le banc, déjà géré) ; aucun drapeau supplémentaire n'est ajouté, à décider avec l'US-028. **Limites** : la capacité ne compte pas encore deux fois la même personne seulement une fois liée à un joueur (US-028) ; les réponses exigent le réseau.
++
+ ### US-030 — Page de match partageable en lecture seule
+ En tant qu'organisateur, je veux partager un lien vers une page de match consultable sans compte afin d'afficher la composition et le score aux visiteurs.
+ Priorité : S — Taille : M — Dépend de : US-026
+diff --git a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+index 236702c..40c6d1d 100644
+--- a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
++++ b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+@@ -35,6 +35,9 @@ public static class InvitationEndpoints
+         endpoints.MapDelete("/invitations/shared/match/{matchId:guid}", StopSharingMatchAsync)
+             .RequireAuthorization()
+             .RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapPost("/invitations/shared/match/{matchId:guid}/promote", PromoteNextAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(RateLimitPolicy);
+         endpoints.MapGet("/invitations/joined/{invitationId:guid}/match", SharedMatchAsync)
+             .RequireAuthorization()
+             .RequireRateLimiting(RateLimitPolicy);
+@@ -123,6 +126,11 @@ public static class InvitationEndpoints
+             return Results.Ok(match);
+         });
+ 
++    private static async Task<IResult> PromoteNextAsync(
++        Guid matchId, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++            Results.Ok(new PromotedResult(await service.PromoteNextAsync(userId, matchId, cancellationToken))));
++
+     private static async Task<IResult> RespondAsync(
+         Guid invitationId, RespondRequest request, HttpContext http, CancellationToken cancellationToken) =>
+         await RunAsync(http, async (service, userId) =>
+diff --git a/src/AlFariq.Api/Invitations/InvitationService.cs b/src/AlFariq.Api/Invitations/InvitationService.cs
+index 430f1d7..edabb95 100644
+--- a/src/AlFariq.Api/Invitations/InvitationService.cs
++++ b/src/AlFariq.Api/Invitations/InvitationService.cs
+@@ -105,15 +105,18 @@ public sealed class InvitationService
+         // US-027 : pour un match, l'organisateur voit qui a répondu quoi (les « peut-être » trop tardifs sont retirés
+         // à la lecture, sans tâche planifiée).
+         IReadOnlyDictionary<Guid, RsvpResponse> answers = new Dictionary<Guid, RsvpResponse>();
++        IReadOnlyDictionary<Guid, int> ranks = new Dictionary<Guid, int>();
+         if (target == InvitationTarget.Match)
+         {
+             if (ParseMatch(snapshot) is { } match)
+             {
+                 await RemoveLateMaybesAsync(ownerId, targetId, match, now, cancellationToken);
++                await PromoteIfAutoAsync(ownerId, targetId, match, cancellationToken);
+             }
+ 
+-            answers = (await _store.ListRsvpAsync(ownerId, targetId, cancellationToken))
+-                .ToDictionary(record => record.UserId, record => record.Response);
++            var records = await _store.ListRsvpAsync(ownerId, targetId, cancellationToken);
++            answers = records.ToDictionary(record => record.UserId, record => record.Response);
++            ranks = RsvpRules.WaitingRanks(records.Select(record => (record.UserId, record.Response, record.AnsweredAt)));
+         }
+ 
+         return new InvitationList(
+@@ -122,7 +125,8 @@ public sealed class InvitationService
+                     member.InvitationId,
+                     member.DisplayName,
+                     member.JoinedAt,
+-                    answers.TryGetValue(member.UserId, out var response) ? response : null))
++                    answers.TryGetValue(member.UserId, out var response) ? response : null,
++                    ranks.TryGetValue(member.UserId, out var rank) ? rank : null))
+                 .ToList(),
+             snapshot?.PublishedAt);
+     }
+@@ -293,9 +297,13 @@ public sealed class InvitationService
+         }
+ 
+         // L'écriture vérifie elle-même la réponse d'avant : deux appuis en même temps ne se croisent pas.
++        await PromoteIfAutoAsync(ownerId, targetId, match, cancellationToken);
+         var saved = await _store.SaveRsvpAsync(
+-            new RsvpRecord(ownerId, targetId, userId, next, now), RsvpRules.Sources(next), cancellationToken);
+-        if (!saved)
++            new RsvpRecord(ownerId, targetId, userId, next, now),
++            RsvpRules.Sources(next),
++            RsvpRules.Capacity(match),
++            cancellationToken);
++        if (saved is null)
+         {
+             throw new InvitationRequestException(
+                 409, "locked", "Ta réponse a changé entre-temps : recharge la page.");
+@@ -304,6 +312,31 @@ public sealed class InvitationService
+         return await BuildRsvpAsync(ownerId, targetId, userId, match, now, cancellationToken);
+     }
+ 
++    /// <summary>
++    /// L'organisateur fait passer en « Je viens » le premier de la liste d'attente, s'il reste une place (US-029).
++    /// Utile quand il a choisi de décider lui-même. Rend le nombre de personnes promues (0 ou 1).
++    /// </summary>
++    /// <exception cref="InvitationRequestException"><c>not_published</c> : le match n'a pas été publié.</exception>
++    public async Task<int> PromoteNextAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken)
++    {
++        var snapshot = await _store.GetSnapshotAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken);
++        var match = ParseMatch(snapshot)
++            ?? throw new InvitationRequestException(
++                404, "not_published", "Le match n'est pas publié : publie-le d'abord pour ses invités.");
++        return await _store.PromoteWaitingAsync(ownerId, matchId, RsvpRules.Capacity(match), 1, cancellationToken);
++    }
++
++    // Avec la promotion automatique, une place libre (retrait, ou places agrandies par l'organisateur) va au premier de
++    // la liste dès qu'on regarde le match : pas de tâche planifiée, le serveur gratuit s'endort.
++    private async Task PromoteIfAutoAsync(
++        Guid ownerId, Guid targetId, MatchSnapshot match, CancellationToken cancellationToken)
++    {
++        if (match.AutoPromote)
++        {
++            await _store.PromoteWaitingAsync(ownerId, targetId, RsvpRules.Capacity(match), null, cancellationToken);
++        }
++    }
++
+     private static MatchSnapshot? ParseMatch(SnapshotRecord? snapshot)
+     {
+         if (snapshot is null)
+@@ -337,7 +370,9 @@ public sealed class InvitationService
+         Guid ownerId, Guid targetId, Guid userId, MatchSnapshot match, DateTimeOffset now, CancellationToken cancellationToken)
+     {
+         await RemoveLateMaybesAsync(ownerId, targetId, match, now, cancellationToken);
++        await PromoteIfAutoAsync(ownerId, targetId, match, cancellationToken);
+         var records = await _store.ListRsvpAsync(ownerId, targetId, cancellationToken);
++        var ranks = RsvpRules.WaitingRanks(records.Select(record => (record.UserId, record.Response, record.AnsweredAt)));
+ 
+         IReadOnlyList<RsvpEntry>? answers = null;
+         if (match.ShowAnswers)
+@@ -347,7 +382,8 @@ public sealed class InvitationService
+                 .ToDictionary(group => group.Key, group => group.First().DisplayName);
+             answers = records
+                 .Where(record => names.ContainsKey(record.UserId))
+-                .Select(record => new RsvpEntry(names[record.UserId], record.Response))
++                .Select(record => new RsvpEntry(
++                    names[record.UserId], record.Response, ranks.TryGetValue(record.UserId, out var entryRank) ? entryRank : null))
+                 .OrderBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase)
+                 .ToList();
+         }
+@@ -358,7 +394,9 @@ public sealed class InvitationService
+             records.Count(record => record.Response == RsvpResponse.Maybe),
+             records.Count(record => record.Response == RsvpResponse.No),
+             RsvpRules.MaybeDeadline(match),
+-            answers);
++            answers,
++            ranks.Count,
++            ranks.TryGetValue(userId, out var mine) ? mine : null);
+     }
+ 
+     /// <summary>Le membre se retire ; sa place est rendue au lien. Faux s'il n'était pas membre.</summary>
+diff --git a/src/AlFariq.Application/Invitations/IInvitationService.cs b/src/AlFariq.Application/Invitations/IInvitationService.cs
+index 413a2cd..367913f 100644
+--- a/src/AlFariq.Application/Invitations/IInvitationService.cs
++++ b/src/AlFariq.Application/Invitations/IInvitationService.cs
+@@ -106,6 +106,12 @@ public interface IInvitationService
+     Task<InvitationResult<MatchRsvp>> RespondAsync(
+         Guid invitationId, RsvpAnswer answer, CancellationToken cancellationToken = default);
+ 
++    /// <summary>
++    /// Je fais passer en « Je viens » le premier de la liste d'attente de mon match, s'il reste une place (US-029) ;
++    /// rend le nombre de personnes promues.
++    /// </summary>
++    Task<InvitationResult<int>> PromoteNextAsync(Guid matchId, CancellationToken cancellationToken = default);
++
+     /// <summary>Je me retire de l'équipe ou du match que j'ai rejoint ; la place est rendue au lien.</summary>
+     Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default);
+ }
+diff --git a/src/AlFariq.Application/MatchService.cs b/src/AlFariq.Application/MatchService.cs
+index 3f14078..17e6bcc 100644
+--- a/src/AlFariq.Application/MatchService.cs
++++ b/src/AlFariq.Application/MatchService.cs
+@@ -135,7 +135,12 @@ public sealed class MatchService
+     /// <exception cref="ArgumentOutOfRangeException">Délai hors limites ou action inconnue.</exception>
+     /// <exception cref="KeyNotFoundException">Le match n'existe pas ou est supprimé.</exception>
+     public async Task<Match> SetRsvpPolicyAsync(
+-        Guid id, int maybeHoursBefore, MaybeAction action, bool showAnswers, CancellationToken cancellationToken = default)
++        Guid id,
++        int maybeHoursBefore,
++        MaybeAction action,
++        bool showAnswers,
++        bool autoPromote = true,
++        CancellationToken cancellationToken = default)
+     {
+         if (maybeHoursBefore is < RsvpRules.MinMaybeHours or > RsvpRules.MaxMaybeHours)
+         {
+@@ -151,6 +156,7 @@ public sealed class MatchService
+         match.MaybeHoursBefore = maybeHoursBefore;
+         match.MaybeAction = action;
+         match.ShowAnswers = showAnswers;
++        match.AutoPromote = autoPromote;
+         return await _matches.UpdateAsync(match, cancellationToken);
+     }
+ 
+diff --git a/src/AlFariq.Application/TeamSnapshotBuilder.cs b/src/AlFariq.Application/TeamSnapshotBuilder.cs
+index 4c54d2e..33d5a59 100644
+--- a/src/AlFariq.Application/TeamSnapshotBuilder.cs
++++ b/src/AlFariq.Application/TeamSnapshotBuilder.cs
+@@ -69,7 +69,8 @@ public static class TeamSnapshotBuilder
+             names,
+             match.MaybeHoursBefore,
+             match.MaybeAction,
+-            match.ShowAnswers);
++            match.ShowAnswers,
++            match.AutoPromote);
+     }
+ 
+     private static string Shorten(string text, int max)
+diff --git a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+index c69b4b7..c372454 100644
+--- a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
++++ b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+@@ -113,6 +113,16 @@ public sealed class InvitationClient : IInvitationService
+             signedIn: true,
+             cancellationToken);
+ 
++    public async Task<InvitationResult<int>> PromoteNextAsync(
++        Guid matchId, CancellationToken cancellationToken = default)
++    {
++        var result = await SendAsync<PromotedResult>(
++            HttpMethod.Post, $"invitations/shared/match/{matchId}/promote", null, signedIn: true, cancellationToken);
++        return result.Succeeded
++            ? InvitationResult<int>.Success(result.Value!.Promoted)
++            : InvitationResult<int>.Failure(result.Problem!.Value);
++    }
++
+     public async Task<InvitationResult<bool>> LeaveAsync(Guid invitationId, CancellationToken cancellationToken = default)
+     {
+         var result = await SendAsync<object>(
+diff --git a/src/AlFariq.Domain/Invitations/InvitationContracts.cs b/src/AlFariq.Domain/Invitations/InvitationContracts.cs
+index 372ae25..26ca3bf 100644
+--- a/src/AlFariq.Domain/Invitations/InvitationContracts.cs
++++ b/src/AlFariq.Domain/Invitations/InvitationContracts.cs
+@@ -67,8 +67,9 @@ public sealed record CreatedInvitation(InvitationInfo Invitation, string Link);
+ 
+ /// <summary>Une personne entrée grâce à un lien.</summary>
+ /// <param name="Response">Sa réponse au match (US-027) ; null pour une équipe ou s'il n'a pas répondu.</param>
++/// <param name="WaitingRank">Son rang dans la liste d'attente (US-029), à partir de 1 ; null s'il n'y est pas.</param>
+ public sealed record InvitationMember(
+-    Guid InvitationId, string DisplayName, DateTimeOffset JoinedAt, RsvpResponse? Response = null);
++    Guid InvitationId, string DisplayName, DateTimeOffset JoinedAt, RsvpResponse? Response = null, int? WaitingRank = null);
+ 
+ /// <summary>Les liens d'une équipe ou d'un match, et ceux qui les ont utilisés.</summary>
+ /// <param name="SharedAt">Quand l'équipe a été publiée pour ses membres (US-067) ; null si elle ne l'est pas.</param>
+diff --git a/src/AlFariq.Domain/Invitations/RsvpContracts.cs b/src/AlFariq.Domain/Invitations/RsvpContracts.cs
+index 617f942..dfc587d 100644
+--- a/src/AlFariq.Domain/Invitations/RsvpContracts.cs
++++ b/src/AlFariq.Domain/Invitations/RsvpContracts.cs
+@@ -32,6 +32,9 @@ public enum RsvpResponse
+ 
+     /// <summary>Retiré automatiquement : le « peut-être » n'a pas été confirmé avant le délai.</summary>
+     Removed,
++
++    /// <summary>« Je viens » reçu alors que le match est complet : en liste d'attente, avec un rang (US-029).</summary>
++    Waiting,
+ }
+ 
+ /// <summary>Ce que l'organisateur veut quand un « peut-être » approche du délai.</summary>
+@@ -51,8 +54,11 @@ public enum MaybeAction
+ /// <summary>Répond à l'invitation à un match.</summary>
+ public sealed record RespondRequest(RsvpAnswer Answer);
+ 
++/// <summary>Combien de personnes l'organisateur vient de faire passer de la liste d'attente à « Je viens » (US-029).</summary>
++public sealed record PromotedResult(int Promoted);
++
+ /// <summary>Un joueur et sa réponse, tels que les autres invités les voient si l'organisateur l'a décidé.</summary>
+-public sealed record RsvpEntry(string Name, RsvpResponse Response);
++public sealed record RsvpEntry(string Name, RsvpResponse Response, int? WaitingRank = null);
+ 
+ /// <summary>Les réponses à un match, du point de vue d'un invité.</summary>
+ /// <param name="MyResponse">Ma réponse ; null si je n'ai pas répondu.</param>
+@@ -60,13 +66,17 @@ public sealed record RsvpEntry(string Name, RsvpResponse Response);
+ /// Avant quand un « peut-être » doit être confirmé ou retiré ; null si l'organisateur ne demande rien.
+ /// </param>
+ /// <param name="Answers">Qui a répondu quoi ; null si l'organisateur ne montre pas les réponses aux invités.</param>
++/// <param name="Waiting">Le nombre de personnes en liste d'attente (US-029).</param>
++/// <param name="WaitingRank">Mon rang dans la liste d'attente, à partir de 1 ; null si je n'y suis pas.</param>
+ public sealed record MatchRsvp(
+     RsvpResponse? MyResponse,
+     int Yes,
+     int Maybe,
+     int No,
+     DateTimeOffset? MaybeDeadline,
+-    IReadOnlyList<RsvpEntry>? Answers);
++    IReadOnlyList<RsvpEntry>? Answers,
++    int Waiting = 0,
++    int? WaitingRank = null);
+ 
+ /// <summary>Les règles des réponses (US-027).</summary>
+ public static class RsvpRules
+@@ -88,6 +98,7 @@ public static class RsvpRules
+         (RsvpResponse.Maybe, RsvpAnswer.Yes) => RsvpResponse.Yes,
+         (RsvpResponse.Maybe, RsvpAnswer.Withdraw) => RsvpResponse.Withdrawn,
+         (RsvpResponse.Yes, RsvpAnswer.Withdraw) => RsvpResponse.Withdrawn,
++        (RsvpResponse.Waiting, RsvpAnswer.Withdraw) => RsvpResponse.Withdrawn,
+         _ => null,
+     };
+ 
+@@ -95,7 +106,7 @@ public static class RsvpRules
+     public static RsvpResponse[] Sources(RsvpResponse next) => next switch
+     {
+         RsvpResponse.Yes => [RsvpResponse.Maybe],
+-        RsvpResponse.Withdrawn => [RsvpResponse.Yes, RsvpResponse.Maybe],
++        RsvpResponse.Withdrawn => [RsvpResponse.Yes, RsvpResponse.Maybe, RsvpResponse.Waiting],
+         _ => [],
+     };
+ 
+@@ -103,6 +114,23 @@ public static class RsvpRules
+     public static bool IsFinal(RsvpResponse response) =>
+         response is RsvpResponse.No or RsvpResponse.Withdrawn or RsvpResponse.Removed;
+ 
++    /// <summary>
++    /// Les places que les invités peuvent prendre : celles que l'organisateur n'a pas déjà données aux joueurs inscrits.
++    /// </summary>
++    public static int Capacity(MatchSnapshot match) => match.PlacesLeft;
++
++    /// <summary>
++    /// Les rangs d'attente (à partir de 1), du plus ancien au plus récent ; l'égalité se départage par identifiant pour que
++    /// le rang ne change pas d'un appel à l'autre.
++    /// </summary>
++    public static IReadOnlyDictionary<Guid, int> WaitingRanks(IEnumerable<(Guid UserId, RsvpResponse Response, DateTimeOffset AnsweredAt)> records) =>
++        records
++            .Where(record => record.Response == RsvpResponse.Waiting)
++            .OrderBy(record => record.AnsweredAt)
++            .ThenBy(record => record.UserId)
++            .Select((record, index) => (record.UserId, Rank: index + 1))
++            .ToDictionary(item => item.UserId, item => item.Rank);
++
+     /// <summary>Le moment limite d'un « peut-être » ; null si l'organisateur ne demande rien.</summary>
+     public static DateTimeOffset? MaybeDeadline(MatchSnapshot match) => match.MaybeAction == MaybeAction.None
+         ? null
+diff --git a/src/AlFariq.Domain/Invitations/SharedMatchContracts.cs b/src/AlFariq.Domain/Invitations/SharedMatchContracts.cs
+index 98486f4..1076ed9 100644
+--- a/src/AlFariq.Domain/Invitations/SharedMatchContracts.cs
++++ b/src/AlFariq.Domain/Invitations/SharedMatchContracts.cs
+@@ -22,7 +22,8 @@ public sealed record MatchSnapshot(
+     IReadOnlyList<string> Players,
+     int MaybeHoursBefore = RsvpRules.DefaultMaybeHours,
+     MaybeAction MaybeAction = MaybeAction.Remind,
+-    bool ShowAnswers = false)
++    bool ShowAnswers = false,
++    bool AutoPromote = true)
+ {
+     /// <summary>Le nombre de joueurs attendus.</summary>
+     public int Expected => (SingleTeam ? 1 : 2) * PlayersPerSide;
+diff --git a/src/AlFariq.Domain/Matches/Match.cs b/src/AlFariq.Domain/Matches/Match.cs
+index 56b7802..53d3d16 100644
+--- a/src/AlFariq.Domain/Matches/Match.cs
++++ b/src/AlFariq.Domain/Matches/Match.cs
+@@ -71,6 +71,12 @@ public sealed class Match : Entity
+     /// <summary>US-027 : vrai si les invités voient qui a répondu quoi ; sinon seul l'organisateur le voit.</summary>
+     public bool ShowAnswers { get; set; }
+ 
++    /// <summary>
++    /// Vrai (par défaut) : quand une place se libère, le premier de la liste d'attente la prend tout seul (US-029) ;
++    /// faux : l'organisateur le décide.
++    /// </summary>
++    public bool AutoPromote { get; set; } = true;
++
+     /// <summary>Le chronomètre (US-019), jamais lancé tant que l'organisateur ne le décide pas.</summary>
+     public MatchClock Clock { get; set; } = MatchClock.Empty;
+ 
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index 8061c50..98ad186 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.37.0",
++      "date": "2026-12-20",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Quand un match est complet, les invités qui répondent « Je viens » entrent en liste d'attente et voient leur rang. Quand une place se libère, le premier de la liste la prend automatiquement ; l'organisateur peut préférer décider lui-même et faire entrer le premier de la liste d'un bouton.",
++            "en": "When a match is full, guests who answer “I'm coming” join a waiting list and see their rank. When a place opens up, the first person on the list takes it automatically; the organizer can prefer to decide and let in the first person on the list with a button.",
++            "ar": "عندما تكتمل المباراة، يدخل المدعوون الذين يردّون بـ«سأحضر» قائمة الانتظار ويرون ترتيبهم. وعند شغور مكان يأخذه أول شخص في القائمة تلقائيًا؛ ويمكن للمنظّم أن يفضّل القرار بنفسه وإدخال أول شخص بزر."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.36.0",
+       "date": "2026-12-20",
+diff --git a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+index d01da86..fa63a3d 100644
+--- a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+@@ -101,9 +101,21 @@ public interface IInvitationStore
+ 
+     /// <summary>
+     /// Écrit la réponse seulement si l'invité n'avait pas répondu ou si sa réponse actuelle est l'une de
+-    /// <paramref name="allowedPrevious"/> (cas vide : il ne doit pas avoir répondu). Faux si quelqu'un a répondu entre-temps.
++    /// <paramref name="allowedPrevious"/> (cas vide : il ne doit pas avoir répondu). Rend la réponse gardée, ou null si
++    /// quelqu'un a répondu entre-temps. Un « Je viens » devient « en attente » quand les <paramref name="capacity"/>
++    /// places sont prises (US-029) ; la place se compte et s'écrit sous un verrou, pour que deux arrivées en même temps
++    /// ne prennent pas la dernière place toutes les deux. <paramref name="capacity"/> nul : pas de limite.
+     /// </summary>
+-    Task<bool> SaveRsvpAsync(RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, CancellationToken cancellationToken);
++    Task<RsvpResponse?> SaveRsvpAsync(
++        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, int? capacity, CancellationToken cancellationToken);
++
++    /// <summary>
++    /// Fait passer de « en attente » à « Je viens » les premiers de la liste, dans la limite des places libres
++    /// (<paramref name="capacity"/> moins les « Je viens »), et d'au plus <paramref name="max"/> personnes si ce nombre
++    /// est donné. Rend le nombre de personnes promues.
++    /// </summary>
++    Task<int> PromoteWaitingAsync(
++        Guid ownerId, Guid targetId, int capacity, int? max, CancellationToken cancellationToken);
+ 
+     /// <summary>
+     /// Retire les « peut-être » d'un match : leur réponse devient « retiré automatiquement ». Rend le nombre de joueurs
+diff --git a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+index a3ced01..bbeb027 100644
+--- a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+@@ -341,15 +341,39 @@ public sealed class PostgresInvitationStore : IInvitationStore
+                 : null;
+         });
+ 
+-    public Task<bool> SaveRsvpAsync(
+-        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, CancellationToken cancellationToken) =>
++    public Task<RsvpResponse?> SaveRsvpAsync(
++        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, int? capacity, CancellationToken cancellationToken) =>
+         WithConnectionAsync(async connection =>
+         {
++            await using var transaction = await connection.BeginTransactionAsync(
++                IsolationLevel.ReadCommitted, cancellationToken);
++            await LockMatchAsync(connection, transaction, record.OwnerId, record.TargetId, cancellationToken);
++
++            // Sous le verrou, la place se compte puis s'écrit : la dernière place ne va qu'à une personne. Les autres
++            // « Je viens » vont en liste d'attente, dans l'ordre d'arrivée.
++            var response = record.Response;
++            if (response == RsvpResponse.Yes && capacity is { } limit)
++            {
++                await using var count = PostgresSyncStore.Command(
++                    connection,
++                    transaction,
++                    "SELECT count(*) FROM alfariq.rsvp_responses WHERE owner_id = @owner AND target_id = @targetId " +
++                    "AND response = 'Yes' AND user_id <> @user",
++                    ("owner", record.OwnerId),
++                    ("targetId", record.TargetId),
++                    ("user", record.UserId));
++                var taken = Convert.ToInt32(await count.ExecuteScalarAsync(cancellationToken));
++                if (taken >= limit)
++                {
++                    response = RsvpResponse.Waiting;
++                }
++            }
++
+             // Une seule instruction : la réponse n'est écrite que si l'actuelle est l'une des permises. Deux appuis
+             // en même temps ne peuvent donc pas se croiser.
+             await using var command = PostgresSyncStore.Command(
+                 connection,
+-                null,
++                transaction,
+                 "INSERT INTO alfariq.rsvp_responses (owner_id, target_id, user_id, response, answered_at) " +
+                 "VALUES (@owner, @targetId, @user, @response, @answered) " +
+                 "ON CONFLICT (owner_id, target_id, user_id) DO UPDATE " +
+@@ -358,12 +382,57 @@ public sealed class PostgresInvitationStore : IInvitationStore
+                 ("owner", record.OwnerId),
+                 ("targetId", record.TargetId),
+                 ("user", record.UserId),
+-                ("response", record.Response.ToString()),
++                ("response", response.ToString()),
+                 ("answered", record.AnsweredAt),
+-                ("allowed", allowedPrevious.Select(response => response.ToString()).ToArray()));
+-            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
++                ("allowed", allowedPrevious.Select(item => item.ToString()).ToArray()));
++            var written = await command.ExecuteNonQueryAsync(cancellationToken) > 0;
++            await transaction.CommitAsync(cancellationToken);
++            return written ? response : (RsvpResponse?)null;
+         });
+ 
++    public Task<int> PromoteWaitingAsync(
++        Guid ownerId, Guid targetId, int capacity, int? max, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var transaction = await connection.BeginTransactionAsync(
++                IsolationLevel.ReadCommitted, cancellationToken);
++            await LockMatchAsync(connection, transaction, ownerId, targetId, cancellationToken);
++
++            // Les premiers arrivés d'abord ; à égalité, l'identifiant départage pour que l'ordre soit stable.
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                transaction,
++                "UPDATE alfariq.rsvp_responses SET response = 'Yes' WHERE owner_id = @owner AND target_id = @targetId " +
++                "AND user_id IN (SELECT user_id FROM alfariq.rsvp_responses " +
++                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Waiting' " +
++                "ORDER BY answered_at, user_id " +
++                "LIMIT LEAST(@max, GREATEST(0, @capacity - (SELECT count(*) FROM alfariq.rsvp_responses " +
++                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Yes'))))",
++                ("owner", ownerId),
++                ("targetId", targetId),
++                ("capacity", capacity),
++                ("max", max ?? int.MaxValue));
++            var promoted = await command.ExecuteNonQueryAsync(cancellationToken);
++            await transaction.CommitAsync(cancellationToken);
++            return promoted;
++        });
++
++    // Un verrou par match, tenu jusqu'à la fin de la transaction : compter les places et les écrire ne se croise pas.
++    private static async Task LockMatchAsync(
++        System.Data.Common.DbConnection connection,
++        System.Data.Common.DbTransaction transaction,
++        Guid ownerId,
++        Guid targetId,
++        CancellationToken cancellationToken)
++    {
++        await using var lockCommand = PostgresSyncStore.Command(
++            connection,
++            transaction,
++            "SELECT pg_advisory_xact_lock(hashtextextended(@key, 0))",
++            ("key", $"rsvp:{ownerId}:{targetId}"));
++        await lockCommand.ExecuteNonQueryAsync(cancellationToken);
++    }
++
+     public Task<int> RemoveMaybesAsync(
+         Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken) =>
+         WithConnectionAsync(async connection =>
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261221000000_WaitingList.Designer.cs b/src/AlFariq.Infrastructure/Migrations/20261221000000_WaitingList.Designer.cs
+new file mode 100644
+index 0000000..5b198b4
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261221000000_WaitingList.Designer.cs
+@@ -0,0 +1,28 @@
++// <auto-generated />
++using AlFariq.Infrastructure;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Infrastructure;
++using Microsoft.EntityFrameworkCore.Migrations;
++using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++[DbContext(typeof(AlFariqDbContext))]
++[Migration("20261221000000_WaitingList")]
++partial class WaitingList
++{
++    /// <inheritdoc />
++    protected override void BuildTargetModel(ModelBuilder modelBuilder)
++    {
++#pragma warning disable 612, 618
++        modelBuilder
++            .HasDefaultSchema("alfariq")
++            .HasAnnotation("ProductVersion", "10.0.0")
++            .HasAnnotation("Relational:MaxIdentifierLength", 63);
++
++        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
++#pragma warning restore 612, 618
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261221000000_WaitingList.cs b/src/AlFariq.Infrastructure/Migrations/20261221000000_WaitingList.cs
+new file mode 100644
+index 0000000..c23a89d
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261221000000_WaitingList.cs
+@@ -0,0 +1,32 @@
++using Microsoft.EntityFrameworkCore.Migrations;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++/// <summary>
++/// La liste d'attente d'un match (US-029) : la contrainte de la table des réponses accepte la réponse « Waiting ». Le
++/// rang n'est pas gardé : il se déduit de l'heure de réponse, ce qui évite de renuméroter quand quelqu'un se retire.
++/// </summary>
++public partial class WaitingList : Migration
++{
++    protected override void Up(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.Sql("ALTER TABLE alfariq.rsvp_responses DROP CONSTRAINT ck_rsvp_responses_response");
++        migrationBuilder.Sql("""
++            ALTER TABLE alfariq.rsvp_responses ADD CONSTRAINT ck_rsvp_responses_response
++                CHECK (response IN ('Yes', 'Maybe', 'No', 'Withdrawn', 'Removed', 'Waiting'))
++            """);
++    }
++
++    protected override void Down(MigrationBuilder migrationBuilder)
++    {
++        // Les personnes en attente redeviennent « retirées » : l'ancienne contrainte ne connaît pas l'attente.
++        migrationBuilder.Sql("UPDATE alfariq.rsvp_responses SET response = 'Removed' WHERE response = 'Waiting'");
++        migrationBuilder.Sql("ALTER TABLE alfariq.rsvp_responses DROP CONSTRAINT ck_rsvp_responses_response");
++        migrationBuilder.Sql("""
++            ALTER TABLE alfariq.rsvp_responses ADD CONSTRAINT ck_rsvp_responses_response
++                CHECK (response IN ('Yes', 'Maybe', 'No', 'Withdrawn', 'Removed'))
++            """);
++    }
++}
+diff --git a/src/AlFariq.UI/Components/InvitePanel.razor b/src/AlFariq.UI/Components/InvitePanel.razor
+index 72758e2..1cfe8f4 100644
+--- a/src/AlFariq.UI/Components/InvitePanel.razor
++++ b/src/AlFariq.UI/Components/InvitePanel.razor
+@@ -130,7 +130,7 @@
+                 @if (Target == InvitationTarget.Match)
+                 {
+                     @* US-027 : l'organisateur voit qui a répondu quoi, à chaque chargement. *@
+-                    <p class="hint">@L["Rsvp_Counts", Count(people, RsvpResponse.Yes), Count(people, RsvpResponse.Maybe), Count(people, RsvpResponse.No)]</p>
++                    <p class="hint">@L["Rsvp_Counts", Count(people, RsvpResponse.Yes), Count(people, RsvpResponse.Maybe), Count(people, RsvpResponse.No)]@(Count(people, RsvpResponse.Waiting) > 0 ? " · " + L["Rsvp_WaitingCount", Count(people, RsvpResponse.Waiting)].Value : "")</p>
+                 }
+                 <ul class="squad-names">
+                     @foreach (var member in people.Members)
+@@ -139,7 +139,7 @@
+                             <span dir="auto">@member.DisplayName</span>
+                             @if (Target == InvitationTarget.Match)
+                             {
+-                                <span class="badge">@L[member.Response is { } response ? $"Rsvp_Status_{response}" : "Rsvp_Status_None"]</span>
++                                <span class="badge">@L[member.Response is { } response ? $"Rsvp_Status_{response}" : "Rsvp_Status_None"]@(member.WaitingRank is { } rank ? " " + L["Rsvp_WaitingRankOf", rank].Value : "")</span>
+                             }
+                         </li>
+                     }
+@@ -149,7 +149,16 @@
+                     <div class="actions">
+                         <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                                 @onclick="RefreshAsync">@L["Rsvp_Refresh"]</button>
++                        @if (Count(people, RsvpResponse.Waiting) > 0)
++                        {
++                            <button type="button" class="button button--small" disabled="@_busy"
++                                    @onclick="PromoteAsync">@L["Rsvp_Promote"]</button>
++                        }
+                     </div>
++                    @if (_promoteNote is not null)
++                    {
++                        <p class="hint" role="status">@L[_promoteNote]</p>
++                    }
+                 }
+             }
+         }
+@@ -161,6 +170,7 @@
+ 
+     private readonly string _uid = Guid.NewGuid().ToString("N")[..6];
+     private CreatedInvitation? _created;
++    private string? _promoteNote;
+     private InvitationList? _list;
+     private int _places;
+     private int _days = InvitationRules.DefaultValidityDays;
+@@ -285,6 +295,30 @@
+     private static int Count(InvitationList people, RsvpResponse response) =>
+         people.Members.Count(member => member.Response == response);
+ 
++    private async Task PromoteAsync()
++    {
++        _busy = true;
++        _error = null;
++        _promoteNote = null;
++        try
++        {
++            var result = await Invitations.PromoteNextAsync(TargetId);
++            if (result.Succeeded)
++            {
++                _promoteNote = result.Value > 0 ? "Rsvp_Promoted" : "Rsvp_NoPromotion";
++                await LoadAsync();
++            }
++            else
++            {
++                _error = ProblemKey(result.Problem!.Value);
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
+     private async Task RefreshAsync()
+     {
+         _busy = true;
+diff --git a/src/AlFariq.UI/Components/MatchRsvpSettings.razor b/src/AlFariq.UI/Components/MatchRsvpSettings.razor
+index 9495f6b..4e009b4 100644
+--- a/src/AlFariq.UI/Components/MatchRsvpSettings.razor
++++ b/src/AlFariq.UI/Components/MatchRsvpSettings.razor
+@@ -27,6 +27,12 @@
+                 @L["RsvpSettings_Show"]
+             </label>
+         </div>
++        <div class="field">
++            <label>
++                <input type="checkbox" @bind="_autoPromote" />
++                @L["RsvpSettings_AutoPromote"]
++            </label>
++        </div>
+         <div class="actions">
+             <button type="submit" class="button button--small" disabled="@_busy">@L["RsvpSettings_Save"]</button>
+         </div>
+@@ -48,6 +54,7 @@
+     private int _hours;
+     private MaybeAction _action;
+     private bool _show;
++    private bool _autoPromote;
+     private bool _busy;
+     private bool _saved;
+     private string? _error;
+@@ -67,6 +74,7 @@
+         _hours = Match.MaybeHoursBefore;
+         _action = Match.MaybeAction;
+         _show = Match.ShowAnswers;
++        _autoPromote = Match.AutoPromote;
+     }
+ 
+     private async Task SaveAsync()
+@@ -76,7 +84,7 @@
+         _error = null;
+         try
+         {
+-            await Service.SetRsvpPolicyAsync(Match.Id, _hours, _action, _show);
++            await Service.SetRsvpPolicyAsync(Match.Id, _hours, _action, _show, _autoPromote);
+             _saved = true;
+             await OnChanged.InvokeAsync();
+         }
+diff --git a/src/AlFariq.UI/Pages/SharedMatchPage.razor b/src/AlFariq.UI/Pages/SharedMatchPage.razor
+index c2fae97..3a7757f 100644
+--- a/src/AlFariq.UI/Pages/SharedMatchPage.razor
++++ b/src/AlFariq.UI/Pages/SharedMatchPage.razor
+@@ -73,6 +73,11 @@
+                     <p>@L["Rsvp_NotAnswered"]</p>
+                 }
+ 
++                @if (rsvp.MyResponse == RsvpResponse.Waiting && rsvp.WaitingRank is { } waitingRank)
++                {
++                    <p class="field__warning" role="status">@L[match.AutoPromote ? "Rsvp_WaitingRank" : "Rsvp_WaitingManual", waitingRank]</p>
++                }
++
+                 @if (rsvp.MyResponse == RsvpResponse.Maybe && rsvp.MaybeDeadline is { } deadline)
+                 {
+                     <p class="field__warning" role="status">@L["Rsvp_MaybeDeadline", Date(deadline)]</p>
+@@ -111,7 +116,7 @@
+                     <p class="field__error" role="alert">@L[ProblemKey(respondError)]</p>
+                 }
+ 
+-                <p class="hint">@L["Rsvp_Counts", rsvp.Yes, rsvp.Maybe, rsvp.No]</p>
++                <p class="hint">@L["Rsvp_Counts", rsvp.Yes, rsvp.Maybe, rsvp.No]@(rsvp.Waiting > 0 ? " · " + L["Rsvp_WaitingCount", rsvp.Waiting].Value : "")</p>
+                 @if (rsvp.Answers is { Count: > 0 } entries)
+                 {
+                     <ul class="player-list">
+@@ -119,7 +124,7 @@
+                         {
+                             <li>
+                                 <span class="player-list__name" dir="auto">@entry.Name</span>
+-                                <span class="player-list__details"><span class="badge">@L[RsvpStatusKey(entry.Response)]</span></span>
++                                <span class="player-list__details"><span class="badge">@L[RsvpStatusKey(entry.Response)]@(entry.WaitingRank is { } entryRank ? " " + L["Rsvp_WaitingRankOf", entryRank].Value : "")</span></span>
+                             </li>
+                         }
+                     </ul>
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index 77c2450..f08de39 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -856,6 +856,15 @@
+   <data name="Rsvp_Status_No" xml:space="preserve"><value>لن يأتي</value></data>
+   <data name="Rsvp_Status_Withdrawn" xml:space="preserve"><value>انسحب</value></data>
+   <data name="Rsvp_Status_Removed" xml:space="preserve"><value>أُزيل تلقائيًا</value></data>
++  <data name="Rsvp_Status_Waiting" xml:space="preserve"><value>في قائمة الانتظار</value></data>
++  <data name="Rsvp_WaitingRank" xml:space="preserve"><value>المباراة مكتملة: ترتيبك {0} في قائمة الانتظار. إذا شغر مكان فهو لك.</value></data>
++  <data name="Rsvp_WaitingManual" xml:space="preserve"><value>المباراة مكتملة: ترتيبك {0} في قائمة الانتظار. سيُدخلك المنظّم إذا شغر مكان.</value></data>
++  <data name="Rsvp_WaitingCount" xml:space="preserve"><value>{0} في قائمة الانتظار</value></data>
++  <data name="Rsvp_Promote" xml:space="preserve"><value>إدخال أول شخص في قائمة الانتظار</value></data>
++  <data name="Rsvp_Promoted" xml:space="preserve"><value>أصبح لأول شخص في قائمة الانتظار مكان.</value></data>
++  <data name="Rsvp_NoPromotion" xml:space="preserve"><value>لا أحد لإدخاله: لا قائمة انتظار أو لا مكان شاغر.</value></data>
++  <data name="Rsvp_WaitingRankOf" xml:space="preserve"><value>رقم {0}</value></data>
++  <data name="RsvpSettings_AutoPromote" xml:space="preserve"><value>عند شغور مكان، يأخذه أول شخص في قائمة الانتظار تلقائيًا</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index f9f0bd7..e5cc4d8 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -856,6 +856,15 @@
+   <data name="Rsvp_Status_No" xml:space="preserve"><value>Not coming</value></data>
+   <data name="Rsvp_Status_Withdrawn" xml:space="preserve"><value>Withdrawn</value></data>
+   <data name="Rsvp_Status_Removed" xml:space="preserve"><value>Removed automatically</value></data>
++  <data name="Rsvp_Status_Waiting" xml:space="preserve"><value>On the waiting list</value></data>
++  <data name="Rsvp_WaitingRank" xml:space="preserve"><value>The match is full: you are number {0} on the waiting list. If a place opens up, it is yours.</value></data>
++  <data name="Rsvp_WaitingManual" xml:space="preserve"><value>The match is full: you are number {0} on the waiting list. The organiser will let you in if a place opens up.</value></data>
++  <data name="Rsvp_WaitingCount" xml:space="preserve"><value>{0} on the waiting list</value></data>
++  <data name="Rsvp_Promote" xml:space="preserve"><value>Let in the first person on the waiting list</value></data>
++  <data name="Rsvp_Promoted" xml:space="preserve"><value>The first person on the waiting list now has a place.</value></data>
++  <data name="Rsvp_NoPromotion" xml:space="preserve"><value>Nobody to let in: no waiting list, or no free place.</value></data>
++  <data name="Rsvp_WaitingRankOf" xml:space="preserve"><value>No. {0}</value></data>
++  <data name="RsvpSettings_AutoPromote" xml:space="preserve"><value>When a place opens up, the first person on the waiting list takes it automatically</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index be3acb8..b8554fa 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -876,6 +876,15 @@
+   <data name="Rsvp_Status_No" xml:space="preserve"><value>Ne vient pas</value></data>
+   <data name="Rsvp_Status_Withdrawn" xml:space="preserve"><value>Retiré</value></data>
+   <data name="Rsvp_Status_Removed" xml:space="preserve"><value>Retiré automatiquement</value></data>
++  <data name="Rsvp_Status_Waiting" xml:space="preserve"><value>En liste d'attente</value></data>
++  <data name="Rsvp_WaitingRank" xml:space="preserve"><value>Le match est complet : tu es n° {0} sur la liste d'attente. Si une place se libère, tu la prends.</value></data>
++  <data name="Rsvp_WaitingManual" xml:space="preserve"><value>Le match est complet : tu es n° {0} sur la liste d'attente. L'organisateur te fera entrer si une place se libère.</value></data>
++  <data name="Rsvp_WaitingCount" xml:space="preserve"><value>{0} en liste d'attente</value></data>
++  <data name="Rsvp_Promote" xml:space="preserve"><value>Faire entrer le premier de la liste d'attente</value></data>
++  <data name="Rsvp_Promoted" xml:space="preserve"><value>Le premier de la liste d'attente a une place.</value></data>
++  <data name="Rsvp_NoPromotion" xml:space="preserve"><value>Personne à faire entrer : pas de liste d'attente ou pas de place libre.</value></data>
++  <data name="Rsvp_WaitingRankOf" xml:space="preserve"><value>n° {0}</value></data>
++  <data name="RsvpSettings_AutoPromote" xml:space="preserve"><value>Quand une place se libère, le premier de la liste d'attente la prend tout seul</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>
+diff --git a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+index f314c3f..b0302a2 100644
+--- a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
++++ b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+@@ -218,26 +218,61 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+         }
+     }
+ 
+-    public Task<bool> SaveRsvpAsync(
+-        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, CancellationToken cancellationToken)
++    public Task<RsvpResponse?> SaveRsvpAsync(
++        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, int? capacity, CancellationToken cancellationToken)
+     {
+         lock (_gate)
+         {
+             var index = _rsvps.FindIndex(rsvp => rsvp.OwnerId == record.OwnerId
+                 && rsvp.TargetId == record.TargetId && rsvp.UserId == record.UserId);
++            if (index >= 0 && !allowedPrevious.Contains(_rsvps[index].Response))
++            {
++                return Task.FromResult<RsvpResponse?>(null);
++            }
++
++            var response = record.Response;
++            if (response == RsvpResponse.Yes && capacity is { } limit
++                && _rsvps.Count(rsvp => rsvp.OwnerId == record.OwnerId && rsvp.TargetId == record.TargetId
++                    && rsvp.UserId != record.UserId && rsvp.Response == RsvpResponse.Yes) >= limit)
++            {
++                response = RsvpResponse.Waiting;
++            }
++
++            var saved = record with { Response = response };
+             if (index < 0)
+             {
+-                _rsvps.Add(record);
+-                return Task.FromResult(true);
++                _rsvps.Add(saved);
++            }
++            else
++            {
++                _rsvps[index] = saved;
+             }
+ 
+-            if (!allowedPrevious.Contains(_rsvps[index].Response))
++            return Task.FromResult<RsvpResponse?>(response);
++        }
++    }
++
++    public Task<int> PromoteWaitingAsync(
++        Guid ownerId, Guid targetId, int capacity, int? max, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            var free = Math.Max(0, capacity - _rsvps.Count(rsvp => rsvp.OwnerId == ownerId
++                && rsvp.TargetId == targetId && rsvp.Response == RsvpResponse.Yes));
++            var first = _rsvps
++                .Where(rsvp => rsvp.OwnerId == ownerId && rsvp.TargetId == targetId && rsvp.Response == RsvpResponse.Waiting)
++                .OrderBy(rsvp => rsvp.AnsweredAt)
++                .ThenBy(rsvp => rsvp.UserId)
++                .Take(Math.Min(free, max ?? int.MaxValue))
++                .Select(rsvp => rsvp.UserId)
++                .ToList();
++            foreach (var userId in first)
+             {
+-                return Task.FromResult(false);
++                var index = _rsvps.FindIndex(rsvp => rsvp.OwnerId == ownerId && rsvp.TargetId == targetId && rsvp.UserId == userId);
++                _rsvps[index] = _rsvps[index] with { Response = RsvpResponse.Yes };
+             }
+ 
+-            _rsvps[index] = record;
+-            return Task.FromResult(true);
++            return Task.FromResult(first.Count);
+         }
+     }
+ 
+diff --git a/tests/AlFariq.Api.Tests/WaitingListTests.cs b/tests/AlFariq.Api.Tests/WaitingListTests.cs
+new file mode 100644
+index 0000000..4e97f11
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/WaitingListTests.cs
+@@ -0,0 +1,234 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>US-029 : liste d'attente quand le match est complet, rang et promotion.</summary>
++public class WaitingListTests
++{
++    private const string LinkBase = "https://api.example.test";
++
++    private static readonly DateTimeOffset Start = new(2026, 12, 20, 10, 0, 0, TimeSpan.Zero);
++    private static readonly DateTimeOffset Kickoff = new(2026, 12, 24, 20, 0, 0, TimeSpan.Zero);
++
++    private readonly InMemoryInvitationStore _store = new();
++    private readonly MovingClock _clock = new(Start);
++    private readonly InvitationService _service;
++    private readonly Guid _organizer = Guid.NewGuid();
++    private readonly Guid _matchId = Guid.NewGuid();
++
++    public WaitingListTests() => _service = new InvitationService(_store, _clock);
++
++    // Une seule équipe de 2 : l'organisateur a inscrit Karim, il reste donc une place pour les invités.
++    private static MatchSnapshot OneFreePlace(bool autoPromote = true) => new(
++        Kickoff, 60, SportCatalog.FootballCode, 2, true, "Stade", MatchStatus.Planned, ["Karim"],
++        24, MaybeAction.Remind, true, autoPromote);
++
++    private Task PublishAsync(MatchSnapshot match) =>
++        _service.PublishMatchAsync(_organizer, _matchId, match, CancellationToken.None);
++
++    private async Task<(Guid User, Guid Invitation)> JoinAsync(string name)
++    {
++        var created = await _service.CreateAsync(
++            _organizer,
++            new CreateInvitationRequest(InvitationTarget.Match, _matchId, "Match", Kickoff, null, 20, 7),
++            LinkBase,
++            CancellationToken.None);
++        var token = created.Link[(created.Link.LastIndexOf('/') + 1)..];
++        var user = Guid.NewGuid();
++        var accepted = await _service.AcceptAsync(user, new AcceptInvitationRequest(token, name), CancellationToken.None);
++        return (user, accepted.Joined.InvitationId);
++    }
++
++    private async Task<MatchRsvp> RespondAsync(Guid user, Guid invitation, RsvpAnswer answer)
++    {
++        var rsvp = await _service.RespondAsync(user, invitation, new RespondRequest(answer), CancellationToken.None);
++        _clock.Advance(TimeSpan.FromMinutes(1));
++        return rsvp;
++    }
++
++    [Fact]
++    public async Task A_yes_beyond_the_free_places_goes_on_the_waiting_list_with_a_rank()
++    {
++        // Arrange
++        await PublishAsync(OneFreePlace());
++        var first = await JoinAsync("Sami");
++        var second = await JoinAsync("Nour");
++        var third = await JoinAsync("Yacine");
++
++        // Act
++        var firstRsvp = await RespondAsync(first.User, first.Invitation, RsvpAnswer.Yes);
++        var secondRsvp = await RespondAsync(second.User, second.Invitation, RsvpAnswer.Yes);
++        var thirdRsvp = await RespondAsync(third.User, third.Invitation, RsvpAnswer.Yes);
++
++        // Assert
++        firstRsvp.MyResponse.Should().Be(RsvpResponse.Yes);
++        firstRsvp.WaitingRank.Should().BeNull();
++        secondRsvp.MyResponse.Should().Be(RsvpResponse.Waiting);
++        secondRsvp.WaitingRank.Should().Be(1);
++        thirdRsvp.MyResponse.Should().Be(RsvpResponse.Waiting);
++        thirdRsvp.WaitingRank.Should().Be(2);
++        thirdRsvp.Yes.Should().Be(1);
++        thirdRsvp.Waiting.Should().Be(2);
++    }
++
++    [Fact]
++    public async Task When_a_place_is_freed_the_first_in_line_takes_it_automatically()
++    {
++        // Arrange
++        await PublishAsync(OneFreePlace());
++        var first = await JoinAsync("Sami");
++        var second = await JoinAsync("Nour");
++        var third = await JoinAsync("Yacine");
++        await RespondAsync(first.User, first.Invitation, RsvpAnswer.Yes);
++        await RespondAsync(second.User, second.Invitation, RsvpAnswer.Yes);
++        await RespondAsync(third.User, third.Invitation, RsvpAnswer.Yes);
++
++        // Act
++        await RespondAsync(first.User, first.Invitation, RsvpAnswer.Withdraw);
++        var secondSees = await _service.SharedMatchAsync(second.User, second.Invitation, CancellationToken.None);
++        var thirdSees = await _service.SharedMatchAsync(third.User, third.Invitation, CancellationToken.None);
++
++        // Assert
++        secondSees.Rsvp!.MyResponse.Should().Be(RsvpResponse.Yes);
++        thirdSees.Rsvp!.MyResponse.Should().Be(RsvpResponse.Waiting);
++        thirdSees.Rsvp.WaitingRank.Should().Be(1);
++    }
++
++    [Fact]
++    public async Task Without_automatic_promotion_the_place_stays_free_until_the_organizer_lets_someone_in()
++    {
++        // Arrange
++        await PublishAsync(OneFreePlace(autoPromote: false));
++        var first = await JoinAsync("Sami");
++        var second = await JoinAsync("Nour");
++        await RespondAsync(first.User, first.Invitation, RsvpAnswer.Yes);
++        await RespondAsync(second.User, second.Invitation, RsvpAnswer.Yes);
++        await RespondAsync(first.User, first.Invitation, RsvpAnswer.Withdraw);
++
++        // Act
++        var before = await _service.SharedMatchAsync(second.User, second.Invitation, CancellationToken.None);
++        var promoted = await _service.PromoteNextAsync(_organizer, _matchId, CancellationToken.None);
++        var after = await _service.SharedMatchAsync(second.User, second.Invitation, CancellationToken.None);
++
++        // Assert
++        before.Rsvp!.MyResponse.Should().Be(RsvpResponse.Waiting);
++        promoted.Should().Be(1);
++        after.Rsvp!.MyResponse.Should().Be(RsvpResponse.Yes);
++    }
++
++    [Fact]
++    public async Task Manual_promotion_does_nothing_when_the_match_is_still_full()
++    {
++        // Arrange
++        await PublishAsync(OneFreePlace(autoPromote: false));
++        var first = await JoinAsync("Sami");
++        var second = await JoinAsync("Nour");
++        await RespondAsync(first.User, first.Invitation, RsvpAnswer.Yes);
++        await RespondAsync(second.User, second.Invitation, RsvpAnswer.Yes);
++
++        // Act
++        var promoted = await _service.PromoteNextAsync(_organizer, _matchId, CancellationToken.None);
++
++        // Assert
++        promoted.Should().Be(0);
++    }
++
++    [Fact]
++    public async Task Promotion_of_an_unpublished_match_is_refused()
++    {
++        // Arrange
++
++        // Act
++        var promote = () => _service.PromoteNextAsync(_organizer, Guid.NewGuid(), CancellationToken.None);
++
++        // Assert
++        (await promote.Should().ThrowAsync<InvitationRequestException>()).Which.Code.Should().Be("not_published");
++    }
++
++    [Fact]
++    public async Task More_places_published_later_let_the_waiting_in()
++    {
++        // Arrange
++        await PublishAsync(OneFreePlace());
++        var first = await JoinAsync("Sami");
++        var second = await JoinAsync("Nour");
++        await RespondAsync(first.User, first.Invitation, RsvpAnswer.Yes);
++        await RespondAsync(second.User, second.Invitation, RsvpAnswer.Yes);
++
++        // Act
++        await PublishAsync(OneFreePlace() with { Players = [] });
++        var seen = await _service.SharedMatchAsync(second.User, second.Invitation, CancellationToken.None);
++
++        // Assert
++        seen.Rsvp!.MyResponse.Should().Be(RsvpResponse.Yes);
++    }
++
++    [Fact]
++    public async Task Someone_waiting_can_withdraw_and_the_next_moves_up()
++    {
++        // Arrange
++        await PublishAsync(OneFreePlace());
++        var first = await JoinAsync("Sami");
++        var second = await JoinAsync("Nour");
++        var third = await JoinAsync("Yacine");
++        await RespondAsync(first.User, first.Invitation, RsvpAnswer.Yes);
++        await RespondAsync(second.User, second.Invitation, RsvpAnswer.Yes);
++        await RespondAsync(third.User, third.Invitation, RsvpAnswer.Yes);
++
++        // Act
++        var withdrawn = await RespondAsync(second.User, second.Invitation, RsvpAnswer.Withdraw);
++        var thirdSees = await _service.SharedMatchAsync(third.User, third.Invitation, CancellationToken.None);
++
++        // Assert
++        withdrawn.MyResponse.Should().Be(RsvpResponse.Withdrawn);
++        thirdSees.Rsvp!.WaitingRank.Should().Be(1);
++    }
++
++    [Fact]
++    public async Task A_confirmed_maybe_goes_on_the_waiting_list_when_the_match_filled_up()
++    {
++        // Arrange
++        await PublishAsync(OneFreePlace());
++        var first = await JoinAsync("Sami");
++        var second = await JoinAsync("Nour");
++        await RespondAsync(second.User, second.Invitation, RsvpAnswer.Maybe);
++        await RespondAsync(first.User, first.Invitation, RsvpAnswer.Yes);
++
++        // Act
++        var rsvp = await RespondAsync(second.User, second.Invitation, RsvpAnswer.Yes);
++
++        // Assert
++        rsvp.MyResponse.Should().Be(RsvpResponse.Waiting);
++        rsvp.WaitingRank.Should().Be(1);
++    }
++
++    [Fact]
++    public async Task The_organizer_sees_the_rank_of_each_waiting_guest()
++    {
++        // Arrange
++        await PublishAsync(OneFreePlace());
++        var first = await JoinAsync("Sami");
++        var second = await JoinAsync("Nour");
++        await RespondAsync(first.User, first.Invitation, RsvpAnswer.Yes);
++        await RespondAsync(second.User, second.Invitation, RsvpAnswer.Yes);
++
++        // Act
++        var list = await _service.ListAsync(_organizer, InvitationTarget.Match, _matchId, CancellationToken.None);
++
++        // Assert
++        list.Members.Single(member => member.DisplayName == "Nour").Response.Should().Be(RsvpResponse.Waiting);
++        list.Members.Single(member => member.DisplayName == "Nour").WaitingRank.Should().Be(1);
++        list.Members.Single(member => member.DisplayName == "Sami").WaitingRank.Should().BeNull();
++    }
++
++    private sealed class MovingClock : TimeProvider
++    {
++        private DateTimeOffset _now;
++
++        public MovingClock(DateTimeOffset now) => _now = now;
++
++        public void Advance(TimeSpan by) => _now += by;
++
++        public override DateTimeOffset GetUtcNow() => _now;
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/MatchRsvpPolicyTests.cs b/tests/AlFariq.Client.Core.Tests/MatchRsvpPolicyTests.cs
+index 8fbb4fe..3fee92b 100644
+--- a/tests/AlFariq.Client.Core.Tests/MatchRsvpPolicyTests.cs
++++ b/tests/AlFariq.Client.Core.Tests/MatchRsvpPolicyTests.cs
+@@ -80,4 +80,22 @@ public sealed class MatchRsvpPolicyTests : IDisposable
+         snapshot.ShowAnswers.Should().BeTrue();
+         SharedMatchRules.Validate(snapshot).Should().BeNull();
+     }
++
++    [Fact]
++    public async Task Promotion_of_the_waiting_list_is_automatic_by_default_and_the_organizer_can_turn_it_off()
++    {
++        // Arrange
++        var created = await Matches.CreateAsync(new MatchInput(Day, Evening, 5));
++        var byDefault = (await Matches.FindAsync(created.Id))!.AutoPromote;
++
++        // Act
++        await Matches.SetRsvpPolicyAsync(created.Id, 24, MaybeAction.Remind, false, autoPromote: false);
++        var lineup = await _app.GetRequiredService<LineupService>().GetAsync(created.Id);
++        var snapshot = TeamSnapshotBuilder.Build(lineup!);
++
++        // Assert
++        byDefault.Should().BeTrue();
++        (await Matches.FindAsync(created.Id))!.AutoPromote.Should().BeFalse();
++        snapshot.AutoPromote.Should().BeFalse();
++    }
+ }
+diff --git a/tests/AlFariq.Domain.Tests/RsvpRulesTests.cs b/tests/AlFariq.Domain.Tests/RsvpRulesTests.cs
+index 97a7dd6..68d4d2f 100644
+--- a/tests/AlFariq.Domain.Tests/RsvpRulesTests.cs
++++ b/tests/AlFariq.Domain.Tests/RsvpRulesTests.cs
+@@ -15,6 +15,7 @@ public class RsvpRulesTests
+     [InlineData(RsvpResponse.Maybe, RsvpAnswer.Yes, RsvpResponse.Yes)]
+     [InlineData(RsvpResponse.Maybe, RsvpAnswer.Withdraw, RsvpResponse.Withdrawn)]
+     [InlineData(RsvpResponse.Yes, RsvpAnswer.Withdraw, RsvpResponse.Withdrawn)]
++    [InlineData(RsvpResponse.Waiting, RsvpAnswer.Withdraw, RsvpResponse.Withdrawn)]
+     public void A_permitted_change_gives_the_new_response(RsvpResponse? current, RsvpAnswer answer, RsvpResponse expected)
+     {
+         // Arrange
+@@ -137,4 +138,53 @@ public class RsvpRulesTests
+         // Assert
+         left.Should().Be(5);
+     }
++
++    [Fact]
++    public void The_capacity_for_guests_is_what_the_organizer_has_not_filled()
++    {
++        // Arrange
++        var match = Match() with { Players = ["Karim", "Sami"] };
++
++        // Act
++        var capacity = RsvpRules.Capacity(match);
++
++        // Assert
++        capacity.Should().Be(8);
++    }
++
++    [Fact]
++    public void Waiting_ranks_follow_the_order_of_arrival_and_ignore_other_answers()
++    {
++        // Arrange
++        var early = Guid.NewGuid();
++        var late = Guid.NewGuid();
++        var other = Guid.NewGuid();
++        var records = new[]
++        {
++            (late, RsvpResponse.Waiting, Kickoff.AddHours(-2)),
++            (other, RsvpResponse.Yes, Kickoff.AddHours(-5)),
++            (early, RsvpResponse.Waiting, Kickoff.AddHours(-3)),
++        };
++
++        // Act
++        var ranks = RsvpRules.WaitingRanks(records);
++
++        // Assert
++        ranks.Should().HaveCount(2);
++        ranks[early].Should().Be(1);
++        ranks[late].Should().Be(2);
++    }
++
++    [Fact]
++    public void A_waiting_guest_can_not_be_removed_by_the_maybe_rule_and_can_not_answer_again()
++    {
++        // Arrange
++
++        // Act
++        var again = RsvpRules.Next(RsvpResponse.Waiting, RsvpAnswer.Yes);
++
++        // Assert
++        again.Should().BeNull();
++        RsvpRules.IsFinal(RsvpResponse.Waiting).Should().BeFalse();
++    }
+ }

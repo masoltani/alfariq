@@ -218,26 +218,61 @@ public sealed class InMemoryInvitationStore : IInvitationStore
         }
     }
 
-    public Task<bool> SaveRsvpAsync(
-        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, CancellationToken cancellationToken)
+    public Task<RsvpResponse?> SaveRsvpAsync(
+        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, int? capacity, CancellationToken cancellationToken)
     {
         lock (_gate)
         {
             var index = _rsvps.FindIndex(rsvp => rsvp.OwnerId == record.OwnerId
                 && rsvp.TargetId == record.TargetId && rsvp.UserId == record.UserId);
+            if (index >= 0 && !allowedPrevious.Contains(_rsvps[index].Response))
+            {
+                return Task.FromResult<RsvpResponse?>(null);
+            }
+
+            var response = record.Response;
+            if (response == RsvpResponse.Yes && capacity is { } limit
+                && _rsvps.Count(rsvp => rsvp.OwnerId == record.OwnerId && rsvp.TargetId == record.TargetId
+                    && rsvp.UserId != record.UserId && rsvp.Response == RsvpResponse.Yes) >= limit)
+            {
+                response = RsvpResponse.Waiting;
+            }
+
+            var saved = record with { Response = response };
             if (index < 0)
             {
-                _rsvps.Add(record);
-                return Task.FromResult(true);
+                _rsvps.Add(saved);
             }
-
-            if (!allowedPrevious.Contains(_rsvps[index].Response))
+            else
             {
-                return Task.FromResult(false);
+                _rsvps[index] = saved;
             }
 
-            _rsvps[index] = record;
-            return Task.FromResult(true);
+            return Task.FromResult<RsvpResponse?>(response);
+        }
+    }
+
+    public Task<int> PromoteWaitingAsync(
+        Guid ownerId, Guid targetId, int capacity, int? max, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var free = Math.Max(0, capacity - _rsvps.Count(rsvp => rsvp.OwnerId == ownerId
+                && rsvp.TargetId == targetId && rsvp.Response == RsvpResponse.Yes));
+            var first = _rsvps
+                .Where(rsvp => rsvp.OwnerId == ownerId && rsvp.TargetId == targetId && rsvp.Response == RsvpResponse.Waiting)
+                .OrderBy(rsvp => rsvp.AnsweredAt)
+                .ThenBy(rsvp => rsvp.UserId)
+                .Take(Math.Min(free, max ?? int.MaxValue))
+                .Select(rsvp => rsvp.UserId)
+                .ToList();
+            foreach (var userId in first)
+            {
+                var index = _rsvps.FindIndex(rsvp => rsvp.OwnerId == ownerId && rsvp.TargetId == targetId && rsvp.UserId == userId);
+                _rsvps[index] = _rsvps[index] with { Response = RsvpResponse.Yes };
+            }
+
+            return Task.FromResult(first.Count);
         }
     }
 

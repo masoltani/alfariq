@@ -80,4 +80,22 @@ public sealed class MatchRsvpPolicyTests : IDisposable
         snapshot.ShowAnswers.Should().BeTrue();
         SharedMatchRules.Validate(snapshot).Should().BeNull();
     }
+
+    [Fact]
+    public async Task Promotion_of_the_waiting_list_is_automatic_by_default_and_the_organizer_can_turn_it_off()
+    {
+        // Arrange
+        var created = await Matches.CreateAsync(new MatchInput(Day, Evening, 5));
+        var byDefault = (await Matches.FindAsync(created.Id))!.AutoPromote;
+
+        // Act
+        await Matches.SetRsvpPolicyAsync(created.Id, 24, MaybeAction.Remind, false, autoPromote: false);
+        var lineup = await _app.GetRequiredService<LineupService>().GetAsync(created.Id);
+        var snapshot = TeamSnapshotBuilder.Build(lineup!);
+
+        // Assert
+        byDefault.Should().BeTrue();
+        (await Matches.FindAsync(created.Id))!.AutoPromote.Should().BeFalse();
+        snapshot.AutoPromote.Should().BeFalse();
+    }
 }
