@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.38.0",
+      "date": "2026-12-20",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "L'organisateur peut relier une personne entrée par une invitation à un joueur de son répertoire, et défaire la liaison. Le joueur garde son historique ; un joueur ou un compte déjà relié est refusé. Un invité relié à un joueur déjà inscrit ne prend plus une seconde place.",
+            "en": "The organizer can link someone who joined through an invitation to a player in their directory, and undo the link. The player keeps their history; a player or account that is already linked is refused. A guest linked to an already registered player no longer takes a second place.",
+            "ar": "يمكن للمنظّم ربط شخص دخل عبر دعوة بلاعب في دليله، وفكّ هذا الربط. يحتفظ اللاعب بسجلّه، ويُرفض لاعب أو حساب مرتبط بالفعل. ولا يأخذ المدعو المرتبط بلاعب مسجَّل مكانًا ثانيًا."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.37.0",
       "date": "2026-12-20",
       "changes": [

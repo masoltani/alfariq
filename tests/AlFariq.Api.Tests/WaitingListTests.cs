@@ -221,6 +221,39 @@ public class WaitingListTests
         list.Members.Single(member => member.DisplayName == "Sami").WaitingRank.Should().BeNull();
     }
 
+    [Fact]
+    public async Task A_guest_linked_to_a_registered_player_does_not_take_a_second_place()
+    {
+        // Arrange
+        var linked = await JoinAsync("Karim");
+        var other = await JoinAsync("Nour");
+        await PublishAsync(OneFreePlace() with { LinkedAccounts = [linked.User] });
+
+        // Act
+        var linkedRsvp = await RespondAsync(linked.User, linked.Invitation, RsvpAnswer.Yes);
+        var otherRsvp = await RespondAsync(other.User, other.Invitation, RsvpAnswer.Yes);
+
+        // Assert
+        linkedRsvp.MyResponse.Should().Be(RsvpResponse.Yes);
+        linkedRsvp.Yes.Should().Be(0);
+        otherRsvp.MyResponse.Should().Be(RsvpResponse.Yes);
+        otherRsvp.Yes.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task The_organizer_sees_the_account_of_each_member_to_link_it_to_a_player()
+    {
+        // Arrange
+        await PublishAsync(OneFreePlace());
+        var guest = await JoinAsync("Sami");
+
+        // Act
+        var list = await _service.ListAsync(_organizer, InvitationTarget.Match, _matchId, CancellationToken.None);
+
+        // Assert
+        list.Members.Single().AccountId.Should().Be(guest.User);
+    }
+
     private sealed class MovingClock : TimeProvider
     {
         private DateTimeOffset _now;

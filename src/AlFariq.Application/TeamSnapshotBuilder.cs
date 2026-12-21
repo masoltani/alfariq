@@ -70,7 +70,13 @@ public static class TeamSnapshotBuilder
             match.MaybeHoursBefore,
             match.MaybeAction,
             match.ShowAnswers,
-            match.AutoPromote);
+            match.AutoPromote,
+            lineup.TeamA.Players.Concat(lineup.TeamB.Players).Concat(lineup.Unassigned)
+                .Where(player => player.AccountId is not null)
+                .Select(player => player.AccountId!.Value)
+                .Distinct()
+                .Take(SharedMatchRules.MaxPlayers)
+                .ToList());
     }
 
     private static string Shorten(string text, int max)

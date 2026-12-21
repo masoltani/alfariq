@@ -219,7 +219,11 @@ public sealed class InMemoryInvitationStore : IInvitationStore
     }
 
     public Task<RsvpResponse?> SaveRsvpAsync(
-        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, int? capacity, CancellationToken cancellationToken)
+        RsvpRecord record,
+        IReadOnlyCollection<RsvpResponse> allowedPrevious,
+        int? capacity,
+        IReadOnlyCollection<Guid> excluded,
+        CancellationToken cancellationToken)
     {
         lock (_gate)
         {
@@ -233,7 +237,7 @@ public sealed class InMemoryInvitationStore : IInvitationStore
             var response = record.Response;
             if (response == RsvpResponse.Yes && capacity is { } limit
                 && _rsvps.Count(rsvp => rsvp.OwnerId == record.OwnerId && rsvp.TargetId == record.TargetId
-                    && rsvp.UserId != record.UserId && rsvp.Response == RsvpResponse.Yes) >= limit)
+                    && rsvp.UserId != record.UserId && !excluded.Contains(rsvp.UserId) && rsvp.Response == RsvpResponse.Yes) >= limit)
             {
                 response = RsvpResponse.Waiting;
             }
@@ -253,17 +257,20 @@ public sealed class InMemoryInvitationStore : IInvitationStore
     }
 
     public Task<int> PromoteWaitingAsync(
-        Guid ownerId, Guid targetId, int capacity, int? max, CancellationToken cancellationToken)
+        Guid ownerId, Guid targetId, int capacity, int? max, IReadOnlyCollection<Guid> excluded, CancellationToken cancellationToken)
     {
         lock (_gate)
         {
             var free = Math.Max(0, capacity - _rsvps.Count(rsvp => rsvp.OwnerId == ownerId
-                && rsvp.TargetId == targetId && rsvp.Response == RsvpResponse.Yes));
-            var first = _rsvps
+                && rsvp.TargetId == targetId && rsvp.Response == RsvpResponse.Yes && !excluded.Contains(rsvp.UserId)));
+            var waiting = _rsvps
                 .Where(rsvp => rsvp.OwnerId == ownerId && rsvp.TargetId == targetId && rsvp.Response == RsvpResponse.Waiting)
-                .OrderBy(rsvp => rsvp.AnsweredAt)
-                .ThenBy(rsvp => rsvp.UserId)
-                .Take(Math.Min(free, max ?? int.MaxValue))
+                .ToList();
+            var first = waiting.Where(rsvp => excluded.Contains(rsvp.UserId))
+                .Concat(waiting.Where(rsvp => !excluded.Contains(rsvp.UserId))
+                    .OrderBy(rsvp => rsvp.AnsweredAt)
+                    .ThenBy(rsvp => rsvp.UserId)
+                    .Take(Math.Min(free, max ?? int.MaxValue)))
                 .Select(rsvp => rsvp.UserId)
                 .ToList();
             foreach (var userId in first)

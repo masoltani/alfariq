@@ -342,7 +342,11 @@ public sealed class PostgresInvitationStore : IInvitationStore
         });
 
     public Task<RsvpResponse?> SaveRsvpAsync(
-        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, int? capacity, CancellationToken cancellationToken) =>
+        RsvpRecord record,
+        IReadOnlyCollection<RsvpResponse> allowedPrevious,
+        int? capacity,
+        IReadOnlyCollection<Guid> excluded,
+        CancellationToken cancellationToken) =>
         WithConnectionAsync(async connection =>
         {
             await using var transaction = await connection.BeginTransactionAsync(
@@ -358,10 +362,11 @@ public sealed class PostgresInvitationStore : IInvitationStore
                     connection,
                     transaction,
                     "SELECT count(*) FROM alfariq.rsvp_responses WHERE owner_id = @owner AND target_id = @targetId " +
-                    "AND response = 'Yes' AND user_id <> @user",
+                    "AND response = 'Yes' AND user_id <> @user AND user_id <> ALL(@excluded)",
                     ("owner", record.OwnerId),
                     ("targetId", record.TargetId),
-                    ("user", record.UserId));
+                    ("user", record.UserId),
+                    ("excluded", excluded.ToArray()));
                 var taken = Convert.ToInt32(await count.ExecuteScalarAsync(cancellationToken));
                 if (taken >= limit)
                 {
@@ -391,7 +396,7 @@ public sealed class PostgresInvitationStore : IInvitationStore
         });
 
     public Task<int> PromoteWaitingAsync(
-        Guid ownerId, Guid targetId, int capacity, int? max, CancellationToken cancellationToken) =>
+        Guid ownerId, Guid targetId, int capacity, int? max, IReadOnlyCollection<Guid> excluded, CancellationToken cancellationToken) =>
         WithConnectionAsync(async connection =>
         {
             await using var transaction = await connection.BeginTransactionAsync(
@@ -403,15 +408,17 @@ public sealed class PostgresInvitationStore : IInvitationStore
                 connection,
                 transaction,
                 "UPDATE alfariq.rsvp_responses SET response = 'Yes' WHERE owner_id = @owner AND target_id = @targetId " +
-                "AND user_id IN (SELECT user_id FROM alfariq.rsvp_responses " +
-                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Waiting' " +
+                "AND response = 'Waiting' AND (user_id = ANY(@excluded) OR user_id IN (" +
+                "SELECT user_id FROM alfariq.rsvp_responses " +
+                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Waiting' AND user_id <> ALL(@excluded) " +
                 "ORDER BY answered_at, user_id " +
                 "LIMIT LEAST(@max, GREATEST(0, @capacity - (SELECT count(*) FROM alfariq.rsvp_responses " +
-                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Yes'))))",
+                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Yes' AND user_id <> ALL(@excluded))))))",
                 ("owner", ownerId),
                 ("targetId", targetId),
                 ("capacity", capacity),
-                ("max", max ?? int.MaxValue));
+                ("max", max ?? int.MaxValue),
+                ("excluded", excluded.ToArray()));
             var promoted = await command.ExecuteNonQueryAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return promoted;

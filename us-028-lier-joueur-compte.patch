@@ -1,0 +1,807 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index c1efd27..1281c1b 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.37.0</Version>
++    <Version>0.38.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/backend.md b/docs/backend.md
+index f6cdd96..40ace73 100644
+--- a/docs/backend.md
++++ b/docs/backend.md
+@@ -41,6 +41,7 @@ Ne jamais modifier une migration déjà appliquée dans un environnement.
+ - **Synchronisation (US-022)** : `POST /sync`, protégé par le jeton Supabase. Variables de l'API : `Supabase__Url` (obligatoire pour la synchronisation) et, pour un ancien projet à clé partagée, `Supabase__JwtSecret`. Voir `docs/sync.md`.
+ - **Invitations (US-026)** : `POST /invitations`, `GET /invitations`, `DELETE /invitations/{id}`, `POST /invitations/accept`, `GET /invitations/joined`, `POST /invitations/preview` et la page d'aperçu publique `GET /i/{jeton}`. Variables de l'API : `Invitations__PublicUrl` (adresse publique de l'API, celle que porte le lien partagé ; sinon l'adresse de la requête) et `Invitations__AppUrl` (adresse de la PWA, vers laquelle mène la page d'aperçu, par exemple `https://masoltani.github.io/alfariq`). Les jetons sont stockés hachés, ne sont jamais journalisés (ne pas ajouter de journal du chemin de `/i/…`) et les points d'entrée ont une limite de débit (30 par minute). La migration `Invitations` doit être appliquée avant le déploiement.
+ - **Partage de l'équipe (US-067)** : `PUT` et `DELETE /invitations/shared/team/{équipe}`, `GET /invitations/joined/{adhésion}/team` et `DELETE /invitations/joined/{adhésion}`. Table `shared_snapshots` (migration `SharedSnapshots`, à appliquer avant le déploiement) : une copie JSON de 64 Ko au plus par organisateur et par équipe, lue seulement par ceux qui sont entrés par un lien de cette équipe. **US-068** : même table pour un match (`PUT` et `DELETE /invitations/shared/match/{match}`, `GET /invitations/joined/{adhésion}/match`), sans migration de plus.
++- **Liaison joueur ↔ compte (US-028)** : pas de table ni de migration ; le compte des membres est renvoyé à l'organisateur de leurs liens, et la copie du match porte les comptes reliés.
+ - **Liste d'attente (US-029)** : `POST /invitations/shared/match/{match}/promote` (organisateur). Migration `WaitingList` (à appliquer avant le déploiement) ; comptage de places sous `pg_advisory_xact_lock`.
+ - **Réponses des invités (US-027)** : `POST /invitations/joined/{adhésion}/respond`. Table `rsvp_responses` (migration `Rsvp`, à appliquer avant le déploiement). Le retrait automatique des « peut-être » se fait à la lecture, sans tâche planifiée.
+ - **Santé** : `GET /health` (processus vivant, version, commit) ; `GET /health/ready` (base joignable et à jour, 503 sinon).
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 085e7da..b04968c 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -607,6 +607,8 @@ Critères d'acceptation :
+ - La liaison est refusée si le joueur est déjà lié à un autre compte.
+ - Une liaison peut être annulée par l'organisateur.
+ 
++**Note (US-028)** : la liaison est **locale** : l'organisateur relie, dans le panneau d'invitation (équipe ou match), une personne entrée par un de ses liens à un joueur de son répertoire (`Player.AccountId`, `PlayerService.LinkAccountAsync` / `UnlinkAccountAsync`). Le joueur garde son identifiant : ses matchs et ses statistiques, qui sont rattachés à lui, ne bougent pas, et c'est ce qui fait que « l'historique suit le compte ». Refus : joueur déjà relié à un autre compte, compte déjà relié à un autre joueur, joueur du profil (« moi »). Annuler la liaison ne supprime ni le joueur ni son historique. L'organisateur reçoit le compte de chaque personne entrée par **ses** liens (`InvitationMember.AccountId`, un identifiant aléatoire) : c'est ce qui permet de relier. **Fin du double compte** : la copie du match publiée contient les comptes des joueurs inscrits qui sont reliés (`MatchSnapshot.LinkedAccounts`, jamais de nom ni de note en plus) ; leur « Je viens » est gardé mais ne compte pas dans les places, ne va jamais en liste d'attente et un invité relié qui attendait entre aussitôt. Après une liaison, l'organisateur republie le match pour que les places en tiennent compte. **Limites** : la liaison n'est pas partagée entre appareils de l'organisateur autrement que par la synchronisation du joueur ; l'invité ne voit pas qu'il est relié ; l'organisateur ne peut pas relier un compte qui ne sort d'aucun de ses liens.
++
+ ### US-029 — Liste d'attente et remplaçants
+ En tant qu'organisateur, je veux fixer un nombre maximum de joueurs, gérer une liste d'attente et désigner des remplaçants afin de gérer les désistements.
+ Priorité : M — Taille : M — Dépend de : US-027
+diff --git a/src/AlFariq.Api/Invitations/InvitationService.cs b/src/AlFariq.Api/Invitations/InvitationService.cs
+index edabb95..3f0f8fb 100644
+--- a/src/AlFariq.Api/Invitations/InvitationService.cs
++++ b/src/AlFariq.Api/Invitations/InvitationService.cs
+@@ -126,7 +126,8 @@ public sealed class InvitationService
+                     member.DisplayName,
+                     member.JoinedAt,
+                     answers.TryGetValue(member.UserId, out var response) ? response : null,
+-                    ranks.TryGetValue(member.UserId, out var rank) ? rank : null))
++                    ranks.TryGetValue(member.UserId, out var rank) ? rank : null,
++                    member.UserId))
+                 .ToList(),
+             snapshot?.PublishedAt);
+     }
+@@ -297,11 +298,13 @@ public sealed class InvitationService
+         }
+ 
+         // L'écriture vérifie elle-même la réponse d'avant : deux appuis en même temps ne se croisent pas.
++        var excluded = match.LinkedAccounts ?? [];
+         await PromoteIfAutoAsync(ownerId, targetId, match, cancellationToken);
+         var saved = await _store.SaveRsvpAsync(
+             new RsvpRecord(ownerId, targetId, userId, next, now),
+             RsvpRules.Sources(next),
+-            RsvpRules.Capacity(match),
++            excluded.Contains(userId) ? null : RsvpRules.Capacity(match),
++            excluded,
+             cancellationToken);
+         if (saved is null)
+         {
+@@ -323,7 +326,8 @@ public sealed class InvitationService
+         var match = ParseMatch(snapshot)
+             ?? throw new InvitationRequestException(
+                 404, "not_published", "Le match n'est pas publié : publie-le d'abord pour ses invités.");
+-        return await _store.PromoteWaitingAsync(ownerId, matchId, RsvpRules.Capacity(match), 1, cancellationToken);
++        return await _store.PromoteWaitingAsync(
++            ownerId, matchId, RsvpRules.Capacity(match), 1, match.LinkedAccounts ?? [], cancellationToken);
+     }
+ 
+     // Avec la promotion automatique, une place libre (retrait, ou places agrandies par l'organisateur) va au premier de
+@@ -333,7 +337,8 @@ public sealed class InvitationService
+     {
+         if (match.AutoPromote)
+         {
+-            await _store.PromoteWaitingAsync(ownerId, targetId, RsvpRules.Capacity(match), null, cancellationToken);
++            await _store.PromoteWaitingAsync(
++                ownerId, targetId, RsvpRules.Capacity(match), null, match.LinkedAccounts ?? [], cancellationToken);
+         }
+     }
+ 
+@@ -373,6 +378,7 @@ public sealed class InvitationService
+         await PromoteIfAutoAsync(ownerId, targetId, match, cancellationToken);
+         var records = await _store.ListRsvpAsync(ownerId, targetId, cancellationToken);
+         var ranks = RsvpRules.WaitingRanks(records.Select(record => (record.UserId, record.Response, record.AnsweredAt)));
++        var linked = match.LinkedAccounts ?? [];
+ 
+         IReadOnlyList<RsvpEntry>? answers = null;
+         if (match.ShowAnswers)
+@@ -390,7 +396,7 @@ public sealed class InvitationService
+ 
+         return new MatchRsvp(
+             records.FirstOrDefault(record => record.UserId == userId)?.Response,
+-            records.Count(record => record.Response == RsvpResponse.Yes),
++            records.Count(record => record.Response == RsvpResponse.Yes && !linked.Contains(record.UserId)),
+             records.Count(record => record.Response == RsvpResponse.Maybe),
+             records.Count(record => record.Response == RsvpResponse.No),
+             RsvpRules.MaybeDeadline(match),
+diff --git a/src/AlFariq.Application/PlayerService.cs b/src/AlFariq.Application/PlayerService.cs
+index 86f4147..9c1eca6 100644
+--- a/src/AlFariq.Application/PlayerService.cs
++++ b/src/AlFariq.Application/PlayerService.cs
+@@ -97,6 +97,63 @@ public sealed class PlayerService
+         return await _players.UpdateAsync(player, cancellationToken);
+     }
+ 
++    /// <summary>
++    /// Relie un joueur du répertoire au compte d'une personne entrée par invitation (US-028). Le joueur garde son
++    /// identifiant, donc son historique. Sans effet si c'est déjà lui.
++    /// </summary>
++    /// <exception cref="InvalidOperationException">
++    /// Le joueur est la personne du profil, il est déjà relié à un autre compte, ou ce compte est déjà relié à un autre
++    /// joueur.
++    /// </exception>
++    /// <exception cref="ArgumentException">Identifiant de compte vide.</exception>
++    /// <exception cref="KeyNotFoundException">Le joueur n'existe pas ou est supprimé.</exception>
++    public async Task<Player> LinkAccountAsync(Guid playerId, Guid accountId, CancellationToken cancellationToken = default)
++    {
++        if (accountId == Guid.Empty)
++        {
++            throw new ArgumentException("Compte inconnu.", nameof(accountId));
++        }
++
++        var player = await RequireAsync(playerId, cancellationToken);
++        if (player.AccountId == accountId)
++        {
++            return player;
++        }
++
++        if (player.ProfileId is not null)
++        {
++            throw new InvalidOperationException("Le joueur lié au profil ne se relie pas à un autre compte.");
++        }
++
++        if (player.AccountId is not null)
++        {
++            throw new InvalidOperationException("Ce joueur est déjà relié à un autre compte.");
++        }
++
++        var others = await _players.ListAsync(cancellationToken: cancellationToken);
++        if (others.Any(other => other.Id != playerId && other.AccountId == accountId))
++        {
++            throw new InvalidOperationException("Ce compte est déjà relié à un autre joueur.");
++        }
++
++        player.AccountId = accountId;
++        return await _players.UpdateAsync(player, cancellationToken);
++    }
++
++    /// <summary>Défait la liaison d'un joueur avec un compte ; le joueur et son historique restent.</summary>
++    /// <exception cref="KeyNotFoundException">Le joueur n'existe pas ou est supprimé.</exception>
++    public async Task<Player> UnlinkAccountAsync(Guid playerId, CancellationToken cancellationToken = default)
++    {
++        var player = await RequireAsync(playerId, cancellationToken);
++        if (player.AccountId is null)
++        {
++            return player;
++        }
++
++        player.AccountId = null;
++        return await _players.UpdateAsync(player, cancellationToken);
++    }
++
+     private async Task<Player> RequireAsync(Guid id, CancellationToken cancellationToken) =>
+         await _players.GetAsync(id, cancellationToken: cancellationToken)
+         ?? throw new KeyNotFoundException($"Aucun joueur actif avec l'identifiant {id}.");
+diff --git a/src/AlFariq.Application/TeamSnapshotBuilder.cs b/src/AlFariq.Application/TeamSnapshotBuilder.cs
+index 33d5a59..bc059f9 100644
+--- a/src/AlFariq.Application/TeamSnapshotBuilder.cs
++++ b/src/AlFariq.Application/TeamSnapshotBuilder.cs
+@@ -70,7 +70,13 @@ public static class TeamSnapshotBuilder
+             match.MaybeHoursBefore,
+             match.MaybeAction,
+             match.ShowAnswers,
+-            match.AutoPromote);
++            match.AutoPromote,
++            lineup.TeamA.Players.Concat(lineup.TeamB.Players).Concat(lineup.Unassigned)
++                .Where(player => player.AccountId is not null)
++                .Select(player => player.AccountId!.Value)
++                .Distinct()
++                .Take(SharedMatchRules.MaxPlayers)
++                .ToList());
+     }
+ 
+     private static string Shorten(string text, int max)
+diff --git a/src/AlFariq.Domain/Invitations/InvitationContracts.cs b/src/AlFariq.Domain/Invitations/InvitationContracts.cs
+index 26ca3bf..3779e09 100644
+--- a/src/AlFariq.Domain/Invitations/InvitationContracts.cs
++++ b/src/AlFariq.Domain/Invitations/InvitationContracts.cs
+@@ -67,9 +67,13 @@ public sealed record CreatedInvitation(InvitationInfo Invitation, string Link);
+ 
+ /// <summary>Une personne entrée grâce à un lien.</summary>
+ /// <param name="Response">Sa réponse au match (US-027) ; null pour une équipe ou s'il n'a pas répondu.</param>
++/// <param name="AccountId">
++/// Le compte de cette personne (US-028), que l'organisateur peut relier à un joueur de son répertoire. Il ne le voit que
++/// pour les gens entrés par ses propres liens.
++/// </param>
+ /// <param name="WaitingRank">Son rang dans la liste d'attente (US-029), à partir de 1 ; null s'il n'y est pas.</param>
+ public sealed record InvitationMember(
+-    Guid InvitationId, string DisplayName, DateTimeOffset JoinedAt, RsvpResponse? Response = null, int? WaitingRank = null);
++    Guid InvitationId, string DisplayName, DateTimeOffset JoinedAt, RsvpResponse? Response = null, int? WaitingRank = null, Guid? AccountId = null);
+ 
+ /// <summary>Les liens d'une équipe ou d'un match, et ceux qui les ont utilisés.</summary>
+ /// <param name="SharedAt">Quand l'équipe a été publiée pour ses membres (US-067) ; null si elle ne l'est pas.</param>
+diff --git a/src/AlFariq.Domain/Invitations/SharedMatchContracts.cs b/src/AlFariq.Domain/Invitations/SharedMatchContracts.cs
+index 1076ed9..a11fd26 100644
+--- a/src/AlFariq.Domain/Invitations/SharedMatchContracts.cs
++++ b/src/AlFariq.Domain/Invitations/SharedMatchContracts.cs
+@@ -7,6 +7,9 @@ namespace AlFariq.Domain;
+ /// <param name="StartsAt">Le début, avec le décalage du lieu de saisie.</param>
+ /// <param name="SingleTeam">Vrai pour un match d'une seule équipe : une seule équipe de joueurs est attendue.</param>
+ /// <param name="Status">Prévu, terminé ou annulé.</param>
++/// <param name="LinkedAccounts">
++/// Les comptes des joueurs inscrits qui sont reliés à un invité (US-028) : leur « Je viens » ne prend pas une seconde place.
++/// </param>
+ /// <param name="Players">
+ /// Les noms des joueurs inscrits par l'organisateur, par ordre alphabétique. Les réponses « Je viens » viendront avec
+ /// l'US-027 : en attendant, ce sont les joueurs inscrits qui comptent.
+@@ -23,7 +26,8 @@ public sealed record MatchSnapshot(
+     int MaybeHoursBefore = RsvpRules.DefaultMaybeHours,
+     MaybeAction MaybeAction = MaybeAction.Remind,
+     bool ShowAnswers = false,
+-    bool AutoPromote = true)
++    bool AutoPromote = true,
++    IReadOnlyList<Guid>? LinkedAccounts = null)
+ {
+     /// <summary>Le nombre de joueurs attendus.</summary>
+     public int Expected => (SingleTeam ? 1 : 2) * PlayersPerSide;
+@@ -88,6 +92,11 @@ public static class SharedMatchRules
+             return "Lieu trop long.";
+         }
+ 
++        if (snapshot.LinkedAccounts is { } linked && (linked.Count > MaxPlayers || linked.Contains(Guid.Empty)))
++        {
++            return "Comptes reliés invalides.";
++        }
++
+         if (snapshot.Players is null || snapshot.Players.Count > MaxPlayers)
+         {
+             return "Trop de joueurs.";
+@@ -103,5 +112,6 @@ public static class SharedMatchRules
+     {
+         Location = string.IsNullOrWhiteSpace(snapshot.Location) ? null : snapshot.Location.Trim(),
+         Players = snapshot.Players.Select(name => name.Trim()).ToList(),
++        LinkedAccounts = snapshot.LinkedAccounts?.Distinct().ToList(),
+     };
+ }
+diff --git a/src/AlFariq.Domain/Players/Player.cs b/src/AlFariq.Domain/Players/Player.cs
+index 3a146d9..ab16d0a 100644
+--- a/src/AlFariq.Domain/Players/Player.cs
++++ b/src/AlFariq.Domain/Players/Player.cs
+@@ -41,6 +41,12 @@ public sealed class Player : Entity
+     /// <summary>Renseigné quand ce joueur est la personne du profil ; null pour les autres.</summary>
+     public Guid? ProfileId { get; set; }
+ 
++    /// <summary>
++    /// Le compte de la personne que ce joueur représente (US-028), quand l'organisateur l'a reliée à un invité ; null
++    /// sinon. Le joueur garde son identifiant : son historique ne bouge pas.
++    /// </summary>
++    public Guid? AccountId { get; set; }
++
+     /// <summary>
+     /// Les postes notés du joueur, principal en tête. Un joueur sans liste mais avec un poste préféré
+     /// (données d'avant US-048) a ce poste noté <see cref="PlayerPosition.DefaultRating"/>.
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index 98ad186..c947234 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.38.0",
++      "date": "2026-12-20",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "L'organisateur peut relier une personne entrée par une invitation à un joueur de son répertoire, et défaire la liaison. Le joueur garde son historique ; un joueur ou un compte déjà relié est refusé. Un invité relié à un joueur déjà inscrit ne prend plus une seconde place.",
++            "en": "The organizer can link someone who joined through an invitation to a player in their directory, and undo the link. The player keeps their history; a player or account that is already linked is refused. A guest linked to an already registered player no longer takes a second place.",
++            "ar": "يمكن للمنظّم ربط شخص دخل عبر دعوة بلاعب في دليله، وفكّ هذا الربط. يحتفظ اللاعب بسجلّه، ويُرفض لاعب أو حساب مرتبط بالفعل. ولا يأخذ المدعو المرتبط بلاعب مسجَّل مكانًا ثانيًا."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.37.0",
+       "date": "2026-12-20",
+diff --git a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+index fa63a3d..7a528ee 100644
+--- a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+@@ -104,18 +104,24 @@ public interface IInvitationStore
+     /// <paramref name="allowedPrevious"/> (cas vide : il ne doit pas avoir répondu). Rend la réponse gardée, ou null si
+     /// quelqu'un a répondu entre-temps. Un « Je viens » devient « en attente » quand les <paramref name="capacity"/>
+     /// places sont prises (US-029) ; la place se compte et s'écrit sous un verrou, pour que deux arrivées en même temps
+-    /// ne prennent pas la dernière place toutes les deux. <paramref name="capacity"/> nul : pas de limite.
++    /// ne prennent pas la dernière place toutes les deux. Les <paramref name="excluded"/> (joueurs déjà inscrits par
++    /// l'organisateur, US-028) ne comptent pas dans les places prises. <paramref name="capacity"/> nul : pas de limite.
+     /// </summary>
+     Task<RsvpResponse?> SaveRsvpAsync(
+-        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, int? capacity, CancellationToken cancellationToken);
++        RsvpRecord record,
++        IReadOnlyCollection<RsvpResponse> allowedPrevious,
++        int? capacity,
++        IReadOnlyCollection<Guid> excluded,
++        CancellationToken cancellationToken);
+ 
+     /// <summary>
+     /// Fait passer de « en attente » à « Je viens » les premiers de la liste, dans la limite des places libres
+     /// (<paramref name="capacity"/> moins les « Je viens »), et d'au plus <paramref name="max"/> personnes si ce nombre
+-    /// est donné. Rend le nombre de personnes promues.
++    /// est donné. Les <paramref name="excluded"/> ne prennent pas de place : s'ils attendent, ils entrent aussitôt.
++    /// Rend le nombre de personnes promues.
+     /// </summary>
+     Task<int> PromoteWaitingAsync(
+-        Guid ownerId, Guid targetId, int capacity, int? max, CancellationToken cancellationToken);
++        Guid ownerId, Guid targetId, int capacity, int? max, IReadOnlyCollection<Guid> excluded, CancellationToken cancellationToken);
+ 
+     /// <summary>
+     /// Retire les « peut-être » d'un match : leur réponse devient « retiré automatiquement ». Rend le nombre de joueurs
+diff --git a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+index bbeb027..f9c154d 100644
+--- a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+@@ -342,7 +342,11 @@ public sealed class PostgresInvitationStore : IInvitationStore
+         });
+ 
+     public Task<RsvpResponse?> SaveRsvpAsync(
+-        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, int? capacity, CancellationToken cancellationToken) =>
++        RsvpRecord record,
++        IReadOnlyCollection<RsvpResponse> allowedPrevious,
++        int? capacity,
++        IReadOnlyCollection<Guid> excluded,
++        CancellationToken cancellationToken) =>
+         WithConnectionAsync(async connection =>
+         {
+             await using var transaction = await connection.BeginTransactionAsync(
+@@ -358,10 +362,11 @@ public sealed class PostgresInvitationStore : IInvitationStore
+                     connection,
+                     transaction,
+                     "SELECT count(*) FROM alfariq.rsvp_responses WHERE owner_id = @owner AND target_id = @targetId " +
+-                    "AND response = 'Yes' AND user_id <> @user",
++                    "AND response = 'Yes' AND user_id <> @user AND user_id <> ALL(@excluded)",
+                     ("owner", record.OwnerId),
+                     ("targetId", record.TargetId),
+-                    ("user", record.UserId));
++                    ("user", record.UserId),
++                    ("excluded", excluded.ToArray()));
+                 var taken = Convert.ToInt32(await count.ExecuteScalarAsync(cancellationToken));
+                 if (taken >= limit)
+                 {
+@@ -391,7 +396,7 @@ public sealed class PostgresInvitationStore : IInvitationStore
+         });
+ 
+     public Task<int> PromoteWaitingAsync(
+-        Guid ownerId, Guid targetId, int capacity, int? max, CancellationToken cancellationToken) =>
++        Guid ownerId, Guid targetId, int capacity, int? max, IReadOnlyCollection<Guid> excluded, CancellationToken cancellationToken) =>
+         WithConnectionAsync(async connection =>
+         {
+             await using var transaction = await connection.BeginTransactionAsync(
+@@ -403,15 +408,17 @@ public sealed class PostgresInvitationStore : IInvitationStore
+                 connection,
+                 transaction,
+                 "UPDATE alfariq.rsvp_responses SET response = 'Yes' WHERE owner_id = @owner AND target_id = @targetId " +
+-                "AND user_id IN (SELECT user_id FROM alfariq.rsvp_responses " +
+-                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Waiting' " +
++                "AND response = 'Waiting' AND (user_id = ANY(@excluded) OR user_id IN (" +
++                "SELECT user_id FROM alfariq.rsvp_responses " +
++                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Waiting' AND user_id <> ALL(@excluded) " +
+                 "ORDER BY answered_at, user_id " +
+                 "LIMIT LEAST(@max, GREATEST(0, @capacity - (SELECT count(*) FROM alfariq.rsvp_responses " +
+-                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Yes'))))",
++                "WHERE owner_id = @owner AND target_id = @targetId AND response = 'Yes' AND user_id <> ALL(@excluded))))))",
+                 ("owner", ownerId),
+                 ("targetId", targetId),
+                 ("capacity", capacity),
+-                ("max", max ?? int.MaxValue));
++                ("max", max ?? int.MaxValue),
++                ("excluded", excluded.ToArray()));
+             var promoted = await command.ExecuteNonQueryAsync(cancellationToken);
+             await transaction.CommitAsync(cancellationToken);
+             return promoted;
+diff --git a/src/AlFariq.UI/Components/InvitePanel.razor b/src/AlFariq.UI/Components/InvitePanel.razor
+index 1cfe8f4..1dacba2 100644
+--- a/src/AlFariq.UI/Components/InvitePanel.razor
++++ b/src/AlFariq.UI/Components/InvitePanel.razor
+@@ -3,6 +3,7 @@
+ @inject IStringLocalizer<Strings> L
+ @inject IInvitationService Invitations
+ @inject IShareService Share
++@inject PlayerService Players
+ @inject TimeProvider Clock
+ 
+ @* US-026 : inviter par lien. Le serveur ne garde que l'empreinte du jeton : le lien n'est montré qu'à sa création. *@
+@@ -137,6 +138,30 @@
+                     {
+                         <li>
+                             <span dir="auto">@member.DisplayName</span>
++                            @if (member.AccountId is { } accountId)
++                            {
++                                @* US-028 : relier cette personne à un joueur du répertoire, ou défaire la liaison. *@
++                                var linkedPlayer = _players.FirstOrDefault(player => player.AccountId == accountId);
++                                @if (linkedPlayer is not null)
++                                {
++                                    <span class="hint">@L["PlayerLink_Linked", linkedPlayer.Name]</span>
++                                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                                            @onclick="() => UnlinkAsync(linkedPlayer.Id)">@L["PlayerLink_Unlink"]</button>
++                                }
++                                else
++                                {
++                                    <select aria-label="@L["PlayerLink_Aria", member.DisplayName]"
++                                            @onchange="args => _picked[accountId] = Guid.TryParse(args.Value?.ToString(), out var chosen) ? chosen : Guid.Empty">
++                                        <option value="">@L["PlayerLink_Choose"]</option>
++                                        @foreach (var player in _players.Where(player => player.AccountId is null && player.ProfileId is null && !player.IsArchived))
++                                        {
++                                            <option value="@player.Id">@player.Name</option>
++                                        }
++                                    </select>
++                                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                                            @onclick="() => LinkAsync(accountId)">@L["PlayerLink_Action"]</button>
++                                }
++                            }
+                             @if (Target == InvitationTarget.Match)
+                             {
+                                 <span class="badge">@L[member.Response is { } response ? $"Rsvp_Status_{response}" : "Rsvp_Status_None"]@(member.WaitingRank is { } rank ? " " + L["Rsvp_WaitingRankOf", rank].Value : "")</span>
+@@ -171,6 +196,8 @@
+     private readonly string _uid = Guid.NewGuid().ToString("N")[..6];
+     private CreatedInvitation? _created;
+     private string? _promoteNote;
++    private IReadOnlyList<Player> _players = [];
++    private readonly Dictionary<Guid, Guid> _picked = [];
+     private InvitationList? _list;
+     private int _places;
+     private int _days = InvitationRules.DefaultValidityDays;
+@@ -242,6 +269,7 @@
+ 
+     private async Task LoadAsync()
+     {
++        _players = await Players.ListAsync();
+         var result = await Invitations.ListAsync(Target, TargetId);
+         if (result.Succeeded)
+         {
+@@ -295,6 +323,43 @@
+     private static int Count(InvitationList people, RsvpResponse response) =>
+         people.Members.Count(member => member.Response == response);
+ 
++    private async Task LinkAsync(Guid accountId)
++    {
++        if (_busy || !_picked.TryGetValue(accountId, out var playerId) || playerId == Guid.Empty)
++        {
++            return;
++        }
++
++        await ChangeLinkAsync(() => Players.LinkAccountAsync(playerId, accountId));
++    }
++
++    private Task UnlinkAsync(Guid playerId) => ChangeLinkAsync(() => Players.UnlinkAccountAsync(playerId));
++
++    private async Task ChangeLinkAsync(Func<Task<Player>> change)
++    {
++        _busy = true;
++        _error = null;
++        _promoteNote = null;
++        try
++        {
++            await change();
++            _promoteNote = Target == InvitationTarget.Match ? "PlayerLink_Republish" : null;
++            await LoadAsync();
++        }
++        catch (InvalidOperationException)
++        {
++            _error = "PlayerLink_Refused";
++        }
++        catch (KeyNotFoundException)
++        {
++            _error = "Storage_Unavailable";
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
+     private async Task PromoteAsync()
+     {
+         _busy = true;
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index f08de39..bd84827 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -865,6 +865,13 @@
+   <data name="Rsvp_NoPromotion" xml:space="preserve"><value>لا أحد لإدخاله: لا قائمة انتظار أو لا مكان شاغر.</value></data>
+   <data name="Rsvp_WaitingRankOf" xml:space="preserve"><value>رقم {0}</value></data>
+   <data name="RsvpSettings_AutoPromote" xml:space="preserve"><value>عند شغور مكان، يأخذه أول شخص في قائمة الانتظار تلقائيًا</value></data>
++  <data name="PlayerLink_Choose" xml:space="preserve"><value>ربط بلاعب…</value></data>
++  <data name="PlayerLink_Action" xml:space="preserve"><value>ربط</value></data>
++  <data name="PlayerLink_Linked" xml:space="preserve"><value>مرتبط باللاعب {0}</value></data>
++  <data name="PlayerLink_Unlink" xml:space="preserve"><value>فكّ الربط</value></data>
++  <data name="PlayerLink_Aria" xml:space="preserve"><value>اللاعب المراد ربطه بـ {0}</value></data>
++  <data name="PlayerLink_Refused" xml:space="preserve"><value>تعذّر الربط: هذا اللاعب أو هذا الحساب مرتبط بالفعل.</value></data>
++  <data name="PlayerLink_Republish" xml:space="preserve"><value>انشر المباراة من جديد لتؤخذ الأماكن في الحسبان.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index e5cc4d8..c926580 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -865,6 +865,13 @@
+   <data name="Rsvp_NoPromotion" xml:space="preserve"><value>Nobody to let in: no waiting list, or no free place.</value></data>
+   <data name="Rsvp_WaitingRankOf" xml:space="preserve"><value>No. {0}</value></data>
+   <data name="RsvpSettings_AutoPromote" xml:space="preserve"><value>When a place opens up, the first person on the waiting list takes it automatically</value></data>
++  <data name="PlayerLink_Choose" xml:space="preserve"><value>Link to a player…</value></data>
++  <data name="PlayerLink_Action" xml:space="preserve"><value>Link</value></data>
++  <data name="PlayerLink_Linked" xml:space="preserve"><value>Linked to player {0}</value></data>
++  <data name="PlayerLink_Unlink" xml:space="preserve"><value>Unlink</value></data>
++  <data name="PlayerLink_Aria" xml:space="preserve"><value>Player to link to {0}</value></data>
++  <data name="PlayerLink_Refused" xml:space="preserve"><value>Can’t link: this player or this account is already linked.</value></data>
++  <data name="PlayerLink_Republish" xml:space="preserve"><value>Publish the match again so the places take it into account.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index b8554fa..3f5a8ca 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -885,6 +885,13 @@
+   <data name="Rsvp_NoPromotion" xml:space="preserve"><value>Personne à faire entrer : pas de liste d'attente ou pas de place libre.</value></data>
+   <data name="Rsvp_WaitingRankOf" xml:space="preserve"><value>n° {0}</value></data>
+   <data name="RsvpSettings_AutoPromote" xml:space="preserve"><value>Quand une place se libère, le premier de la liste d'attente la prend tout seul</value></data>
++  <data name="PlayerLink_Choose" xml:space="preserve"><value>Relier à un joueur…</value></data>
++  <data name="PlayerLink_Action" xml:space="preserve"><value>Relier</value></data>
++  <data name="PlayerLink_Linked" xml:space="preserve"><value>Lié au joueur {0}</value></data>
++  <data name="PlayerLink_Unlink" xml:space="preserve"><value>Délier</value></data>
++  <data name="PlayerLink_Aria" xml:space="preserve"><value>Joueur à relier à {0}</value></data>
++  <data name="PlayerLink_Refused" xml:space="preserve"><value>Liaison impossible : ce joueur ou ce compte est déjà relié.</value></data>
++  <data name="PlayerLink_Republish" xml:space="preserve"><value>Publie de nouveau le match pour que les places en tiennent compte.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>
+diff --git a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+index b0302a2..8245141 100644
+--- a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
++++ b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+@@ -219,7 +219,11 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+     }
+ 
+     public Task<RsvpResponse?> SaveRsvpAsync(
+-        RsvpRecord record, IReadOnlyCollection<RsvpResponse> allowedPrevious, int? capacity, CancellationToken cancellationToken)
++        RsvpRecord record,
++        IReadOnlyCollection<RsvpResponse> allowedPrevious,
++        int? capacity,
++        IReadOnlyCollection<Guid> excluded,
++        CancellationToken cancellationToken)
+     {
+         lock (_gate)
+         {
+@@ -233,7 +237,7 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+             var response = record.Response;
+             if (response == RsvpResponse.Yes && capacity is { } limit
+                 && _rsvps.Count(rsvp => rsvp.OwnerId == record.OwnerId && rsvp.TargetId == record.TargetId
+-                    && rsvp.UserId != record.UserId && rsvp.Response == RsvpResponse.Yes) >= limit)
++                    && rsvp.UserId != record.UserId && !excluded.Contains(rsvp.UserId) && rsvp.Response == RsvpResponse.Yes) >= limit)
+             {
+                 response = RsvpResponse.Waiting;
+             }
+@@ -253,17 +257,20 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+     }
+ 
+     public Task<int> PromoteWaitingAsync(
+-        Guid ownerId, Guid targetId, int capacity, int? max, CancellationToken cancellationToken)
++        Guid ownerId, Guid targetId, int capacity, int? max, IReadOnlyCollection<Guid> excluded, CancellationToken cancellationToken)
+     {
+         lock (_gate)
+         {
+             var free = Math.Max(0, capacity - _rsvps.Count(rsvp => rsvp.OwnerId == ownerId
+-                && rsvp.TargetId == targetId && rsvp.Response == RsvpResponse.Yes));
+-            var first = _rsvps
++                && rsvp.TargetId == targetId && rsvp.Response == RsvpResponse.Yes && !excluded.Contains(rsvp.UserId)));
++            var waiting = _rsvps
+                 .Where(rsvp => rsvp.OwnerId == ownerId && rsvp.TargetId == targetId && rsvp.Response == RsvpResponse.Waiting)
+-                .OrderBy(rsvp => rsvp.AnsweredAt)
+-                .ThenBy(rsvp => rsvp.UserId)
+-                .Take(Math.Min(free, max ?? int.MaxValue))
++                .ToList();
++            var first = waiting.Where(rsvp => excluded.Contains(rsvp.UserId))
++                .Concat(waiting.Where(rsvp => !excluded.Contains(rsvp.UserId))
++                    .OrderBy(rsvp => rsvp.AnsweredAt)
++                    .ThenBy(rsvp => rsvp.UserId)
++                    .Take(Math.Min(free, max ?? int.MaxValue)))
+                 .Select(rsvp => rsvp.UserId)
+                 .ToList();
+             foreach (var userId in first)
+diff --git a/tests/AlFariq.Api.Tests/WaitingListTests.cs b/tests/AlFariq.Api.Tests/WaitingListTests.cs
+index 4e97f11..55f0016 100644
+--- a/tests/AlFariq.Api.Tests/WaitingListTests.cs
++++ b/tests/AlFariq.Api.Tests/WaitingListTests.cs
+@@ -221,6 +221,39 @@ public class WaitingListTests
+         list.Members.Single(member => member.DisplayName == "Sami").WaitingRank.Should().BeNull();
+     }
+ 
++    [Fact]
++    public async Task A_guest_linked_to_a_registered_player_does_not_take_a_second_place()
++    {
++        // Arrange
++        var linked = await JoinAsync("Karim");
++        var other = await JoinAsync("Nour");
++        await PublishAsync(OneFreePlace() with { LinkedAccounts = [linked.User] });
++
++        // Act
++        var linkedRsvp = await RespondAsync(linked.User, linked.Invitation, RsvpAnswer.Yes);
++        var otherRsvp = await RespondAsync(other.User, other.Invitation, RsvpAnswer.Yes);
++
++        // Assert
++        linkedRsvp.MyResponse.Should().Be(RsvpResponse.Yes);
++        linkedRsvp.Yes.Should().Be(0);
++        otherRsvp.MyResponse.Should().Be(RsvpResponse.Yes);
++        otherRsvp.Yes.Should().Be(1);
++    }
++
++    [Fact]
++    public async Task The_organizer_sees_the_account_of_each_member_to_link_it_to_a_player()
++    {
++        // Arrange
++        await PublishAsync(OneFreePlace());
++        var guest = await JoinAsync("Sami");
++
++        // Act
++        var list = await _service.ListAsync(_organizer, InvitationTarget.Match, _matchId, CancellationToken.None);
++
++        // Assert
++        list.Members.Single().AccountId.Should().Be(guest.User);
++    }
++
+     private sealed class MovingClock : TimeProvider
+     {
+         private DateTimeOffset _now;
+diff --git a/tests/AlFariq.Client.Core.Tests/PlayerAccountLinkTests.cs b/tests/AlFariq.Client.Core.Tests/PlayerAccountLinkTests.cs
+new file mode 100644
+index 0000000..21750ef
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/PlayerAccountLinkTests.cs
+@@ -0,0 +1,119 @@
++using AlFariq.Application;
++using AlFariq.Client.Core.Storage;
++using AlFariq.Domain;
++using Microsoft.Extensions.DependencyInjection;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>US-028 : relier un joueur du répertoire au compte d'une personne entrée par invitation.</summary>
++public sealed class PlayerAccountLinkTests : IDisposable
++{
++    private readonly ServiceProvider _app;
++    private readonly PlayerService _players;
++
++    public PlayerAccountLinkTests()
++    {
++        var services = new ServiceCollection();
++        services.AddSingleton<IDocumentStore>(new InMemoryDocumentStore());
++        services.AddSingleton<TimeProvider>(new FakeClock());
++        services.AddAlFariqApplication();
++        services.AddLocalRepository<Profile>(LocalSchema.ProfilesStore);
++        services.AddLocalRepository<Player>(LocalSchema.PlayersStore);
++        _app = services.BuildServiceProvider();
++        _players = _app.GetRequiredService<PlayerService>();
++    }
++
++    public void Dispose() => _app.Dispose();
++
++    [Fact]
++    public async Task Linking_keeps_the_same_player_and_so_its_history()
++    {
++        // Arrange
++        var player = await _players.AddAsync(new PlayerInput("Sami"));
++        var account = Guid.NewGuid();
++
++        // Act
++        var linked = await _players.LinkAccountAsync(player.Id, account);
++
++        // Assert
++        linked.Id.Should().Be(player.Id);
++        linked.AccountId.Should().Be(account);
++        (await _players.FindAsync(player.Id))!.AccountId.Should().Be(account);
++    }
++
++    [Fact]
++    public async Task Linking_the_same_account_twice_changes_nothing()
++    {
++        // Arrange
++        var player = await _players.AddAsync(new PlayerInput("Sami"));
++        var account = Guid.NewGuid();
++        await _players.LinkAccountAsync(player.Id, account);
++
++        // Act
++        var again = await _players.LinkAccountAsync(player.Id, account);
++
++        // Assert
++        again.AccountId.Should().Be(account);
++    }
++
++    [Fact]
++    public async Task A_player_already_linked_to_another_account_is_refused()
++    {
++        // Arrange
++        var player = await _players.AddAsync(new PlayerInput("Sami"));
++        await _players.LinkAccountAsync(player.Id, Guid.NewGuid());
++
++        // Act
++        var link = () => _players.LinkAccountAsync(player.Id, Guid.NewGuid());
++
++        // Assert
++        await Assert.ThrowsAsync<InvalidOperationException>(link);
++    }
++
++    [Fact]
++    public async Task An_account_already_linked_to_another_player_is_refused()
++    {
++        // Arrange
++        var first = await _players.AddAsync(new PlayerInput("Sami"));
++        var second = await _players.AddAsync(new PlayerInput("Nour"));
++        var account = Guid.NewGuid();
++        await _players.LinkAccountAsync(first.Id, account);
++
++        // Act
++        var link = () => _players.LinkAccountAsync(second.Id, account);
++
++        // Assert
++        await Assert.ThrowsAsync<InvalidOperationException>(link);
++        (await _players.FindAsync(second.Id))!.AccountId.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task The_organizer_can_undo_a_link_and_the_player_stays()
++    {
++        // Arrange
++        var player = await _players.AddAsync(new PlayerInput("Sami"));
++        var account = Guid.NewGuid();
++        await _players.LinkAccountAsync(player.Id, account);
++
++        // Act
++        await _players.UnlinkAccountAsync(player.Id);
++        var relinked = await _players.LinkAccountAsync(player.Id, Guid.NewGuid());
++
++        // Assert
++        relinked.Id.Should().Be(player.Id);
++        relinked.AccountId.Should().NotBe(account);
++    }
++
++    [Fact]
++    public async Task An_empty_account_is_refused()
++    {
++        // Arrange
++        var player = await _players.AddAsync(new PlayerInput("Sami"));
++
++        // Act
++        var link = () => _players.LinkAccountAsync(player.Id, Guid.Empty);
++
++        // Assert
++        await Assert.ThrowsAsync<ArgumentException>(link);
++    }
++}
+diff --git a/tests/AlFariq.Domain.Tests/SharedMatchRulesTests.cs b/tests/AlFariq.Domain.Tests/SharedMatchRulesTests.cs
+index 357f714..855e530 100644
+--- a/tests/AlFariq.Domain.Tests/SharedMatchRulesTests.cs
++++ b/tests/AlFariq.Domain.Tests/SharedMatchRulesTests.cs
+@@ -106,4 +106,33 @@ public class SharedMatchRulesTests
+         clean.Location.Should().BeNull();
+         clean.Players.Should().Equal("Sami");
+     }
++
++    [Fact]
++    public void A_copy_with_linked_accounts_is_valid_and_duplicates_are_cleaned()
++    {
++        // Arrange
++        var account = Guid.NewGuid();
++        var snapshot = Valid() with { LinkedAccounts = [account, account] };
++
++        // Act
++        var problem = SharedMatchRules.Validate(snapshot);
++        var cleaned = SharedMatchRules.Clean(snapshot);
++
++        // Assert
++        problem.Should().BeNull();
++        cleaned.LinkedAccounts.Should().ContainSingle().Which.Should().Be(account);
++    }
++
++    [Fact]
++    public void A_copy_with_an_empty_linked_account_is_refused()
++    {
++        // Arrange
++        var snapshot = Valid() with { LinkedAccounts = [Guid.Empty] };
++
++        // Act
++        var problem = SharedMatchRules.Validate(snapshot);
++
++        // Assert
++        problem.Should().NotBeNull();
++    }
+ }

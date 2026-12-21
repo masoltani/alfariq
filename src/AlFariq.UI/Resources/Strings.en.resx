@@ -865,6 +865,13 @@
   <data name="Rsvp_NoPromotion" xml:space="preserve"><value>Nobody to let in: no waiting list, or no free place.</value></data>
   <data name="Rsvp_WaitingRankOf" xml:space="preserve"><value>No. {0}</value></data>
   <data name="RsvpSettings_AutoPromote" xml:space="preserve"><value>When a place opens up, the first person on the waiting list takes it automatically</value></data>
+  <data name="PlayerLink_Choose" xml:space="preserve"><value>Link to a player…</value></data>
+  <data name="PlayerLink_Action" xml:space="preserve"><value>Link</value></data>
+  <data name="PlayerLink_Linked" xml:space="preserve"><value>Linked to player {0}</value></data>
+  <data name="PlayerLink_Unlink" xml:space="preserve"><value>Unlink</value></data>
+  <data name="PlayerLink_Aria" xml:space="preserve"><value>Player to link to {0}</value></data>
+  <data name="PlayerLink_Refused" xml:space="preserve"><value>Can’t link: this player or this account is already linked.</value></data>
+  <data name="PlayerLink_Republish" xml:space="preserve"><value>Publish the match again so the places take it into account.</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>

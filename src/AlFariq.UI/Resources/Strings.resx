@@ -885,6 +885,13 @@
   <data name="Rsvp_NoPromotion" xml:space="preserve"><value>Personne à faire entrer : pas de liste d'attente ou pas de place libre.</value></data>
   <data name="Rsvp_WaitingRankOf" xml:space="preserve"><value>n° {0}</value></data>
   <data name="RsvpSettings_AutoPromote" xml:space="preserve"><value>Quand une place se libère, le premier de la liste d'attente la prend tout seul</value></data>
+  <data name="PlayerLink_Choose" xml:space="preserve"><value>Relier à un joueur…</value></data>
+  <data name="PlayerLink_Action" xml:space="preserve"><value>Relier</value></data>
+  <data name="PlayerLink_Linked" xml:space="preserve"><value>Lié au joueur {0}</value></data>
+  <data name="PlayerLink_Unlink" xml:space="preserve"><value>Délier</value></data>
+  <data name="PlayerLink_Aria" xml:space="preserve"><value>Joueur à relier à {0}</value></data>
+  <data name="PlayerLink_Refused" xml:space="preserve"><value>Liaison impossible : ce joueur ou ce compte est déjà relié.</value></data>
+  <data name="PlayerLink_Republish" xml:space="preserve"><value>Publie de nouveau le match pour que les places en tiennent compte.</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>

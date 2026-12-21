@@ -7,6 +7,9 @@ namespace AlFariq.Domain;
 /// <param name="StartsAt">Le début, avec le décalage du lieu de saisie.</param>
 /// <param name="SingleTeam">Vrai pour un match d'une seule équipe : une seule équipe de joueurs est attendue.</param>
 /// <param name="Status">Prévu, terminé ou annulé.</param>
+/// <param name="LinkedAccounts">
+/// Les comptes des joueurs inscrits qui sont reliés à un invité (US-028) : leur « Je viens » ne prend pas une seconde place.
+/// </param>
 /// <param name="Players">
 /// Les noms des joueurs inscrits par l'organisateur, par ordre alphabétique. Les réponses « Je viens » viendront avec
 /// l'US-027 : en attendant, ce sont les joueurs inscrits qui comptent.
@@ -23,7 +26,8 @@ public sealed record MatchSnapshot(
     int MaybeHoursBefore = RsvpRules.DefaultMaybeHours,
     MaybeAction MaybeAction = MaybeAction.Remind,
     bool ShowAnswers = false,
-    bool AutoPromote = true)
+    bool AutoPromote = true,
+    IReadOnlyList<Guid>? LinkedAccounts = null)
 {
     /// <summary>Le nombre de joueurs attendus.</summary>
     public int Expected => (SingleTeam ? 1 : 2) * PlayersPerSide;
@@ -88,6 +92,11 @@ public static class SharedMatchRules
             return "Lieu trop long.";
         }
 
+        if (snapshot.LinkedAccounts is { } linked && (linked.Count > MaxPlayers || linked.Contains(Guid.Empty)))
+        {
+            return "Comptes reliés invalides.";
+        }
+
         if (snapshot.Players is null || snapshot.Players.Count > MaxPlayers)
         {
             return "Trop de joueurs.";
@@ -103,5 +112,6 @@ public static class SharedMatchRules
     {
         Location = string.IsNullOrWhiteSpace(snapshot.Location) ? null : snapshot.Location.Trim(),
         Players = snapshot.Players.Select(name => name.Trim()).ToList(),
+        LinkedAccounts = snapshot.LinkedAccounts?.Distinct().ToList(),
     };
 }

@@ -126,7 +126,8 @@ public sealed class InvitationService
                     member.DisplayName,
                     member.JoinedAt,
                     answers.TryGetValue(member.UserId, out var response) ? response : null,
-                    ranks.TryGetValue(member.UserId, out var rank) ? rank : null))
+                    ranks.TryGetValue(member.UserId, out var rank) ? rank : null,
+                    member.UserId))
                 .ToList(),
             snapshot?.PublishedAt);
     }
@@ -297,11 +298,13 @@ public sealed class InvitationService
         }
 
         // L'écriture vérifie elle-même la réponse d'avant : deux appuis en même temps ne se croisent pas.
+        var excluded = match.LinkedAccounts ?? [];
         await PromoteIfAutoAsync(ownerId, targetId, match, cancellationToken);
         var saved = await _store.SaveRsvpAsync(
             new RsvpRecord(ownerId, targetId, userId, next, now),
             RsvpRules.Sources(next),
-            RsvpRules.Capacity(match),
+            excluded.Contains(userId) ? null : RsvpRules.Capacity(match),
+            excluded,
             cancellationToken);
         if (saved is null)
         {
@@ -323,7 +326,8 @@ public sealed class InvitationService
         var match = ParseMatch(snapshot)
             ?? throw new InvitationRequestException(
                 404, "not_published", "Le match n'est pas publié : publie-le d'abord pour ses invités.");
-        return await _store.PromoteWaitingAsync(ownerId, matchId, RsvpRules.Capacity(match), 1, cancellationToken);
+        return await _store.PromoteWaitingAsync(
+            ownerId, matchId, RsvpRules.Capacity(match), 1, match.LinkedAccounts ?? [], cancellationToken);
     }
 
     // Avec la promotion automatique, une place libre (retrait, ou places agrandies par l'organisateur) va au premier de
@@ -333,7 +337,8 @@ public sealed class InvitationService
     {
         if (match.AutoPromote)
         {
-            await _store.PromoteWaitingAsync(ownerId, targetId, RsvpRules.Capacity(match), null, cancellationToken);
+            await _store.PromoteWaitingAsync(
+                ownerId, targetId, RsvpRules.Capacity(match), null, match.LinkedAccounts ?? [], cancellationToken);
         }
     }
 
@@ -373,6 +378,7 @@ public sealed class InvitationService
         await PromoteIfAutoAsync(ownerId, targetId, match, cancellationToken);
         var records = await _store.ListRsvpAsync(ownerId, targetId, cancellationToken);
         var ranks = RsvpRules.WaitingRanks(records.Select(record => (record.UserId, record.Response, record.AnsweredAt)));
+        var linked = match.LinkedAccounts ?? [];
 
         IReadOnlyList<RsvpEntry>? answers = null;
         if (match.ShowAnswers)
@@ -390,7 +396,7 @@ public sealed class InvitationService
 
         return new MatchRsvp(
             records.FirstOrDefault(record => record.UserId == userId)?.Response,
-            records.Count(record => record.Response == RsvpResponse.Yes),
+            records.Count(record => record.Response == RsvpResponse.Yes && !linked.Contains(record.UserId)),
             records.Count(record => record.Response == RsvpResponse.Maybe),
             records.Count(record => record.Response == RsvpResponse.No),
             RsvpRules.MaybeDeadline(match),
