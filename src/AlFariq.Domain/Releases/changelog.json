@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.40.0",
+      "date": "2026-12-20",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Les rôles d'une équipe sont désormais gardés et vérifiés par le serveur. Le propriétaire de l'équipe donne à ses membres le rôle d'organisateur, d'entraîneur ou de joueur depuis le panneau d'invitation ; un entraîneur ou un organisateur peut alors créer un lien d'invitation pour l'équipe, un joueur ne le peut pas. Le rôle ne vient jamais de ce que l'organisateur publie.",
+            "en": "Team roles are now kept and checked by the server. The team owner gives members the organizer, coach or player role from the invitation panel; a coach or an organizer can then create an invitation link for the team, a player cannot. The role never comes from what the organizer publishes.",
+            "ar": "أصبحت أدوار الفريق محفوظة ومتحقَّقًا منها في الخادم. يمنح مالك الفريق أعضاءه دور المنظّم أو المدرّب أو اللاعب من لوحة الدعوة؛ ويمكن عندئذ للمدرّب أو المنظّم إنشاء رابط دعوة للفريق، بينما لا يستطيع اللاعب ذلك. ولا يأتي الدور أبدًا مما ينشره المنظّم."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.39.0",
       "date": "2026-12-20",
       "changes": [

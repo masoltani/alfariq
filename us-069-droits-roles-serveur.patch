@@ -1,0 +1,1097 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 1ba47b8..a87e17b 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.39.0</Version>
++    <Version>0.40.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/backend.md b/docs/backend.md
+index 89aa87a..12fb860 100644
+--- a/docs/backend.md
++++ b/docs/backend.md
+@@ -41,6 +41,7 @@ Ne jamais modifier une migration déjà appliquée dans un environnement.
+ - **Synchronisation (US-022)** : `POST /sync`, protégé par le jeton Supabase. Variables de l'API : `Supabase__Url` (obligatoire pour la synchronisation) et, pour un ancien projet à clé partagée, `Supabase__JwtSecret`. Voir `docs/sync.md`.
+ - **Invitations (US-026)** : `POST /invitations`, `GET /invitations`, `DELETE /invitations/{id}`, `POST /invitations/accept`, `GET /invitations/joined`, `POST /invitations/preview` et la page d'aperçu publique `GET /i/{jeton}`. Variables de l'API : `Invitations__PublicUrl` (adresse publique de l'API, celle que porte le lien partagé ; sinon l'adresse de la requête) et `Invitations__AppUrl` (adresse de la PWA, vers laquelle mène la page d'aperçu, par exemple `https://masoltani.github.io/alfariq`). Les jetons sont stockés hachés, ne sont jamais journalisés (ne pas ajouter de journal du chemin de `/i/…`) et les points d'entrée ont une limite de débit (30 par minute). La migration `Invitations` doit être appliquée avant le déploiement.
+ - **Partage de l'équipe (US-067)** : `PUT` et `DELETE /invitations/shared/team/{équipe}`, `GET /invitations/joined/{adhésion}/team` et `DELETE /invitations/joined/{adhésion}`. Table `shared_snapshots` (migration `SharedSnapshots`, à appliquer avant le déploiement) : une copie JSON de 64 Ko au plus par organisateur et par équipe, lue seulement par ceux qui sont entrés par un lien de cette équipe. **US-068** : même table pour un match (`PUT` et `DELETE /invitations/shared/match/{match}`, `GET /invitations/joined/{adhésion}/match`), sans migration de plus.
++- **Rôles d'équipe (US-069)** : `PUT /invitations/team/{équipe}/members/{compte}/role` (propriétaire) et `POST /invitations/joined/{adhésion}/links` (président, entraîneur, organisateur). Table `team_roles` (migration `TeamRoles`, à appliquer avant le déploiement). Le rôle n'est jamais lu dans l'instantané publié.
+ - **Notifications (US-031)** : `GET /notifications`, `GET /notifications/unread`, `POST /notifications/read`. Table `notifications` (migration `Notifications`, à appliquer avant le déploiement) ; création à la volée, sans tâche planifiée.
+ - **Liaison joueur ↔ compte (US-028)** : pas de table ni de migration ; le compte des membres est renvoyé à l'organisateur de leurs liens, et la copie du match porte les comptes reliés.
+ - **Liste d'attente (US-029)** : `POST /invitations/shared/match/{match}/promote` (organisateur). Migration `WaitingList` (à appliquer avant le déploiement) ; comptage de places sous `pg_advisory_xact_lock`.
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index be8b284..3b830ad 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -669,6 +669,8 @@ Critères d'acceptation :
+ - Toute publication ou modification est refusée si le rôle ne l'autorise pas.
+ - Les règles reprennent celles de l'US-025.
+ 
++**Note (US-069)** : le rôle d'un membre est gardé dans la table `team_roles` (migration `TeamRoles` : propriétaire, équipe, membre, rôle ; pas de ligne = joueur) et **jamais lu dans l'instantané** que l'organisateur publie (les rôles de `TeamSnapshot` ne servent qu'à l'affichage). Le propriétaire de l'équipe, qui publie depuis son appareil, en est toujours le président ; il donne le rôle de joueur, d'organisateur ou d'entraîneur à un membre entré par un de ses liens (`PUT /invitations/team/{équipe}/members/{compte}/role`, `SetMemberRoleAsync`) ; le rôle de président ne s'attribue pas, il se transmet depuis l'appareil (US-025) : le serveur répond 400. Les droits reprennent `TeamAccess` (US-025) via `ServerTeamRules` : le président et l'entraîneur modifient la composition, le président seul gère l'équipe, **le président, l'entraîneur et l'organisateur invitent**. Application côté serveur : un membre dont le rôle permet d'inviter crée un lien pour l'équipe qu'il a rejointe (`POST /invitations/joined/{adhésion}/links`) ; le lien est **au nom du propriétaire** (il le voit dans sa liste, avec les mêmes limites de 20 liens actifs, et peut le révoquer) ; un joueur reçoit 403 `forbidden`. Toute publication, modification ou révocation reste attachée à l'identité de l'appelant : un membre qui publie une équipe publie la sienne, jamais celle du propriétaire. Le rôle du membre est rendu par « Mes adhésions », la page de l'équipe (`MyRole`) et la liste du propriétaire. **Limites** : la modification de la composition par un entraîneur ou un président autre que le propriétaire n'existe pas encore (elle suppose l'espace partagé de l'US-070) ; un membre ne peut ni lister ni révoquer les liens (seul le propriétaire) ; le rôle n'est pas notifié au membre (US-031 ne le couvre pas).
++
+ ### US-070 — Espace d'équipe modifiable à plusieurs
+ En tant que membre autorisé, je veux modifier l'effectif et les matchs d'une équipe partagée afin de travailler à plusieurs.
+ Priorité : C — Taille : L (à découper avant de commencer) — Dépend de : US-069
+diff --git a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+index 40c6d1d..0bfb285 100644
+--- a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
++++ b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+@@ -47,6 +47,12 @@ public static class InvitationEndpoints
+         endpoints.MapPost("/invitations/joined/{invitationId:guid}/respond", RespondAsync)
+             .RequireAuthorization()
+             .RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapPut("/invitations/team/{teamId:guid}/members/{memberId:guid}/role", SetMemberRoleAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapPost("/invitations/joined/{invitationId:guid}/links", CreateMemberLinkAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(RateLimitPolicy);
+         endpoints.MapDelete("/invitations/joined/{invitationId:guid}", LeaveAsync)
+             .RequireAuthorization()
+             .RequireRateLimiting(RateLimitPolicy);
+@@ -131,6 +137,18 @@ public static class InvitationEndpoints
+         await RunAsync(http, async (service, userId) =>
+             Results.Ok(new PromotedResult(await service.PromoteNextAsync(userId, matchId, cancellationToken))));
+ 
++    private static async Task<IResult> SetMemberRoleAsync(
++        Guid teamId, Guid memberId, SetRoleRequest request, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++            Results.Ok(new SetRoleRequest(
++                await service.SetMemberRoleAsync(userId, teamId, memberId, request, cancellationToken))));
++
++    private static async Task<IResult> CreateMemberLinkAsync(
++        Guid invitationId, CreateMemberLinkRequest request, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++            Results.Ok(await service.CreateMemberLinkAsync(
++                userId, invitationId, request, LinkBase(http), cancellationToken)));
++
+     private static async Task<IResult> RespondAsync(
+         Guid invitationId, RespondRequest request, HttpContext http, CancellationToken cancellationToken) =>
+         await RunAsync(http, async (service, userId) =>
+diff --git a/src/AlFariq.Api/Invitations/InvitationService.cs b/src/AlFariq.Api/Invitations/InvitationService.cs
+index 3da9c0a..b6cb988 100644
+--- a/src/AlFariq.Api/Invitations/InvitationService.cs
++++ b/src/AlFariq.Api/Invitations/InvitationService.cs
+@@ -109,6 +109,9 @@ public sealed class InvitationService
+         // à la lecture, sans tâche planifiée).
+         IReadOnlyDictionary<Guid, RsvpResponse> answers = new Dictionary<Guid, RsvpResponse>();
+         IReadOnlyDictionary<Guid, int> ranks = new Dictionary<Guid, int>();
++        IReadOnlyDictionary<Guid, TeamRole> roles = target == InvitationTarget.Team
++            ? await _store.ListRolesAsync(ownerId, targetId, cancellationToken)
++            : new Dictionary<Guid, TeamRole>();
+         if (target == InvitationTarget.Match)
+         {
+             if (ParseMatch(snapshot) is { } match)
+@@ -130,7 +133,8 @@ public sealed class InvitationService
+                     member.JoinedAt,
+                     answers.TryGetValue(member.UserId, out var response) ? response : null,
+                     ranks.TryGetValue(member.UserId, out var rank) ? rank : null,
+-                    member.UserId))
++                    member.UserId,
++                    target == InvitationTarget.Team ? roles.GetValueOrDefault(member.UserId, TeamRole.Player) : null))
+                 .ToList(),
+             snapshot?.PublishedAt);
+     }
+@@ -200,7 +204,9 @@ public sealed class InvitationService
+                 404, "not_published", "L'organisateur n'a pas encore publié l'équipe.");
+         }
+ 
+-        return new SharedTeam(invitationId, team, view.Snapshot.PublishedAt);
++        var myRole = (await _store.ListRolesAsync(view.Invitation.OwnerId, view.Invitation.TargetId, cancellationToken))
++            .GetValueOrDefault(userId, TeamRole.Player);
++        return new SharedTeam(invitationId, team, view.Snapshot.PublishedAt, myRole);
+     }
+ 
+     /// <summary>Publie la copie d'un match pour ses invités (US-068), ou la remplace.</summary>
+@@ -581,6 +587,10 @@ public sealed class InvitationService
+                         cancellationToken);
+                 }
+ 
++                var acceptedRole = invitation.Target == InvitationTarget.Team
++                    ? (await _store.ListRolesAsync(invitation.OwnerId, invitation.TargetId, cancellationToken))
++                        .GetValueOrDefault(userId, TeamRole.Player)
++                    : (TeamRole?)null;
+                 var joined = new JoinedInvitation(
+                     invitation.Id,
+                     invitation.Target,
+@@ -588,7 +598,7 @@ public sealed class InvitationService
+                     invitation.Title,
+                     invitation.StartsAt,
+                     invitation.Location,
+-                    invitation.Target == InvitationTarget.Team ? TeamRole.Player : null,
++                    acceptedRole,
+                     result.JoinedAt!.Value);
+                 return new AcceptedInvitation(joined, result.Outcome == AcceptOutcome.AlreadyMember);
+             case AcceptOutcome.Revoked:
+@@ -604,8 +614,10 @@ public sealed class InvitationService
+         }
+     }
+ 
+-    public async Task<JoinedList> JoinedAsync(Guid userId, CancellationToken cancellationToken) =>
+-        new((await _store.JoinedAsync(userId, cancellationToken))
++    public async Task<JoinedList> JoinedAsync(Guid userId, CancellationToken cancellationToken)
++    {
++        var roles = await _store.RolesOfAsync(userId, cancellationToken);
++        return new((await _store.JoinedAsync(userId, cancellationToken))
+             .GroupBy(item => (item.Invitation.OwnerId, item.Invitation.Target, item.Invitation.TargetId))
+             .Select(group => group.MaxBy(item => item.JoinedAt))
+             .Select(item => new JoinedInvitation(
+@@ -615,9 +627,84 @@ public sealed class InvitationService
+                 item.Invitation.Title,
+                 item.Invitation.StartsAt,
+                 item.Invitation.Location,
+-                item.Invitation.Target == InvitationTarget.Team ? TeamRole.Player : null,
++                item.Invitation.Target == InvitationTarget.Team
++                    ? roles.GetValueOrDefault((item.Invitation.OwnerId, item.Invitation.TargetId), TeamRole.Player)
++                    : null,
+                 item.JoinedAt))
+             .ToList());
++    }
++
++    /// <summary>
++    /// Le propriétaire de l'équipe donne un rôle à l'un de ses membres (US-069). Le rôle de président ne s'attribue
++    /// pas : il se transmet, depuis l'appareil. Le propriétaire n'est pas un membre : il est toujours le président.
++    /// </summary>
++    /// <exception cref="InvitationRequestException">
++    /// <c>invalid</c> : rôle inconnu ou non attribuable ; <c>not_found</c> : cette personne n'est pas entrée dans l'équipe.
++    /// </exception>
++    public async Task<TeamRole> SetMemberRoleAsync(
++        Guid ownerId, Guid teamId, Guid memberId, SetRoleRequest request, CancellationToken cancellationToken)
++    {
++        if (request is null || !Enum.IsDefined(request.Role) || !ServerTeamRules.IsAssignable(request.Role))
++        {
++            throw new InvitationRequestException(
++                400, "invalid", "Ce rôle ne s'attribue pas : le président se transmet depuis l'appareil de l'équipe.");
++        }
++
++        var members = await _store.MembersAsync(ownerId, InvitationTarget.Team, teamId, cancellationToken);
++        if (members.All(member => member.UserId != memberId))
++        {
++            throw new InvitationRequestException(404, "not_found", "Cette personne n'est pas dans l'équipe.");
++        }
++
++        await _store.SetRoleAsync(ownerId, teamId, memberId, request.Role, _clock.GetUtcNow(), cancellationToken);
++        return request.Role;
++    }
++
++    /// <summary>
++    /// Un membre qui a le droit d'inviter (président, entraîneur ou organisateur, comme dans l'US-025) crée un lien
++    /// pour l'équipe qu'il a rejointe. Le lien est au nom du propriétaire, qui le voit et peut le révoquer. Le rôle est
++    /// celui que le serveur garde, jamais celui que la demande ou l'instantané annonce.
++    /// </summary>
++    /// <exception cref="InvitationRequestException">
++    /// <c>not_found</c> : pas membre, ou pas une équipe ; <c>forbidden</c> : le rôle n'autorise pas d'inviter ;
++    /// <c>invalid</c> ou <c>too_many</c> comme pour la création par le propriétaire.
++    /// </exception>
++    public async Task<CreatedInvitation> CreateMemberLinkAsync(
++        Guid userId, Guid invitationId, CreateMemberLinkRequest request, string linkBase, CancellationToken cancellationToken)
++    {
++        if (request is null)
++        {
++            throw new InvitationRequestException(400, "invalid", "Demande vide.");
++        }
++
++        var view = await _store.MemberViewAsync(userId, invitationId, cancellationToken);
++        if (view is null || view.Invitation.Target != InvitationTarget.Team)
++        {
++            throw new InvitationRequestException(404, "not_found", "Cette adhésion n'existe pas.");
++        }
++
++        var owner = view.Invitation.OwnerId;
++        var role = (await _store.ListRolesAsync(owner, view.Invitation.TargetId, cancellationToken))
++            .GetValueOrDefault(userId, TeamRole.Player);
++        if (!ServerTeamRules.AccessOf(role).CanInvite)
++        {
++            throw new InvitationRequestException(
++                403, "forbidden", "Ton rôle dans l'équipe ne permet pas d'inviter.");
++        }
++
++        return await CreateAsync(
++            owner,
++            new CreateInvitationRequest(
++                InvitationTarget.Team,
++                view.Invitation.TargetId,
++                view.Invitation.Title,
++                null,
++                null,
++                request.MaxUses,
++                request.ValidityDays),
++            linkBase,
++            cancellationToken);
++    }
+ 
+     private static InvitationStatus StatusOf(InvitationRecord record, DateTimeOffset now) =>
+         InvitationRules.StatusOf(now, record.ExpiresAt, record.RevokedAt, record.Uses, record.MaxUses);
+diff --git a/src/AlFariq.Application/Invitations/IInvitationService.cs b/src/AlFariq.Application/Invitations/IInvitationService.cs
+index 2c7d31f..fd8d4bb 100644
+--- a/src/AlFariq.Application/Invitations/IInvitationService.cs
++++ b/src/AlFariq.Application/Invitations/IInvitationService.cs
+@@ -39,6 +39,9 @@ public enum InvitationProblem
+     /// <summary>Le serveur a refusé la demande.</summary>
+     Invalid,
+ 
++    /// <summary>Mon rôle dans l'équipe ne permet pas cette action (US-069).</summary>
++    Forbidden,
++
+     Server,
+ }
+ 
+@@ -112,6 +115,19 @@ public interface IInvitationService
+     /// </summary>
+     Task<InvitationResult<int>> PromoteNextAsync(Guid matchId, CancellationToken cancellationToken = default);
+ 
++    /// <summary>
++    /// Je donne un rôle à l'un des membres de mon équipe (US-069) ; seul le propriétaire le peut, et le président ne
++    /// s'attribue pas.
++    /// </summary>
++    Task<InvitationResult<bool>> SetMemberRoleAsync(
++        Guid teamId, Guid memberId, TeamRole role, CancellationToken cancellationToken = default);
++
++    /// <summary>
++    /// Je crée un lien d'invitation pour l'équipe que j'ai rejointe (US-069) ; refusé si mon rôle ne permet pas d'inviter.
++    /// </summary>
++    Task<InvitationResult<CreatedInvitation>> CreateMemberLinkAsync(
++        Guid invitationId, int maxUses, int validityDays, CancellationToken cancellationToken = default);
++
+     /// <summary>Mes notifications (US-031), les plus récentes d'abord.</summary>
+     Task<InvitationResult<NotificationList>> ListNotificationsAsync(CancellationToken cancellationToken = default);
+ 
+diff --git a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+index 40f59bb..4a340ed 100644
+--- a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
++++ b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+@@ -123,6 +123,29 @@ public sealed class InvitationClient : IInvitationService
+             : InvitationResult<int>.Failure(result.Problem!.Value);
+     }
+ 
++    public async Task<InvitationResult<bool>> SetMemberRoleAsync(
++        Guid teamId, Guid memberId, TeamRole role, CancellationToken cancellationToken = default)
++    {
++        var result = await SendAsync<SetRoleRequest>(
++            HttpMethod.Put,
++            $"invitations/team/{teamId}/members/{memberId}/role",
++            new SetRoleRequest(role),
++            signedIn: true,
++            cancellationToken);
++        return result.Succeeded
++            ? InvitationResult<bool>.Success(true)
++            : InvitationResult<bool>.Failure(result.Problem!.Value);
++    }
++
++    public Task<InvitationResult<CreatedInvitation>> CreateMemberLinkAsync(
++        Guid invitationId, int maxUses, int validityDays, CancellationToken cancellationToken = default) =>
++        SendAsync<CreatedInvitation>(
++            HttpMethod.Post,
++            $"invitations/joined/{invitationId}/links",
++            new CreateMemberLinkRequest(maxUses, validityDays),
++            signedIn: true,
++            cancellationToken);
++
+     public Task<InvitationResult<NotificationList>> ListNotificationsAsync(CancellationToken cancellationToken = default) =>
+         SendAsync<NotificationList>(HttpMethod.Get, "notifications", null, signedIn: true, cancellationToken);
+ 
+@@ -243,6 +266,7 @@ public sealed class InvitationClient : IInvitationService
+             "not_published" => InvitationProblem.NotPublished,
+             "locked" => InvitationProblem.Locked,
+             "closed" => InvitationProblem.Closed,
++            "forbidden" => InvitationProblem.Forbidden,
+             _ => response.StatusCode switch
+             {
+                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => InvitationProblem.Unauthorized,
+diff --git a/src/AlFariq.Domain/Invitations/InvitationContracts.cs b/src/AlFariq.Domain/Invitations/InvitationContracts.cs
+index 3779e09..5a82e98 100644
+--- a/src/AlFariq.Domain/Invitations/InvitationContracts.cs
++++ b/src/AlFariq.Domain/Invitations/InvitationContracts.cs
+@@ -67,13 +67,14 @@ public sealed record CreatedInvitation(InvitationInfo Invitation, string Link);
+ 
+ /// <summary>Une personne entrée grâce à un lien.</summary>
+ /// <param name="Response">Sa réponse au match (US-027) ; null pour une équipe ou s'il n'a pas répondu.</param>
++/// <param name="Role">Son rôle dans l'équipe (US-069), tel que le serveur le garde ; null pour un match.</param>
+ /// <param name="AccountId">
+ /// Le compte de cette personne (US-028), que l'organisateur peut relier à un joueur de son répertoire. Il ne le voit que
+ /// pour les gens entrés par ses propres liens.
+ /// </param>
+ /// <param name="WaitingRank">Son rang dans la liste d'attente (US-029), à partir de 1 ; null s'il n'y est pas.</param>
+ public sealed record InvitationMember(
+-    Guid InvitationId, string DisplayName, DateTimeOffset JoinedAt, RsvpResponse? Response = null, int? WaitingRank = null, Guid? AccountId = null);
++    Guid InvitationId, string DisplayName, DateTimeOffset JoinedAt, RsvpResponse? Response = null, int? WaitingRank = null, Guid? AccountId = null, TeamRole? Role = null);
+ 
+ /// <summary>Les liens d'une équipe ou d'un match, et ceux qui les ont utilisés.</summary>
+ /// <param name="SharedAt">Quand l'équipe a été publiée pour ses membres (US-067) ; null si elle ne l'est pas.</param>
+@@ -110,6 +111,25 @@ public sealed record JoinedInvitation(
+     TeamRole? Role,
+     DateTimeOffset JoinedAt);
+ 
++/// <summary>Le rôle que le propriétaire de l'équipe donne à un membre (US-069).</summary>
++public sealed record SetRoleRequest(TeamRole Role);
++
++/// <summary>Un nouveau lien d'invitation créé par un membre autorisé, pour l'équipe qu'il a rejointe (US-069).</summary>
++public sealed record CreateMemberLinkRequest(int MaxUses, int ValidityDays);
++
++/// <summary>
++/// Les droits d'un membre, côté serveur (US-069). Ce sont ceux de l'US-025 (<see cref="TeamAccess"/>), avec une
++/// différence : le propriétaire de l'équipe, qui publie depuis son appareil, en est toujours le président.
++/// </summary>
++public static class ServerTeamRules
++{
++    /// <summary>Les rôles que le propriétaire peut donner : celui de président se transmet, il ne s'attribue pas.</summary>
++    public static bool IsAssignable(TeamRole role) => role is TeamRole.Player or TeamRole.Organizer or TeamRole.Coach;
++
++    /// <summary>Ce que peut faire un membre de cette équipe.</summary>
++    public static TeamAccess AccessOf(TeamRole role) => new(HasPresident: true, role);
++}
++
+ /// <summary>Les adhésions d'un compte.</summary>
+ public sealed record JoinedList(IReadOnlyList<JoinedInvitation> Items);
+ 
+diff --git a/src/AlFariq.Domain/Invitations/SharedTeamContracts.cs b/src/AlFariq.Domain/Invitations/SharedTeamContracts.cs
+index 1e6ad88..65d8f7d 100644
+--- a/src/AlFariq.Domain/Invitations/SharedTeamContracts.cs
++++ b/src/AlFariq.Domain/Invitations/SharedTeamContracts.cs
+@@ -28,7 +28,11 @@ public sealed record SnapshotPublished(DateTimeOffset PublishedAt);
+ /// <summary>L'équipe que j'ai rejointe, vue par un membre.</summary>
+ /// <param name="InvitationId">Le lien par lequel j'ai rejoint l'équipe.</param>
+ /// <param name="PublishedAt">Quand l'organisateur a publié cet instantané.</param>
+-public sealed record SharedTeam(Guid InvitationId, TeamSnapshot Team, DateTimeOffset PublishedAt);
++/// <param name="MyRole">
++/// Mon rôle, tel que le serveur le garde (US-069) : jamais lu dans l'instantané, que l'organisateur écrit librement.
++/// </param>
++public sealed record SharedTeam(
++    Guid InvitationId, TeamSnapshot Team, DateTimeOffset PublishedAt, TeamRole MyRole = TeamRole.Player);
+ 
+ /// <summary>Les règles d'un instantané d'équipe (US-067).</summary>
+ public static class SharedTeamRules
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index 1447339..2d49118 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.40.0",
++      "date": "2026-12-20",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Les rôles d'une équipe sont désormais gardés et vérifiés par le serveur. Le propriétaire de l'équipe donne à ses membres le rôle d'organisateur, d'entraîneur ou de joueur depuis le panneau d'invitation ; un entraîneur ou un organisateur peut alors créer un lien d'invitation pour l'équipe, un joueur ne le peut pas. Le rôle ne vient jamais de ce que l'organisateur publie.",
++            "en": "Team roles are now kept and checked by the server. The team owner gives members the organizer, coach or player role from the invitation panel; a coach or an organizer can then create an invitation link for the team, a player cannot. The role never comes from what the organizer publishes.",
++            "ar": "أصبحت أدوار الفريق محفوظة ومتحقَّقًا منها في الخادم. يمنح مالك الفريق أعضاءه دور المنظّم أو المدرّب أو اللاعب من لوحة الدعوة؛ ويمكن عندئذ للمدرّب أو المنظّم إنشاء رابط دعوة للفريق، بينما لا يستطيع اللاعب ذلك. ولا يأتي الدور أبدًا مما ينشره المنظّم."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.39.0",
+       "date": "2026-12-20",
+diff --git a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+index 8c67702..b65c712 100644
+--- a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+@@ -128,6 +128,15 @@ public interface IInvitationStore
+     /// </summary>
+     Task<IReadOnlyList<Guid>> RemoveMaybesAsync(Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken);
+ 
++    /// <summary>Les rôles donnés aux membres d'une équipe ; un membre sans ligne est un joueur (US-069).</summary>
++    Task<IReadOnlyDictionary<Guid, TeamRole>> ListRolesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken);
++
++    /// <summary>Mes rôles dans les équipes que j'ai rejointes, par propriétaire et équipe (US-069).</summary>
++    Task<IReadOnlyDictionary<(Guid OwnerId, Guid TeamId), TeamRole>> RolesOfAsync(Guid userId, CancellationToken cancellationToken);
++
++    /// <summary>Donne, ou remplace, le rôle d'un membre d'une équipe (US-069).</summary>
++    Task SetRoleAsync(Guid ownerId, Guid teamId, Guid userId, TeamRole role, DateTimeOffset now, CancellationToken cancellationToken);
++
+     /// <summary>Retire l'instantané ; faux s'il n'y en avait pas.</summary>
+     Task<bool> DeleteSnapshotAsync(
+         Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken);
+diff --git a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+index 8866f02..8e9aac8 100644
+--- a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+@@ -80,6 +80,64 @@ public sealed class PostgresInvitationStore : IInvitationStore
+             return list;
+         });
+ 
++    public Task<IReadOnlyDictionary<Guid, TeamRole>> ListRolesAsync(
++        Guid ownerId, Guid teamId, CancellationToken cancellationToken) =>
++        WithConnectionAsync<IReadOnlyDictionary<Guid, TeamRole>>(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "SELECT user_id, role FROM alfariq.team_roles WHERE owner_id = @owner AND team_id = @team",
++                ("owner", ownerId),
++                ("team", teamId));
++            var roles = new Dictionary<Guid, TeamRole>();
++            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++            while (await reader.ReadAsync(cancellationToken))
++            {
++                roles[reader.GetGuid(0)] = Enum.Parse<TeamRole>(reader.GetString(1));
++            }
++
++            return roles;
++        });
++
++    public Task<IReadOnlyDictionary<(Guid OwnerId, Guid TeamId), TeamRole>> RolesOfAsync(
++        Guid userId, CancellationToken cancellationToken) =>
++        WithConnectionAsync<IReadOnlyDictionary<(Guid OwnerId, Guid TeamId), TeamRole>>(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "SELECT owner_id, team_id, role FROM alfariq.team_roles WHERE user_id = @user",
++                ("user", userId));
++            var roles = new Dictionary<(Guid, Guid), TeamRole>();
++            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++            while (await reader.ReadAsync(cancellationToken))
++            {
++                roles[(reader.GetGuid(0), reader.GetGuid(1))] = Enum.Parse<TeamRole>(reader.GetString(2));
++            }
++
++            return roles;
++        });
++
++    public Task SetRoleAsync(
++        Guid ownerId, Guid teamId, Guid userId, TeamRole role, DateTimeOffset now, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "INSERT INTO alfariq.team_roles (owner_id, team_id, user_id, role, updated_at) " +
++                "VALUES (@owner, @team, @user, @role, @now) " +
++                "ON CONFLICT (owner_id, team_id, user_id) DO UPDATE SET role = EXCLUDED.role, updated_at = EXCLUDED.updated_at",
++                ("owner", ownerId),
++                ("team", teamId),
++                ("user", userId),
++                ("role", role.ToString()),
++                ("now", now));
++            await command.ExecuteNonQueryAsync(cancellationToken);
++            return 0;
++        });
++
+     public Task<IReadOnlyList<InvitationMemberRecord>> MembersAsync(
+         Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
+         WithConnectionAsync<IReadOnlyList<InvitationMemberRecord>>(async connection =>
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261223000000_TeamRoles.Designer.cs b/src/AlFariq.Infrastructure/Migrations/20261223000000_TeamRoles.Designer.cs
+new file mode 100644
+index 0000000..3d09cfd
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261223000000_TeamRoles.Designer.cs
+@@ -0,0 +1,28 @@
++// <auto-generated />
++using AlFariq.Infrastructure;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Infrastructure;
++using Microsoft.EntityFrameworkCore.Migrations;
++using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++[DbContext(typeof(AlFariqDbContext))]
++[Migration("20261223000000_TeamRoles")]
++partial class TeamRoles
++{
++    /// <inheritdoc />
++    protected override void BuildTargetModel(ModelBuilder modelBuilder)
++    {
++#pragma warning disable 612, 618
++        modelBuilder
++            .HasDefaultSchema("alfariq")
++            .HasAnnotation("ProductVersion", "10.0.0")
++            .HasAnnotation("Relational:MaxIdentifierLength", 63);
++
++        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
++#pragma warning restore 612, 618
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261223000000_TeamRoles.cs b/src/AlFariq.Infrastructure/Migrations/20261223000000_TeamRoles.cs
+new file mode 100644
+index 0000000..5e0320c
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261223000000_TeamRoles.cs
+@@ -0,0 +1,46 @@
++using Microsoft.EntityFrameworkCore.Migrations;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++/// <summary>
++/// Les rôles des membres d'une équipe (US-069), écrits en SQL et lus par <c>PostgresInvitationStore</c>. Le rôle est
++/// donné par le propriétaire de l'équipe et lu ici, jamais dans l'instantané qu'il publie. Pas de ligne : joueur. Le
++/// rôle de président n'y figure pas : le propriétaire de l'équipe en est le président. Sécurité au niveau des lignes
++/// (RLS) sans politique, comme les autres tables : seule l'API y accède.
++/// </summary>
++public partial class TeamRoles : Migration
++{
++    protected override void Up(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.Sql("""
++            CREATE TABLE alfariq.team_roles (
++                owner_id uuid NOT NULL,
++                team_id uuid NOT NULL,
++                user_id uuid NOT NULL,
++                role text NOT NULL,
++                updated_at timestamptz NOT NULL,
++                CONSTRAINT pk_team_roles PRIMARY KEY (owner_id, team_id, user_id),
++                CONSTRAINT ck_team_roles_role CHECK (role IN ('Player', 'Organizer', 'Coach'))
++            )
++            """);
++        migrationBuilder.Sql("CREATE INDEX ix_team_roles_user ON alfariq.team_roles (user_id)");
++        migrationBuilder.Sql("ALTER TABLE alfariq.team_roles ENABLE ROW LEVEL SECURITY");
++        migrationBuilder.Sql("""
++            DO $$
++            BEGIN
++                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
++                    REVOKE ALL ON alfariq.team_roles FROM anon;
++                END IF;
++                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
++                    REVOKE ALL ON alfariq.team_roles FROM authenticated;
++                END IF;
++            END
++            $$
++            """);
++    }
++
++    protected override void Down(MigrationBuilder migrationBuilder) =>
++        migrationBuilder.Sql("DROP TABLE IF EXISTS alfariq.team_roles");
++}
+diff --git a/src/AlFariq.UI/Components/InvitePanel.razor b/src/AlFariq.UI/Components/InvitePanel.razor
+index 1dacba2..253883d 100644
+--- a/src/AlFariq.UI/Components/InvitePanel.razor
++++ b/src/AlFariq.UI/Components/InvitePanel.razor
+@@ -162,6 +162,17 @@
+                                             @onclick="() => LinkAsync(accountId)">@L["PlayerLink_Action"]</button>
+                                 }
+                             }
++                            @if (Target == InvitationTarget.Team && member.AccountId is { } roleAccount)
++                            {
++                                @* US-069 : le propriétaire donne un rôle ; le serveur le garde et refuse le rôle de président. *@
++                                <select aria-label="@L["TeamRoleAssign_Aria", member.DisplayName]" disabled="@_busy"
++                                        @onchange="args => SetRoleAsync(roleAccount, args.Value?.ToString())">
++                                    @foreach (var role in AssignableRoles)
++                                    {
++                                        <option value="@role" selected="@((member.Role ?? TeamRole.Player) == role)">@L[TeamLabels.RoleKey(role)]</option>
++                                    }
++                                </select>
++                            }
+                             @if (Target == InvitationTarget.Match)
+                             {
+                                 <span class="badge">@L[member.Response is { } response ? $"Rsvp_Status_{response}" : "Rsvp_Status_None"]@(member.WaitingRank is { } rank ? " " + L["Rsvp_WaitingRankOf", rank].Value : "")</span>
+@@ -360,6 +371,34 @@
+         }
+     }
+ 
++    private static readonly TeamRole[] AssignableRoles =
++        Enum.GetValues<TeamRole>().Where(ServerTeamRules.IsAssignable).ToArray();
++
++    private async Task SetRoleAsync(Guid accountId, string? value)
++    {
++        if (_busy || !Enum.TryParse<TeamRole>(value, out var role))
++        {
++            return;
++        }
++
++        _busy = true;
++        _error = null;
++        try
++        {
++            var result = await Invitations.SetMemberRoleAsync(TargetId, accountId, role);
++            if (!result.Succeeded)
++            {
++                _error = ProblemKey(result.Problem!.Value);
++            }
++
++            await LoadAsync();
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
+     private async Task PromoteAsync()
+     {
+         _busy = true;
+diff --git a/src/AlFariq.UI/Components/MemberInvite.razor b/src/AlFariq.UI/Components/MemberInvite.razor
+new file mode 100644
+index 0000000..215e439
+--- /dev/null
++++ b/src/AlFariq.UI/Components/MemberInvite.razor
+@@ -0,0 +1,88 @@
++@using AlFariq.Application
++@using AlFariq.Application.Invitations
++@inject IStringLocalizer<Strings> L
++@inject IInvitationService Invitations
++@inject IShareService Share
++
++@* US-069 : un membre dont le rôle permet d'inviter (président, entraîneur, organisateur) crée un lien pour l'équipe. *@
++<div class="card">
++    <h2>@L["MemberInvite_Title"]</h2>
++    <p class="hint">@L["MemberInvite_Hint"]</p>
++    <form @onsubmit="CreateAsync" @onsubmit:preventDefault>
++        <div class="field">
++            <label for="member-places-@_uid">@L["Invite_Places"]</label>
++            <input id="member-places-@_uid" type="number" inputmode="numeric" min="@InvitationRules.MinUses"
++                   max="@InvitationRules.MaxUses" @bind="_places" />
++        </div>
++        <div class="actions">
++            <button type="submit" class="button button--small" disabled="@_busy">@L["Invite_Create"]</button>
++        </div>
++    </form>
++    <div role="status">
++        @if (_error is not null)
++        {
++            <p class="field__error" role="alert">@L[_error]</p>
++        }
++        @if (_copied)
++        {
++            <p class="form-success">@L["Invite_Copied"]</p>
++        }
++    </div>
++    @if (_created is not null)
++    {
++        <div class="field">
++            <label for="member-link-@_uid">@L["Invite_LinkLabel"]</label>
++            <input id="member-link-@_uid" type="text" readonly dir="ltr" value="@_created.Link" />
++        </div>
++        <p class="hint">@L["Invite_LinkOnce"]</p>
++        <div class="actions">
++            <button type="button" class="button button--small button--ghost" @onclick="CopyAsync">@L["Invite_Copy"]</button>
++        </div>
++    }
++</div>
++
++@code {
++    private const int ValidityDays = 7;
++
++    private readonly string _uid = Guid.NewGuid().ToString("N")[..6];
++    private int _places = 10;
++    private bool _busy;
++    private bool _copied;
++    private string? _error;
++    private CreatedInvitation? _created;
++
++    /// <summary>Le lien par lequel j'ai rejoint l'équipe.</summary>
++    [Parameter, EditorRequired] public Guid InvitationId { get; set; }
++
++    private async Task CreateAsync()
++    {
++        if (_busy)
++        {
++            return;
++        }
++
++        _busy = true;
++        _error = null;
++        _copied = false;
++        try
++        {
++            var result = await Invitations.CreateMemberLinkAsync(
++                InvitationId, Math.Clamp(_places, InvitationRules.MinUses, InvitationRules.MaxUses), ValidityDays);
++            if (result.Succeeded)
++            {
++                _created = result.Value;
++            }
++            else
++            {
++                _created = null;
++                _error = InvitePanel.ProblemKey(result.Problem!.Value);
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    private async Task CopyAsync() => _copied = _created is not null && await Share.CopyTextAsync(_created.Link);
++}
+diff --git a/src/AlFariq.UI/Pages/SharedTeamPage.razor b/src/AlFariq.UI/Pages/SharedTeamPage.razor
+index 8d88dfc..d4e32f2 100644
+--- a/src/AlFariq.UI/Pages/SharedTeamPage.razor
++++ b/src/AlFariq.UI/Pages/SharedTeamPage.razor
+@@ -98,6 +98,11 @@
+             }
+         </div>
+ 
++        @if (ServerTeamRules.AccessOf(shared.MyRole).CanInvite)
++        {
++            <MemberInvite InvitationId="InvitationId" />
++        }
++
+         <div class="card">
+             <p class="hint">@L["Shared_LeaveHint"]</p>
+             <div class="actions">
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index f9722ff..504cc7c 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -893,6 +893,10 @@
+   <data name="Notif_MaybeRemoved" xml:space="preserve"><value>أُزلت من «{1}»: لم يُؤكَّد ردّك «ربما» في الوقت المناسب.</value></data>
+   <data name="Notif_MatchChanged" xml:space="preserve"><value>تغيّر موعد «{1}» أو مكانها.</value></data>
+   <data name="Notif_MatchCancelled" xml:space="preserve"><value>أُلغيت «{1}».</value></data>
++  <data name="TeamRoleAssign_Aria" xml:space="preserve"><value>دور {0}</value></data>
++  <data name="MemberInvite_Title" xml:space="preserve"><value>الدعوة إلى الفريق</value></data>
++  <data name="MemberInvite_Hint" xml:space="preserve"><value>يتيح لك دورك إنشاء رابط دعوة. يراه منظّم الفريق ويمكنه إلغاؤه.</value></data>
++  <data name="Invite_Problem_Forbidden" xml:space="preserve"><value>دورك في الفريق لا يسمح بهذا الإجراء.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index 668f9e5..767bc9f 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -893,6 +893,10 @@
+   <data name="Notif_MaybeRemoved" xml:space="preserve"><value>You were removed from “{1}”: your “maybe” was not confirmed in time.</value></data>
+   <data name="Notif_MatchChanged" xml:space="preserve"><value>“{1}” has a new date or place.</value></data>
+   <data name="Notif_MatchCancelled" xml:space="preserve"><value>“{1}” is cancelled.</value></data>
++  <data name="TeamRoleAssign_Aria" xml:space="preserve"><value>Role of {0}</value></data>
++  <data name="MemberInvite_Title" xml:space="preserve"><value>Invite to the team</value></data>
++  <data name="MemberInvite_Hint" xml:space="preserve"><value>Your role lets you create an invitation link. The team organizer sees it and can revoke it.</value></data>
++  <data name="Invite_Problem_Forbidden" xml:space="preserve"><value>Your role in the team does not allow this action.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index cbdb9f8..a6a39fa 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -913,6 +913,10 @@
+   <data name="Notif_MaybeRemoved" xml:space="preserve"><value>Tu as été retiré de « {1} » : ton « peut-être » n'a pas été confirmé à temps.</value></data>
+   <data name="Notif_MatchChanged" xml:space="preserve"><value>« {1} » a changé de date ou de lieu.</value></data>
+   <data name="Notif_MatchCancelled" xml:space="preserve"><value>« {1} » est annulé.</value></data>
++  <data name="TeamRoleAssign_Aria" xml:space="preserve"><value>Rôle de {0}</value></data>
++  <data name="MemberInvite_Title" xml:space="preserve"><value>Inviter dans l'équipe</value></data>
++  <data name="MemberInvite_Hint" xml:space="preserve"><value>Ton rôle te permet de créer un lien d'invitation. L'organisateur de l'équipe le voit et peut le révoquer.</value></data>
++  <data name="Invite_Problem_Forbidden" xml:space="preserve"><value>Ton rôle dans l'équipe ne permet pas cette action.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>
+diff --git a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+index f5efb8f..a9c9431 100644
+--- a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
++++ b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+@@ -14,6 +14,7 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+     private readonly List<InvitationMemberRecord> _members = [];
+     private readonly Dictionary<(Guid Owner, InvitationTarget Target, Guid TargetId), SnapshotRecord> _snapshots = [];
+     private readonly List<RsvpRecord> _rsvps = [];
++    private readonly Dictionary<(Guid Owner, Guid Team, Guid User), TeamRole> _roles = [];
+ 
+     public IReadOnlyList<InvitationRecord> Links
+     {
+@@ -301,4 +302,35 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+             return Task.FromResult<IReadOnlyList<Guid>>(removed);
+         }
+     }
++
++    public Task<IReadOnlyDictionary<Guid, TeamRole>> ListRolesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult<IReadOnlyDictionary<Guid, TeamRole>>(_roles
++                .Where(item => item.Key.Owner == ownerId && item.Key.Team == teamId)
++                .ToDictionary(item => item.Key.User, item => item.Value));
++        }
++    }
++
++    public Task<IReadOnlyDictionary<(Guid OwnerId, Guid TeamId), TeamRole>> RolesOfAsync(Guid userId, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult<IReadOnlyDictionary<(Guid OwnerId, Guid TeamId), TeamRole>>(_roles
++                .Where(item => item.Key.User == userId)
++                .ToDictionary(item => (item.Key.Owner, item.Key.Team), item => item.Value));
++        }
++    }
++
++    public Task SetRoleAsync(
++        Guid ownerId, Guid teamId, Guid userId, TeamRole role, DateTimeOffset now, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            _roles[(ownerId, teamId, userId)] = role;
++        }
++
++        return Task.CompletedTask;
++    }
+ }
+diff --git a/tests/AlFariq.Api.Tests/TeamRolesServiceTests.cs b/tests/AlFariq.Api.Tests/TeamRolesServiceTests.cs
+new file mode 100644
+index 0000000..1f15ecf
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/TeamRolesServiceTests.cs
+@@ -0,0 +1,220 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>US-069 : les rôles sont gardés et appliqués par le serveur, jamais lus dans ce que le client envoie.</summary>
++public class TeamRolesServiceTests
++{
++    private const string LinkBase = "https://api.example.test";
++
++    private static readonly DateTimeOffset Start = new(2026, 12, 20, 10, 0, 0, TimeSpan.Zero);
++
++    private readonly InMemoryInvitationStore _store = new();
++    private readonly InvitationService _service;
++    private readonly Guid _owner = Guid.NewGuid();
++    private readonly Guid _teamId = Guid.NewGuid();
++
++    public TeamRolesServiceTests() => _service = new InvitationService(_store, new FixedClock(Start));
++
++    private static TeamSnapshot Team(params SharedMember[] members) => new(
++        "Les Aigles", SportCatalog.FootballCode, "green", 5, members, []);
++
++    private Task PublishAsync(TeamSnapshot team) =>
++        _service.PublishTeamAsync(_owner, _teamId, team, CancellationToken.None);
++
++    private async Task<(Guid User, Guid Invitation)> JoinAsync(string name)
++    {
++        var created = await _service.CreateAsync(
++            _owner,
++            new CreateInvitationRequest(InvitationTarget.Team, _teamId, "Les Aigles", null, null, 20, 7),
++            LinkBase,
++            CancellationToken.None);
++        var token = created.Link[(created.Link.LastIndexOf('/') + 1)..];
++        var user = Guid.NewGuid();
++        var accepted = await _service.AcceptAsync(user, new AcceptInvitationRequest(token, name), CancellationToken.None);
++        return (user, accepted.Joined.InvitationId);
++    }
++
++    private Task<TeamRole> SetRoleAsync(Guid member, TeamRole role) =>
++        _service.SetMemberRoleAsync(_owner, _teamId, member, new SetRoleRequest(role), CancellationToken.None);
++
++    private static async Task<string> CodeOfAsync(Func<Task> action) =>
++        (await action.Should().ThrowAsync<InvitationRequestException>()).Which.Code;
++
++    [Fact]
++    public async Task A_new_member_is_a_player_until_the_owner_says_otherwise()
++    {
++        // Arrange
++        await PublishAsync(Team());
++
++        // Act
++        var guest = await JoinAsync("Sami");
++        var joined = await _service.JoinedAsync(guest.User, CancellationToken.None);
++        var shared = await _service.SharedTeamAsync(guest.User, guest.Invitation, CancellationToken.None);
++
++        // Assert
++        joined.Items.Single().Role.Should().Be(TeamRole.Player);
++        shared.MyRole.Should().Be(TeamRole.Player);
++    }
++
++    [Fact]
++    public async Task The_role_given_by_the_owner_is_seen_by_the_member_and_by_the_owner()
++    {
++        // Arrange
++        await PublishAsync(Team());
++        var guest = await JoinAsync("Sami");
++
++        // Act
++        await SetRoleAsync(guest.User, TeamRole.Coach);
++        var joined = await _service.JoinedAsync(guest.User, CancellationToken.None);
++        var shared = await _service.SharedTeamAsync(guest.User, guest.Invitation, CancellationToken.None);
++        var list = await _service.ListAsync(_owner, InvitationTarget.Team, _teamId, CancellationToken.None);
++
++        // Assert
++        joined.Items.Single().Role.Should().Be(TeamRole.Coach);
++        shared.MyRole.Should().Be(TeamRole.Coach);
++        list.Members.Single().Role.Should().Be(TeamRole.Coach);
++    }
++
++    [Fact]
++    public async Task The_role_the_published_snapshot_announces_is_never_trusted()
++    {
++        // Arrange
++        await PublishAsync(Team(new SharedMember("Sami", TeamRole.President, null)));
++        var guest = await JoinAsync("Sami");
++
++        // Act
++        var shared = await _service.SharedTeamAsync(guest.User, guest.Invitation, CancellationToken.None);
++        var create = () => _service.CreateMemberLinkAsync(
++            guest.User, guest.Invitation, new CreateMemberLinkRequest(5, 7), LinkBase, CancellationToken.None);
++
++        // Assert
++        shared.MyRole.Should().Be(TeamRole.Player);
++        (await CodeOfAsync(create)).Should().Be("forbidden");
++    }
++
++    [Fact]
++    public async Task The_president_role_is_transferred_not_assigned()
++    {
++        // Arrange
++        await PublishAsync(Team());
++        var guest = await JoinAsync("Sami");
++
++        // Act
++        var assign = () => SetRoleAsync(guest.User, TeamRole.President);
++
++        // Assert
++        (await CodeOfAsync(assign)).Should().Be("invalid");
++    }
++
++    [Fact]
++    public async Task A_role_can_only_be_given_to_someone_who_joined_the_team_of_the_caller()
++    {
++        // Arrange
++        await PublishAsync(Team());
++        var guest = await JoinAsync("Sami");
++        var otherOwner = Guid.NewGuid();
++
++        // Act
++        var stranger = () => SetRoleAsync(Guid.NewGuid(), TeamRole.Coach);
++        var notMine = () => _service.SetMemberRoleAsync(
++            otherOwner, _teamId, guest.User, new SetRoleRequest(TeamRole.Coach), CancellationToken.None);
++
++        // Assert
++        (await CodeOfAsync(stranger)).Should().Be("not_found");
++        (await CodeOfAsync(notMine)).Should().Be("not_found");
++    }
++
++    [Theory]
++    [InlineData(TeamRole.Coach)]
++    [InlineData(TeamRole.Organizer)]
++    public async Task A_coach_or_an_organizer_can_create_a_link_in_the_name_of_the_owner(TeamRole role)
++    {
++        // Arrange
++        await PublishAsync(Team());
++        var guest = await JoinAsync("Sami");
++        await SetRoleAsync(guest.User, role);
++
++        // Act
++        var created = await _service.CreateMemberLinkAsync(
++            guest.User, guest.Invitation, new CreateMemberLinkRequest(5, 7), LinkBase, CancellationToken.None);
++        var list = await _service.ListAsync(_owner, InvitationTarget.Team, _teamId, CancellationToken.None);
++
++        // Assert
++        created.Invitation.Target.Should().Be(InvitationTarget.Team);
++        created.Invitation.TargetId.Should().Be(_teamId);
++        list.Invitations.Should().Contain(link => link.Id == created.Invitation.Id);
++    }
++
++    [Fact]
++    public async Task A_player_can_not_create_a_link()
++    {
++        // Arrange
++        await PublishAsync(Team());
++        var guest = await JoinAsync("Sami");
++
++        // Act
++        var create = () => _service.CreateMemberLinkAsync(
++            guest.User, guest.Invitation, new CreateMemberLinkRequest(5, 7), LinkBase, CancellationToken.None);
++
++        // Assert
++        (await CodeOfAsync(create)).Should().Be("forbidden");
++    }
++
++    [Fact]
++    public async Task Someone_who_never_joined_can_not_create_a_link()
++    {
++        // Arrange
++        await PublishAsync(Team());
++        var guest = await JoinAsync("Sami");
++
++        // Act
++        var create = () => _service.CreateMemberLinkAsync(
++            Guid.NewGuid(), guest.Invitation, new CreateMemberLinkRequest(5, 7), LinkBase, CancellationToken.None);
++
++        // Assert
++        (await CodeOfAsync(create)).Should().Be("not_found");
++    }
++
++    [Fact]
++    public async Task A_member_link_follows_the_same_limits_as_the_owner_links()
++    {
++        // Arrange
++        await PublishAsync(Team());
++        var guest = await JoinAsync("Sami");
++        await SetRoleAsync(guest.User, TeamRole.Coach);
++
++        // Act
++        var invalid = () => _service.CreateMemberLinkAsync(
++            guest.User, guest.Invitation, new CreateMemberLinkRequest(0, 7), LinkBase, CancellationToken.None);
++
++        // Assert
++        (await CodeOfAsync(invalid)).Should().Be("invalid");
++    }
++
++    [Fact]
++    public async Task A_member_can_not_publish_in_the_place_of_the_owner()
++    {
++        // Arrange
++        await PublishAsync(Team(new SharedMember("Karim", TeamRole.President, null)));
++        var guest = await JoinAsync("Sami");
++        await SetRoleAsync(guest.User, TeamRole.Coach);
++
++        // Act
++        await _service.PublishTeamAsync(
++            guest.User, _teamId, Team(new SharedMember("Intrus", TeamRole.President, null)), CancellationToken.None);
++        var shared = await _service.SharedTeamAsync(guest.User, guest.Invitation, CancellationToken.None);
++
++        // Assert
++        shared.Team.Members.Single().Name.Should().Be("Karim");
++    }
++
++    private sealed class FixedClock : TimeProvider
++    {
++        private readonly DateTimeOffset _now;
++
++        public FixedClock(DateTimeOffset now) => _now = now;
++
++        public override DateTimeOffset GetUtcNow() => _now;
++    }
++}
+diff --git a/tests/AlFariq.Domain.Tests/ServerTeamRulesTests.cs b/tests/AlFariq.Domain.Tests/ServerTeamRulesTests.cs
+new file mode 100644
+index 0000000..6842eae
+--- /dev/null
++++ b/tests/AlFariq.Domain.Tests/ServerTeamRulesTests.cs
+@@ -0,0 +1,39 @@
++namespace AlFariq.Domain.Tests;
++
++/// <summary>US-069 : les droits côté serveur reprennent ceux de l'US-025.</summary>
++public class ServerTeamRulesTests
++{
++    [Theory]
++    [InlineData(TeamRole.Player, true)]
++    [InlineData(TeamRole.Organizer, true)]
++    [InlineData(TeamRole.Coach, true)]
++    [InlineData(TeamRole.President, false)]
++    public void Only_the_president_role_can_not_be_assigned(TeamRole role, bool expected)
++    {
++        // Arrange
++
++        // Act
++        var assignable = ServerTeamRules.IsAssignable(role);
++
++        // Assert
++        assignable.Should().Be(expected);
++    }
++
++    [Theory]
++    [InlineData(TeamRole.Player, false, false, false)]
++    [InlineData(TeamRole.Organizer, true, false, false)]
++    [InlineData(TeamRole.Coach, true, true, false)]
++    [InlineData(TeamRole.President, true, true, true)]
++    public void A_member_has_the_rights_of_his_role(TeamRole role, bool invite, bool squad, bool manage)
++    {
++        // Arrange
++
++        // Act
++        var access = ServerTeamRules.AccessOf(role);
++
++        // Assert
++        access.CanInvite.Should().Be(invite);
++        access.CanEditSquad.Should().Be(squad);
++        access.CanManageTeam.Should().Be(manage);
++    }
++}

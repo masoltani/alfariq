@@ -14,6 +14,7 @@ public sealed class InMemoryInvitationStore : IInvitationStore
     private readonly List<InvitationMemberRecord> _members = [];
     private readonly Dictionary<(Guid Owner, InvitationTarget Target, Guid TargetId), SnapshotRecord> _snapshots = [];
     private readonly List<RsvpRecord> _rsvps = [];
+    private readonly Dictionary<(Guid Owner, Guid Team, Guid User), TeamRole> _roles = [];
 
     public IReadOnlyList<InvitationRecord> Links
     {
@@ -300,5 +301,36 @@ public sealed class InMemoryInvitationStore : IInvitationStore
 
             return Task.FromResult<IReadOnlyList<Guid>>(removed);
         }
+    }
+
+    public Task<IReadOnlyDictionary<Guid, TeamRole>> ListRolesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyDictionary<Guid, TeamRole>>(_roles
+                .Where(item => item.Key.Owner == ownerId && item.Key.Team == teamId)
+                .ToDictionary(item => item.Key.User, item => item.Value));
+        }
+    }
+
+    public Task<IReadOnlyDictionary<(Guid OwnerId, Guid TeamId), TeamRole>> RolesOfAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyDictionary<(Guid OwnerId, Guid TeamId), TeamRole>>(_roles
+                .Where(item => item.Key.User == userId)
+                .ToDictionary(item => (item.Key.Owner, item.Key.Team), item => item.Value));
+        }
+    }
+
+    public Task SetRoleAsync(
+        Guid ownerId, Guid teamId, Guid userId, TeamRole role, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            _roles[(ownerId, teamId, userId)] = role;
+        }
+
+        return Task.CompletedTask;
     }
 }

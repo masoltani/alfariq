@@ -39,6 +39,9 @@ public enum InvitationProblem
     /// <summary>Le serveur a refusé la demande.</summary>
     Invalid,
 
+    /// <summary>Mon rôle dans l'équipe ne permet pas cette action (US-069).</summary>
+    Forbidden,
+
     Server,
 }
 
@@ -111,6 +114,19 @@ public interface IInvitationService
     /// rend le nombre de personnes promues.
     /// </summary>
     Task<InvitationResult<int>> PromoteNextAsync(Guid matchId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Je donne un rôle à l'un des membres de mon équipe (US-069) ; seul le propriétaire le peut, et le président ne
+    /// s'attribue pas.
+    /// </summary>
+    Task<InvitationResult<bool>> SetMemberRoleAsync(
+        Guid teamId, Guid memberId, TeamRole role, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Je crée un lien d'invitation pour l'équipe que j'ai rejointe (US-069) ; refusé si mon rôle ne permet pas d'inviter.
+    /// </summary>
+    Task<InvitationResult<CreatedInvitation>> CreateMemberLinkAsync(
+        Guid invitationId, int maxUses, int validityDays, CancellationToken cancellationToken = default);
 
     /// <summary>Mes notifications (US-031), les plus récentes d'abord.</summary>
     Task<InvitationResult<NotificationList>> ListNotificationsAsync(CancellationToken cancellationToken = default);

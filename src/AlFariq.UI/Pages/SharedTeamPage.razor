@@ -98,6 +98,11 @@
             }
         </div>
 
+        @if (ServerTeamRules.AccessOf(shared.MyRole).CanInvite)
+        {
+            <MemberInvite InvitationId="InvitationId" />
+        }
+
         <div class="card">
             <p class="hint">@L["Shared_LeaveHint"]</p>
             <div class="actions">

@@ -109,6 +109,9 @@ public sealed class InvitationService
         // à la lecture, sans tâche planifiée).
         IReadOnlyDictionary<Guid, RsvpResponse> answers = new Dictionary<Guid, RsvpResponse>();
         IReadOnlyDictionary<Guid, int> ranks = new Dictionary<Guid, int>();
+        IReadOnlyDictionary<Guid, TeamRole> roles = target == InvitationTarget.Team
+            ? await _store.ListRolesAsync(ownerId, targetId, cancellationToken)
+            : new Dictionary<Guid, TeamRole>();
         if (target == InvitationTarget.Match)
         {
             if (ParseMatch(snapshot) is { } match)
@@ -130,7 +133,8 @@ public sealed class InvitationService
                     member.JoinedAt,
                     answers.TryGetValue(member.UserId, out var response) ? response : null,
                     ranks.TryGetValue(member.UserId, out var rank) ? rank : null,
-                    member.UserId))
+                    member.UserId,
+                    target == InvitationTarget.Team ? roles.GetValueOrDefault(member.UserId, TeamRole.Player) : null))
                 .ToList(),
             snapshot?.PublishedAt);
     }
@@ -200,7 +204,9 @@ public sealed class InvitationService
                 404, "not_published", "L'organisateur n'a pas encore publié l'équipe.");
         }
 
-        return new SharedTeam(invitationId, team, view.Snapshot.PublishedAt);
+        var myRole = (await _store.ListRolesAsync(view.Invitation.OwnerId, view.Invitation.TargetId, cancellationToken))
+            .GetValueOrDefault(userId, TeamRole.Player);
+        return new SharedTeam(invitationId, team, view.Snapshot.PublishedAt, myRole);
     }
 
     /// <summary>Publie la copie d'un match pour ses invités (US-068), ou la remplace.</summary>
@@ -581,6 +587,10 @@ public sealed class InvitationService
                         cancellationToken);
                 }
 
+                var acceptedRole = invitation.Target == InvitationTarget.Team
+                    ? (await _store.ListRolesAsync(invitation.OwnerId, invitation.TargetId, cancellationToken))
+                        .GetValueOrDefault(userId, TeamRole.Player)
+                    : (TeamRole?)null;
                 var joined = new JoinedInvitation(
                     invitation.Id,
                     invitation.Target,
@@ -588,7 +598,7 @@ public sealed class InvitationService
                     invitation.Title,
                     invitation.StartsAt,
                     invitation.Location,
-                    invitation.Target == InvitationTarget.Team ? TeamRole.Player : null,
+                    acceptedRole,
                     result.JoinedAt!.Value);
                 return new AcceptedInvitation(joined, result.Outcome == AcceptOutcome.AlreadyMember);
             case AcceptOutcome.Revoked:
@@ -604,8 +614,10 @@ public sealed class InvitationService
         }
     }
 
-    public async Task<JoinedList> JoinedAsync(Guid userId, CancellationToken cancellationToken) =>
-        new((await _store.JoinedAsync(userId, cancellationToken))
+    public async Task<JoinedList> JoinedAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var roles = await _store.RolesOfAsync(userId, cancellationToken);
+        return new((await _store.JoinedAsync(userId, cancellationToken))
             .GroupBy(item => (item.Invitation.OwnerId, item.Invitation.Target, item.Invitation.TargetId))
             .Select(group => group.MaxBy(item => item.JoinedAt))
             .Select(item => new JoinedInvitation(
@@ -615,9 +627,84 @@ public sealed class InvitationService
                 item.Invitation.Title,
                 item.Invitation.StartsAt,
                 item.Invitation.Location,
-                item.Invitation.Target == InvitationTarget.Team ? TeamRole.Player : null,
+                item.Invitation.Target == InvitationTarget.Team
+                    ? roles.GetValueOrDefault((item.Invitation.OwnerId, item.Invitation.TargetId), TeamRole.Player)
+                    : null,
                 item.JoinedAt))
             .ToList());
+    }
+
+    /// <summary>
+    /// Le propriétaire de l'équipe donne un rôle à l'un de ses membres (US-069). Le rôle de président ne s'attribue
+    /// pas : il se transmet, depuis l'appareil. Le propriétaire n'est pas un membre : il est toujours le président.
+    /// </summary>
+    /// <exception cref="InvitationRequestException">
+    /// <c>invalid</c> : rôle inconnu ou non attribuable ; <c>not_found</c> : cette personne n'est pas entrée dans l'équipe.
+    /// </exception>
+    public async Task<TeamRole> SetMemberRoleAsync(
+        Guid ownerId, Guid teamId, Guid memberId, SetRoleRequest request, CancellationToken cancellationToken)
+    {
+        if (request is null || !Enum.IsDefined(request.Role) || !ServerTeamRules.IsAssignable(request.Role))
+        {
+            throw new InvitationRequestException(
+                400, "invalid", "Ce rôle ne s'attribue pas : le président se transmet depuis l'appareil de l'équipe.");
+        }
+
+        var members = await _store.MembersAsync(ownerId, InvitationTarget.Team, teamId, cancellationToken);
+        if (members.All(member => member.UserId != memberId))
+        {
+            throw new InvitationRequestException(404, "not_found", "Cette personne n'est pas dans l'équipe.");
+        }
+
+        await _store.SetRoleAsync(ownerId, teamId, memberId, request.Role, _clock.GetUtcNow(), cancellationToken);
+        return request.Role;
+    }
+
+    /// <summary>
+    /// Un membre qui a le droit d'inviter (président, entraîneur ou organisateur, comme dans l'US-025) crée un lien
+    /// pour l'équipe qu'il a rejointe. Le lien est au nom du propriétaire, qui le voit et peut le révoquer. Le rôle est
+    /// celui que le serveur garde, jamais celui que la demande ou l'instantané annonce.
+    /// </summary>
+    /// <exception cref="InvitationRequestException">
+    /// <c>not_found</c> : pas membre, ou pas une équipe ; <c>forbidden</c> : le rôle n'autorise pas d'inviter ;
+    /// <c>invalid</c> ou <c>too_many</c> comme pour la création par le propriétaire.
+    /// </exception>
+    public async Task<CreatedInvitation> CreateMemberLinkAsync(
+        Guid userId, Guid invitationId, CreateMemberLinkRequest request, string linkBase, CancellationToken cancellationToken)
+    {
+        if (request is null)
+        {
+            throw new InvitationRequestException(400, "invalid", "Demande vide.");
+        }
+
+        var view = await _store.MemberViewAsync(userId, invitationId, cancellationToken);
+        if (view is null || view.Invitation.Target != InvitationTarget.Team)
+        {
+            throw new InvitationRequestException(404, "not_found", "Cette adhésion n'existe pas.");
+        }
+
+        var owner = view.Invitation.OwnerId;
+        var role = (await _store.ListRolesAsync(owner, view.Invitation.TargetId, cancellationToken))
+            .GetValueOrDefault(userId, TeamRole.Player);
+        if (!ServerTeamRules.AccessOf(role).CanInvite)
+        {
+            throw new InvitationRequestException(
+                403, "forbidden", "Ton rôle dans l'équipe ne permet pas d'inviter.");
+        }
+
+        return await CreateAsync(
+            owner,
+            new CreateInvitationRequest(
+                InvitationTarget.Team,
+                view.Invitation.TargetId,
+                view.Invitation.Title,
+                null,
+                null,
+                request.MaxUses,
+                request.ValidityDays),
+            linkBase,
+            cancellationToken);
+    }
 
     private static InvitationStatus StatusOf(InvitationRecord record, DateTimeOffset now) =>
         InvitationRules.StatusOf(now, record.ExpiresAt, record.RevokedAt, record.Uses, record.MaxUses);

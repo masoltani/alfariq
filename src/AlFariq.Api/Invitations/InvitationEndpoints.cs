@@ -47,6 +47,12 @@ public static class InvitationEndpoints
         endpoints.MapPost("/invitations/joined/{invitationId:guid}/respond", RespondAsync)
             .RequireAuthorization()
             .RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapPut("/invitations/team/{teamId:guid}/members/{memberId:guid}/role", SetMemberRoleAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapPost("/invitations/joined/{invitationId:guid}/links", CreateMemberLinkAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
         endpoints.MapDelete("/invitations/joined/{invitationId:guid}", LeaveAsync)
             .RequireAuthorization()
             .RequireRateLimiting(RateLimitPolicy);
@@ -130,6 +136,18 @@ public static class InvitationEndpoints
         Guid matchId, HttpContext http, CancellationToken cancellationToken) =>
         await RunAsync(http, async (service, userId) =>
             Results.Ok(new PromotedResult(await service.PromoteNextAsync(userId, matchId, cancellationToken))));
+
+    private static async Task<IResult> SetMemberRoleAsync(
+        Guid teamId, Guid memberId, SetRoleRequest request, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            Results.Ok(new SetRoleRequest(
+                await service.SetMemberRoleAsync(userId, teamId, memberId, request, cancellationToken))));
+
+    private static async Task<IResult> CreateMemberLinkAsync(
+        Guid invitationId, CreateMemberLinkRequest request, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            Results.Ok(await service.CreateMemberLinkAsync(
+                userId, invitationId, request, LinkBase(http), cancellationToken)));
 
     private static async Task<IResult> RespondAsync(
         Guid invitationId, RespondRequest request, HttpContext http, CancellationToken cancellationToken) =>

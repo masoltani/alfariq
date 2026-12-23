@@ -128,6 +128,15 @@ public interface IInvitationStore
     /// </summary>
     Task<IReadOnlyList<Guid>> RemoveMaybesAsync(Guid ownerId, Guid targetId, DateTimeOffset now, CancellationToken cancellationToken);
 
+    /// <summary>Les rôles donnés aux membres d'une équipe ; un membre sans ligne est un joueur (US-069).</summary>
+    Task<IReadOnlyDictionary<Guid, TeamRole>> ListRolesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken);
+
+    /// <summary>Mes rôles dans les équipes que j'ai rejointes, par propriétaire et équipe (US-069).</summary>
+    Task<IReadOnlyDictionary<(Guid OwnerId, Guid TeamId), TeamRole>> RolesOfAsync(Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>Donne, ou remplace, le rôle d'un membre d'une équipe (US-069).</summary>
+    Task SetRoleAsync(Guid ownerId, Guid teamId, Guid userId, TeamRole role, DateTimeOffset now, CancellationToken cancellationToken);
+
     /// <summary>Retire l'instantané ; faux s'il n'y en avait pas.</summary>
     Task<bool> DeleteSnapshotAsync(
         Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken);

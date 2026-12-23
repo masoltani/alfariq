@@ -67,13 +67,14 @@ public sealed record CreatedInvitation(InvitationInfo Invitation, string Link);
 
 /// <summary>Une personne entrée grâce à un lien.</summary>
 /// <param name="Response">Sa réponse au match (US-027) ; null pour une équipe ou s'il n'a pas répondu.</param>
+/// <param name="Role">Son rôle dans l'équipe (US-069), tel que le serveur le garde ; null pour un match.</param>
 /// <param name="AccountId">
 /// Le compte de cette personne (US-028), que l'organisateur peut relier à un joueur de son répertoire. Il ne le voit que
 /// pour les gens entrés par ses propres liens.
 /// </param>
 /// <param name="WaitingRank">Son rang dans la liste d'attente (US-029), à partir de 1 ; null s'il n'y est pas.</param>
 public sealed record InvitationMember(
-    Guid InvitationId, string DisplayName, DateTimeOffset JoinedAt, RsvpResponse? Response = null, int? WaitingRank = null, Guid? AccountId = null);
+    Guid InvitationId, string DisplayName, DateTimeOffset JoinedAt, RsvpResponse? Response = null, int? WaitingRank = null, Guid? AccountId = null, TeamRole? Role = null);
 
 /// <summary>Les liens d'une équipe ou d'un match, et ceux qui les ont utilisés.</summary>
 /// <param name="SharedAt">Quand l'équipe a été publiée pour ses membres (US-067) ; null si elle ne l'est pas.</param>
@@ -109,6 +110,25 @@ public sealed record JoinedInvitation(
     string? Location,
     TeamRole? Role,
     DateTimeOffset JoinedAt);
+
+/// <summary>Le rôle que le propriétaire de l'équipe donne à un membre (US-069).</summary>
+public sealed record SetRoleRequest(TeamRole Role);
+
+/// <summary>Un nouveau lien d'invitation créé par un membre autorisé, pour l'équipe qu'il a rejointe (US-069).</summary>
+public sealed record CreateMemberLinkRequest(int MaxUses, int ValidityDays);
+
+/// <summary>
+/// Les droits d'un membre, côté serveur (US-069). Ce sont ceux de l'US-025 (<see cref="TeamAccess"/>), avec une
+/// différence : le propriétaire de l'équipe, qui publie depuis son appareil, en est toujours le président.
+/// </summary>
+public static class ServerTeamRules
+{
+    /// <summary>Les rôles que le propriétaire peut donner : celui de président se transmet, il ne s'attribue pas.</summary>
+    public static bool IsAssignable(TeamRole role) => role is TeamRole.Player or TeamRole.Organizer or TeamRole.Coach;
+
+    /// <summary>Ce que peut faire un membre de cette équipe.</summary>
+    public static TeamAccess AccessOf(TeamRole role) => new(HasPresident: true, role);
+}
 
 /// <summary>Les adhésions d'un compte.</summary>
 public sealed record JoinedList(IReadOnlyList<JoinedInvitation> Items);

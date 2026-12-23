@@ -80,6 +80,64 @@ public sealed class PostgresInvitationStore : IInvitationStore
             return list;
         });
 
+    public Task<IReadOnlyDictionary<Guid, TeamRole>> ListRolesAsync(
+        Guid ownerId, Guid teamId, CancellationToken cancellationToken) =>
+        WithConnectionAsync<IReadOnlyDictionary<Guid, TeamRole>>(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "SELECT user_id, role FROM alfariq.team_roles WHERE owner_id = @owner AND team_id = @team",
+                ("owner", ownerId),
+                ("team", teamId));
+            var roles = new Dictionary<Guid, TeamRole>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                roles[reader.GetGuid(0)] = Enum.Parse<TeamRole>(reader.GetString(1));
+            }
+
+            return roles;
+        });
+
+    public Task<IReadOnlyDictionary<(Guid OwnerId, Guid TeamId), TeamRole>> RolesOfAsync(
+        Guid userId, CancellationToken cancellationToken) =>
+        WithConnectionAsync<IReadOnlyDictionary<(Guid OwnerId, Guid TeamId), TeamRole>>(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "SELECT owner_id, team_id, role FROM alfariq.team_roles WHERE user_id = @user",
+                ("user", userId));
+            var roles = new Dictionary<(Guid, Guid), TeamRole>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                roles[(reader.GetGuid(0), reader.GetGuid(1))] = Enum.Parse<TeamRole>(reader.GetString(2));
+            }
+
+            return roles;
+        });
+
+    public Task SetRoleAsync(
+        Guid ownerId, Guid teamId, Guid userId, TeamRole role, DateTimeOffset now, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "INSERT INTO alfariq.team_roles (owner_id, team_id, user_id, role, updated_at) " +
+                "VALUES (@owner, @team, @user, @role, @now) " +
+                "ON CONFLICT (owner_id, team_id, user_id) DO UPDATE SET role = EXCLUDED.role, updated_at = EXCLUDED.updated_at",
+                ("owner", ownerId),
+                ("team", teamId),
+                ("user", userId),
+                ("role", role.ToString()),
+                ("now", now));
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        });
+
     public Task<IReadOnlyList<InvitationMemberRecord>> MembersAsync(
         Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
         WithConnectionAsync<IReadOnlyList<InvitationMemberRecord>>(async connection =>

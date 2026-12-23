@@ -1,0 +1,88 @@
+@using AlFariq.Application
+@using AlFariq.Application.Invitations
+@inject IStringLocalizer<Strings> L
+@inject IInvitationService Invitations
+@inject IShareService Share
+
+@* US-069 : un membre dont le rôle permet d'inviter (président, entraîneur, organisateur) crée un lien pour l'équipe. *@
+<div class="card">
+    <h2>@L["MemberInvite_Title"]</h2>
+    <p class="hint">@L["MemberInvite_Hint"]</p>
+    <form @onsubmit="CreateAsync" @onsubmit:preventDefault>
+        <div class="field">
+            <label for="member-places-@_uid">@L["Invite_Places"]</label>
+            <input id="member-places-@_uid" type="number" inputmode="numeric" min="@InvitationRules.MinUses"
+                   max="@InvitationRules.MaxUses" @bind="_places" />
+        </div>
+        <div class="actions">
+            <button type="submit" class="button button--small" disabled="@_busy">@L["Invite_Create"]</button>
+        </div>
+    </form>
+    <div role="status">
+        @if (_error is not null)
+        {
+            <p class="field__error" role="alert">@L[_error]</p>
+        }
+        @if (_copied)
+        {
+            <p class="form-success">@L["Invite_Copied"]</p>
+        }
+    </div>
+    @if (_created is not null)
+    {
+        <div class="field">
+            <label for="member-link-@_uid">@L["Invite_LinkLabel"]</label>
+            <input id="member-link-@_uid" type="text" readonly dir="ltr" value="@_created.Link" />
+        </div>
+        <p class="hint">@L["Invite_LinkOnce"]</p>
+        <div class="actions">
+            <button type="button" class="button button--small button--ghost" @onclick="CopyAsync">@L["Invite_Copy"]</button>
+        </div>
+    }
+</div>
+
+@code {
+    private const int ValidityDays = 7;
+
+    private readonly string _uid = Guid.NewGuid().ToString("N")[..6];
+    private int _places = 10;
+    private bool _busy;
+    private bool _copied;
+    private string? _error;
+    private CreatedInvitation? _created;
+
+    /// <summary>Le lien par lequel j'ai rejoint l'équipe.</summary>
+    [Parameter, EditorRequired] public Guid InvitationId { get; set; }
+
+    private async Task CreateAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        _copied = false;
+        try
+        {
+            var result = await Invitations.CreateMemberLinkAsync(
+                InvitationId, Math.Clamp(_places, InvitationRules.MinUses, InvitationRules.MaxUses), ValidityDays);
+            if (result.Succeeded)
+            {
+                _created = result.Value;
+            }
+            else
+            {
+                _created = null;
+                _error = InvitePanel.ProblemKey(result.Problem!.Value);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CopyAsync() => _copied = _created is not null && await Share.CopyTextAsync(_created.Link);
+}

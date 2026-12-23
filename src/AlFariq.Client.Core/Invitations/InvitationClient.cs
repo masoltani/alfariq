@@ -123,6 +123,29 @@ public sealed class InvitationClient : IInvitationService
             : InvitationResult<int>.Failure(result.Problem!.Value);
     }
 
+    public async Task<InvitationResult<bool>> SetMemberRoleAsync(
+        Guid teamId, Guid memberId, TeamRole role, CancellationToken cancellationToken = default)
+    {
+        var result = await SendAsync<SetRoleRequest>(
+            HttpMethod.Put,
+            $"invitations/team/{teamId}/members/{memberId}/role",
+            new SetRoleRequest(role),
+            signedIn: true,
+            cancellationToken);
+        return result.Succeeded
+            ? InvitationResult<bool>.Success(true)
+            : InvitationResult<bool>.Failure(result.Problem!.Value);
+    }
+
+    public Task<InvitationResult<CreatedInvitation>> CreateMemberLinkAsync(
+        Guid invitationId, int maxUses, int validityDays, CancellationToken cancellationToken = default) =>
+        SendAsync<CreatedInvitation>(
+            HttpMethod.Post,
+            $"invitations/joined/{invitationId}/links",
+            new CreateMemberLinkRequest(maxUses, validityDays),
+            signedIn: true,
+            cancellationToken);
+
     public Task<InvitationResult<NotificationList>> ListNotificationsAsync(CancellationToken cancellationToken = default) =>
         SendAsync<NotificationList>(HttpMethod.Get, "notifications", null, signedIn: true, cancellationToken);
 
@@ -243,6 +266,7 @@ public sealed class InvitationClient : IInvitationService
             "not_published" => InvitationProblem.NotPublished,
             "locked" => InvitationProblem.Locked,
             "closed" => InvitationProblem.Closed,
+            "forbidden" => InvitationProblem.Forbidden,
             _ => response.StatusCode switch
             {
                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => InvitationProblem.Unauthorized,
