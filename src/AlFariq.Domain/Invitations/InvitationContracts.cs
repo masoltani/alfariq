@@ -38,6 +38,10 @@ public enum InvitationStatus
 /// <param name="Location">Le lieu du match ; null s'il n'est pas connu.</param>
 /// <param name="MaxUses">Le nombre de places : le lien ne peut pas servir davantage.</param>
 /// <param name="ValidityDays">La durée du lien, en jours.</param>
+/// <param name="Role">
+/// Le rôle que prend la personne qui entre par ce lien (US-071), pour une équipe : joueur, organisateur ou entraîneur.
+/// Le serveur ne le donne jamais à quelqu'un qui a déjà mieux.
+/// </param>
 public sealed record CreateInvitationRequest(
     InvitationTarget Target,
     Guid TargetId,
@@ -45,7 +49,8 @@ public sealed record CreateInvitationRequest(
     DateTimeOffset? StartsAt,
     string? Location,
     int MaxUses,
-    int ValidityDays);
+    int ValidityDays,
+    TeamRole Role = TeamRole.Player);
 
 /// <summary>Un lien d'invitation, tel que l'organisateur le suit. Le jeton n'y figure jamais.</summary>
 public sealed record InvitationInfo(
@@ -59,7 +64,8 @@ public sealed record InvitationInfo(
     int Uses,
     DateTimeOffset ExpiresAt,
     DateTimeOffset CreatedAt,
-    InvitationStatus Status);
+    InvitationStatus Status,
+    TeamRole Role = TeamRole.Player);
 
 /// <summary>Le lien créé : le jeton n'est rendu qu'une fois, le serveur n'en garde que l'empreinte.</summary>
 /// <param name="Link">L'adresse à partager (page d'aperçu lisible par les messageries).</param>

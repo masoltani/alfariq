@@ -16,7 +16,15 @@ public sealed record InvitationRecord(
     int Uses,
     DateTimeOffset ExpiresAt,
     DateTimeOffset CreatedAt,
-    DateTimeOffset? RevokedAt);
+    DateTimeOffset? RevokedAt,
+    TeamRole Role = TeamRole.Player,
+    int? StartsOffsetMinutes = null)
+{
+    /// <summary>Le début, avec le décalage du fuseau de l'organisateur quand il est connu (US-071).</summary>
+    public DateTimeOffset? LocalStartsAt => StartsAt is { } start && StartsOffsetMinutes is { } minutes
+        ? start.ToOffset(TimeSpan.FromMinutes(minutes))
+        : StartsAt;
+}
 
 /// <summary>Une personne entrée par un lien.</summary>
 public sealed record InvitationMemberRecord(Guid InvitationId, Guid UserId, string DisplayName, DateTimeOffset JoinedAt);
@@ -136,6 +144,13 @@ public interface IInvitationStore
 
     /// <summary>Donne, ou remplace, le rôle d'un membre d'une équipe (US-069).</summary>
     Task SetRoleAsync(Guid ownerId, Guid teamId, Guid userId, TeamRole role, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Supprime les liens de cette équipe ou de ce match qui ont expiré ou ont été révoqués avant
+    /// <paramref name="before"/> et que personne n'a utilisés (US-071). Un lien utilisé reste : les adhésions y tiennent.
+    /// Rend le nombre de liens supprimés.
+    /// </summary>
+    Task<int> PurgeAsync(Guid ownerId, InvitationTarget target, Guid targetId, DateTimeOffset before, CancellationToken cancellationToken);
 
     /// <summary>Retire l'instantané ; faux s'il n'y en avait pas.</summary>
     Task<bool> DeleteSnapshotAsync(

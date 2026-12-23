@@ -92,7 +92,10 @@ public sealed class InvitationService
             0,
             now.AddDays(request.ValidityDays),
             now,
-            null);
+            null,
+            request.Role,
+            // Le décalage de l'organisateur : l'aperçu montre l'heure telle qu'il l'a saisie, pas l'UTC (US-071).
+            request.StartsAt is { } starts ? (int)starts.Offset.TotalMinutes : null);
         await _store.AddAsync(record, cancellationToken);
         return new CreatedInvitation(ToInfo(record, now), $"{linkBase.TrimEnd('/')}/i/{token}");
     }
@@ -101,6 +104,9 @@ public sealed class InvitationService
         Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken)
     {
         var now = _clock.GetUtcNow();
+
+        // US-071 : les liens expirés ou révoqués depuis plus d'une semaine, que personne n'a utilisés, disparaissent.
+        await _store.PurgeAsync(ownerId, target, targetId, now.AddDays(-InvitationRules.PurgeAfterDays), cancellationToken);
         var links = await _store.ListAsync(ownerId, target, targetId, cancellationToken);
         var members = await _store.MembersAsync(ownerId, target, targetId, cancellationToken);
         var snapshot = await _store.GetSnapshotAsync(ownerId, target, targetId, cancellationToken);
@@ -547,7 +553,7 @@ public sealed class InvitationService
         return new InvitationPreview(
             record.Target,
             record.Title,
-            record.StartsAt,
+            record.LocalStartsAt,
             record.Location,
             Math.Max(0, record.MaxUses - record.Uses),
             record.ExpiresAt,
@@ -591,12 +597,20 @@ public sealed class InvitationService
                     ? (await _store.ListRolesAsync(invitation.OwnerId, invitation.TargetId, cancellationToken))
                         .GetValueOrDefault(userId, TeamRole.Player)
                     : (TeamRole?)null;
+                if (result.Outcome == AcceptOutcome.Joined && acceptedRole is { } current && invitation.Role > current)
+                {
+                    // US-071 : le lien donne un rôle ; il ne fait jamais descendre quelqu'un qui en a déjà un plus haut.
+                    await _store.SetRoleAsync(
+                        invitation.OwnerId, invitation.TargetId, userId, invitation.Role, _clock.GetUtcNow(), cancellationToken);
+                    acceptedRole = invitation.Role;
+                }
+
                 var joined = new JoinedInvitation(
                     invitation.Id,
                     invitation.Target,
                     invitation.TargetId,
                     invitation.Title,
-                    invitation.StartsAt,
+                    invitation.LocalStartsAt,
                     invitation.Location,
                     acceptedRole,
                     result.JoinedAt!.Value);
@@ -625,7 +639,7 @@ public sealed class InvitationService
                 item.Invitation.Target,
                 item.Invitation.TargetId,
                 item.Invitation.Title,
-                item.Invitation.StartsAt,
+                item.Invitation.LocalStartsAt,
                 item.Invitation.Location,
                 item.Invitation.Target == InvitationTarget.Team
                     ? roles.GetValueOrDefault((item.Invitation.OwnerId, item.Invitation.TargetId), TeamRole.Player)
@@ -714,11 +728,12 @@ public sealed class InvitationService
         record.Target,
         record.TargetId,
         record.Title,
-        record.StartsAt,
+        record.LocalStartsAt,
         record.Location,
         record.MaxUses,
         record.Uses,
         record.ExpiresAt,
         record.CreatedAt,
-        StatusOf(record, now));
+        StatusOf(record, now),
+        record.Role);
 }

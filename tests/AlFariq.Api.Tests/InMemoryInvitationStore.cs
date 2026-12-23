@@ -333,4 +333,22 @@ public sealed class InMemoryInvitationStore : IInvitationStore
 
         return Task.CompletedTask;
     }
+
+    public Task<int> PurgeAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, DateTimeOffset before, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var doomed = _links.Where(link => link.OwnerId == ownerId && link.Target == target
+                    && link.TargetId == targetId && link.Uses == 0
+                    && (link.RevokedAt is { } revoked && revoked < before || link.ExpiresAt < before))
+                .ToList();
+            foreach (var link in doomed)
+            {
+                _links.Remove(link);
+            }
+
+            return Task.FromResult(doomed.Count);
+        }
+    }
 }

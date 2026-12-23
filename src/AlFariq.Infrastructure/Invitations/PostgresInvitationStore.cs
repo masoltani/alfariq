@@ -10,7 +10,7 @@ public sealed class PostgresInvitationStore : IInvitationStore
 {
     private const string Columns =
         "id, owner_id, token_hash, target, target_id, title, starts_at, location, max_uses, uses, expires_at, " +
-        "created_at, revoked_at";
+        "created_at, revoked_at, role, starts_offset_minutes";
 
     private readonly AlFariqDbContext _db;
 
@@ -25,9 +25,9 @@ public sealed class PostgresInvitationStore : IInvitationStore
                     null,
                     "INSERT INTO alfariq.invitations " +
                     "(id, owner_id, token_hash, target, target_id, title, starts_at, location, max_uses, uses, " +
-                    "expires_at, created_at, revoked_at) " +
+                    "expires_at, created_at, revoked_at, role, starts_offset_minutes) " +
                     "VALUES (@id, @owner, @hash, @target, @targetId, @title, @starts, @location, @max, @uses, " +
-                    "@expires, @created, @revoked)",
+                    "@expires, @created, @revoked, @role, @offset)",
                     ("id", invitation.Id),
                     ("owner", invitation.OwnerId),
                     ("hash", invitation.TokenHash),
@@ -40,7 +40,9 @@ public sealed class PostgresInvitationStore : IInvitationStore
                     ("uses", invitation.Uses),
                     ("expires", invitation.ExpiresAt),
                     ("created", invitation.CreatedAt),
-                    ("revoked", invitation.RevokedAt));
+                    ("revoked", invitation.RevokedAt),
+                    ("role", invitation.Role.ToString()),
+                    ("offset", invitation.StartsOffsetMinutes));
                 await command.ExecuteNonQueryAsync(cancellationToken);
                 return 0;
             });
@@ -163,6 +165,23 @@ public sealed class PostgresInvitationStore : IInvitationStore
             return list;
         });
 
+    public Task<int> PurgeAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, DateTimeOffset before, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            // « uses = 0 » : un lien utilisé garde ses adhésions (clé étrangère en cascade), on ne le supprime pas.
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "DELETE FROM alfariq.invitations WHERE owner_id = @owner AND target = @target AND target_id = @targetId " +
+                "AND uses = 0 AND ((revoked_at IS NOT NULL AND revoked_at < @before) OR expires_at < @before)",
+                ("owner", ownerId),
+                ("target", target.ToString()),
+                ("targetId", targetId),
+                ("before", before));
+            return await command.ExecuteNonQueryAsync(cancellationToken);
+        });
+
     public Task<bool> RevokeAsync(Guid ownerId, Guid id, DateTimeOffset now, CancellationToken cancellationToken) =>
         WithConnectionAsync(async connection =>
         {
@@ -283,7 +302,7 @@ public sealed class PostgresInvitationStore : IInvitationStore
                 connection,
                 null,
                 "SELECT i.id, i.owner_id, i.token_hash, i.target, i.target_id, i.title, i.starts_at, i.location, " +
-                "i.max_uses, i.uses, i.expires_at, i.created_at, i.revoked_at, m.joined_at " +
+                "i.max_uses, i.uses, i.expires_at, i.created_at, i.revoked_at, i.role, i.starts_offset_minutes, m.joined_at " +
                 "FROM alfariq.invitation_members m JOIN alfariq.invitations i ON i.id = m.invitation_id " +
                 "WHERE m.user_id = @user ORDER BY m.joined_at DESC, i.id LIMIT 200",
                 ("user", userId));
@@ -291,7 +310,7 @@ public sealed class PostgresInvitationStore : IInvitationStore
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
-                list.Add((Read(reader), reader.GetFieldValue<DateTimeOffset>(13)));
+                list.Add((Read(reader), reader.GetFieldValue<DateTimeOffset>(15)));
             }
 
             return list;
@@ -538,7 +557,7 @@ public sealed class PostgresInvitationStore : IInvitationStore
                 connection,
                 null,
                 "SELECT i.id, i.owner_id, i.token_hash, i.target, i.target_id, i.title, i.starts_at, i.location, " +
-                "i.max_uses, i.uses, i.expires_at, i.created_at, i.revoked_at " +
+                "i.max_uses, i.uses, i.expires_at, i.created_at, i.revoked_at, i.role, i.starts_offset_minutes " +
                 "FROM alfariq.invitations i JOIN alfariq.invitation_members m ON m.invitation_id = i.id " +
                 "WHERE i.id = @id AND m.user_id = @user",
                 ("id", invitationId),
@@ -636,7 +655,9 @@ public sealed class PostgresInvitationStore : IInvitationStore
         reader.GetInt32(9),
         reader.GetFieldValue<DateTimeOffset>(10),
         reader.GetFieldValue<DateTimeOffset>(11),
-        reader.IsDBNull(12) ? null : reader.GetFieldValue<DateTimeOffset>(12));
+        reader.IsDBNull(12) ? null : reader.GetFieldValue<DateTimeOffset>(12),
+        Enum.Parse<TeamRole>(reader.GetString(13)),
+        reader.IsDBNull(14) ? null : reader.GetInt32(14));
 
     private async Task<T> WithConnectionAsync<T>(Func<DbConnection, Task<T>> action)
     {

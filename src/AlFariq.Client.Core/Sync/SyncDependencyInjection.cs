@@ -48,6 +48,11 @@ public static class SyncDependencyInjection
             sp.GetRequiredService<IInvitationService>(),
             sp.GetRequiredService<IDocumentStore>(),
             sp.GetRequiredService<IAccountService>()));
+
+        // US-071 : le lien complet d'une invitation, gardé sur l'appareil qui l'a créé (le serveur n'en a que l'empreinte).
+        services.TryAddSingleton<IInvitationLinkVault>(sp => new InvitationLinkVault(
+            sp.GetRequiredService<IDocumentStore>(),
+            sp.GetRequiredService<IAccountService>()));
         return services;
     }
 }
