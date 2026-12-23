@@ -114,6 +114,11 @@
                          MatchSnapshot="TeamSnapshotBuilder.Build(lineup)" />
         }
 
+        if (_sheet is not null && lineup.PlayerCount > 0 && _match.Status != MatchStatus.Cancelled)
+        {
+            <PublicMatchPanel Sheet="_sheet" />
+        }
+
         if (lineup.PlayerCount > 0)
         {
             <div class="card">

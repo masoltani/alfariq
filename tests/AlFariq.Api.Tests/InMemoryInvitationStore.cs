@@ -13,6 +13,7 @@ public sealed class InMemoryInvitationStore : IInvitationStore
     private readonly List<InvitationRecord> _links = [];
     private readonly List<InvitationMemberRecord> _members = [];
     private readonly Dictionary<(Guid Owner, InvitationTarget Target, Guid TargetId), SnapshotRecord> _snapshots = [];
+    private readonly Dictionary<(Guid Owner, Guid Match), PublicMatchRecord> _publicMatches = [];
     private readonly List<RsvpRecord> _rsvps = [];
     private readonly Dictionary<(Guid Owner, Guid Team, Guid User), TeamRole> _roles = [];
 
@@ -138,6 +139,40 @@ public sealed class InMemoryInvitationStore : IInvitationStore
                 .OrderByDescending(member => member.JoinedAt)
                 .Select(member => (_links.First(link => link.Id == member.InvitationId), member.JoinedAt))
                 .ToList());
+        }
+    }
+
+    public Task<PublicMatchRecord?> GetPublicMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_publicMatches.GetValueOrDefault((ownerId, matchId)));
+        }
+    }
+
+    public Task<PublicMatchRecord?> FindPublicMatchByHashAsync(string tokenHash, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_publicMatches.Values.FirstOrDefault(page => page.TokenHash == tokenHash));
+        }
+    }
+
+    public Task SavePublicMatchAsync(PublicMatchRecord page, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            _publicMatches[(page.OwnerId, page.MatchId)] = page;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> DeletePublicMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_publicMatches.Remove((ownerId, matchId)));
         }
     }
 

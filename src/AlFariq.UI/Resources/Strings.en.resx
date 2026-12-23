@@ -974,6 +974,17 @@
   <data name="SharedChange_FixtureAdded" xml:space="preserve"><value>New match: {0} {1}</value></data>
   <data name="SharedChange_FixtureChanged" xml:space="preserve"><value>Match changed: {0} → {1} {2}</value></data>
   <data name="SharedChange_FixtureRemoved" xml:space="preserve"><value>Match removed from the shared calendar: {0} (it will be cancelled on the device)</value></data>
+  <data name="PublicMatch_Title" xml:space="preserve"><value>Public match page</value></data>
+  <data name="PublicMatch_Hint" xml:space="preserve"><value>A link anyone can open without an account: date, place, teams, lineup and score. No e-mail or rating appears. The page only changes when you update it.</value></data>
+  <data name="PublicMatch_Publish" xml:space="preserve"><value>Publish the page</value></data>
+  <data name="PublicMatch_Update" xml:space="preserve"><value>Update the page</value></data>
+  <data name="PublicMatch_NewLink" xml:space="preserve"><value>New link</value></data>
+  <data name="PublicMatch_Stop" xml:space="preserve"><value>Turn the page off</value></data>
+  <data name="PublicMatch_Active" xml:space="preserve"><value>Page online (updated {0}).</value></data>
+  <data name="PublicMatch_NoLinkHere" xml:space="preserve"><value>The full link is not on this device. Create a new link to get it back: the old one will stop working.</value></data>
+  <data name="PublicMatch_Published" xml:space="preserve"><value>Page updated.</value></data>
+  <data name="PublicMatch_Stopped" xml:space="preserve"><value>Page turned off: the link no longer works.</value></data>
+  <data name="PublicMatch_Copied" xml:space="preserve"><value>Link copied.</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>

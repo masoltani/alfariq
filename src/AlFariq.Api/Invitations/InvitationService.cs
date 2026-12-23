@@ -321,6 +321,72 @@ public sealed class InvitationService
         return stopped;
     }
 
+    /// <summary>
+    /// Publie, ou met à jour, la page publique d'un match (US-030). Le lien se crée à la première publication et reste
+    /// le même ensuite ; <paramref name="renew"/> en crée un nouveau (l'ancien cesse de marcher). Le lien complet n'est
+    /// rendu que quand il vient d'être créé : le serveur n'en garde que l'empreinte.
+    /// </summary>
+    /// <exception cref="InvitationRequestException">Contenu invalide ou trop gros.</exception>
+    public async Task<PublicMatchPublished> PublishPublicMatchAsync(
+        Guid ownerId, Guid matchId, PublicMatch page, string linkBase, bool renew, CancellationToken cancellationToken)
+    {
+        if (PublicMatchRules.Validate(page) is { } problem)
+        {
+            throw new InvitationRequestException(400, "invalid", problem);
+        }
+
+        var content = JsonSerializer.Serialize(PublicMatchRules.Clean(page), Json);
+        if (content.Length > PublicMatchRules.MaxJsonLength)
+        {
+            throw new InvitationRequestException(400, "invalid", "Page trop grosse.");
+        }
+
+        var now = _clock.GetUtcNow();
+        var existing = await _store.GetPublicMatchAsync(ownerId, matchId, cancellationToken);
+        string? link = null;
+        var hash = existing?.TokenHash;
+        if (existing is null || renew)
+        {
+            var token = InvitationRules.NewToken();
+            hash = InvitationRules.HashToken(token);
+            link = $"{linkBase}/m/{token}";
+        }
+
+        await _store.SavePublicMatchAsync(new PublicMatchRecord(ownerId, matchId, hash!, content, now), cancellationToken);
+        return new PublicMatchPublished(link, now);
+    }
+
+    /// <summary>Où en est la page publique d'un match de cet organisateur.</summary>
+    public async Task<PublicMatchStatus> PublicMatchStatusAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken)
+    {
+        var existing = await _store.GetPublicMatchAsync(ownerId, matchId, cancellationToken);
+        return new PublicMatchStatus(existing is not null, existing?.PublishedAt);
+    }
+
+    /// <summary>Désactive la page publique : le lien cesse de marcher. Faux s'il n'y en avait pas.</summary>
+    public Task<bool> StopPublicMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken) =>
+        _store.DeletePublicMatchAsync(ownerId, matchId, cancellationToken);
+
+    /// <summary>La page publique derrière un jeton ; null si le jeton est inconnu ou désactivé. Sans compte.</summary>
+    public async Task<(PublicMatch Page, DateTimeOffset PublishedAt)?> PublicMatchByTokenAsync(
+        string? token, CancellationToken cancellationToken)
+    {
+        if (!InvitationRules.LooksLikeToken(token))
+        {
+            return null;
+        }
+
+        var record = await _store.FindPublicMatchByHashAsync(InvitationRules.HashToken(token!), cancellationToken);
+        try
+        {
+            return record is null ? null : (JsonSerializer.Deserialize<PublicMatch>(record.Content, Json)!, record.PublishedAt);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Le match tel que l'organisateur l'a publié, pour quelqu'un qui est entré par ce lien.</summary>
     /// <exception cref="InvitationRequestException"><c>not_found</c> ou <c>not_published</c>, comme pour l'équipe.</exception>
     public async Task<SharedMatchView> SharedMatchAsync(

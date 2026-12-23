@@ -362,4 +362,36 @@ public sealed class InvitationClientTests
             $"https://api.example.test/invitations/team/{teamId}/roster?peek=true",
             $"https://api.example.test/invitations/team/{teamId}/fixtures?peek=true");
     }
+
+    [Fact]
+    public async Task The_public_page_of_a_match_is_published_read_and_turned_off_at_its_own_address()
+    {
+        // Arrange
+        var matchId = _fixture.Create<Guid>();
+        var page = new PublicMatch(
+            Now, 60, SportCatalog.FootballCode, 5, "Stade", MatchStatus.Planned,
+            new PublicTeam("Les Aigles", ["Karim"], null), null);
+        _server.Respond = request => request.Method == HttpMethod.Delete
+            ? new HttpResponseMessage(HttpStatusCode.NoContent)
+            : request.Method == HttpMethod.Put
+                ? StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(new PublicMatchPublished("https://api.example.test/m/abc", Now), Web))
+                : StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(new PublicMatchStatus(true, Now), Web));
+        var client = Client();
+
+        // Act
+        var published = await client.PublishPublicMatchAsync(matchId, page);
+        var renewed = await client.PublishPublicMatchAsync(matchId, page, renew: true);
+        var status = await client.GetPublicMatchStatusAsync(matchId);
+        var stopped = await client.StopPublicMatchAsync(matchId);
+
+        // Assert
+        published.Value!.Link.Should().Be("https://api.example.test/m/abc");
+        renewed.Succeeded.Should().BeTrue();
+        status.Value!.Active.Should().BeTrue();
+        stopped.Succeeded.Should().BeTrue();
+        _server.Requests.Select(request => request.Uri.PathAndQuery).Should().Equal(
+            $"/public/match/{matchId}", $"/public/match/{matchId}?renew=true", $"/public/match/{matchId}", $"/public/match/{matchId}");
+        _server.Requests.Select(request => request.Method).Should().Equal(
+            HttpMethod.Put, HttpMethod.Put, HttpMethod.Get, HttpMethod.Delete);
+    }
 }

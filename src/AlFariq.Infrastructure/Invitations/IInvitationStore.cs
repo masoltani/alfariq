@@ -34,6 +34,11 @@ public sealed record InvitationMemberRecord(Guid InvitationId, Guid UserId, stri
 public sealed record SnapshotRecord(
     Guid OwnerId, InvitationTarget Target, Guid TargetId, string Content, DateTimeOffset PublishedAt);
 
+/// <summary>La page publique d'un match (US-030), telle que la base la garde ; le jeton n'y est que sous forme d'empreinte.</summary>
+/// <param name="Content">Le JSON d'un <see cref="PublicMatch"/>.</param>
+public sealed record PublicMatchRecord(
+    Guid OwnerId, Guid MatchId, string TokenHash, string Content, DateTimeOffset PublishedAt);
+
 /// <summary>La réponse d'un invité à un match (US-027), telle que la base la garde.</summary>
 public sealed record RsvpRecord(
     Guid OwnerId, Guid TargetId, Guid UserId, RsvpResponse Response, DateTimeOffset AnsweredAt);
@@ -100,6 +105,18 @@ public interface IInvitationStore
     /// <summary>L'instantané publié ; null s'il n'y en a pas.</summary>
     Task<SnapshotRecord?> GetSnapshotAsync(
         Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken);
+
+    /// <summary>La page publique d'un match de cet organisateur ; null s'il n'y en a pas.</summary>
+    Task<PublicMatchRecord?> GetPublicMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken);
+
+    /// <summary>La page publique qui porte cette empreinte de jeton ; null si inconnue ou désactivée.</summary>
+    Task<PublicMatchRecord?> FindPublicMatchByHashAsync(string tokenHash, CancellationToken cancellationToken);
+
+    /// <summary>Crée ou remplace la page publique d'un match (US-030).</summary>
+    Task SavePublicMatchAsync(PublicMatchRecord page, CancellationToken cancellationToken);
+
+    /// <summary>Désactive la page publique ; faux s'il n'y en avait pas.</summary>
+    Task<bool> DeletePublicMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken);
 
     /// <summary>Les réponses des invités à un match de cet organisateur.</summary>
     Task<IReadOnlyList<RsvpRecord>> ListRsvpAsync(Guid ownerId, Guid targetId, CancellationToken cancellationToken);

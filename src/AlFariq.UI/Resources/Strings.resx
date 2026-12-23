@@ -994,6 +994,17 @@
   <data name="SharedChange_FixtureAdded" xml:space="preserve"><value>Nouveau match : {0} {1}</value></data>
   <data name="SharedChange_FixtureChanged" xml:space="preserve"><value>Match déplacé : {0} → {1} {2}</value></data>
   <data name="SharedChange_FixtureRemoved" xml:space="preserve"><value>Match retiré du calendrier partagé : {0} (il sera annulé sur l'appareil)</value></data>
+  <data name="PublicMatch_Title" xml:space="preserve"><value>Page publique du match</value></data>
+  <data name="PublicMatch_Hint" xml:space="preserve"><value>Un lien que n'importe qui peut ouvrir sans compte : date, lieu, équipes, composition et score. Ni e-mail ni note n'y figurent. La page ne change que quand tu la mets à jour.</value></data>
+  <data name="PublicMatch_Publish" xml:space="preserve"><value>Publier la page</value></data>
+  <data name="PublicMatch_Update" xml:space="preserve"><value>Mettre à jour la page</value></data>
+  <data name="PublicMatch_NewLink" xml:space="preserve"><value>Nouveau lien</value></data>
+  <data name="PublicMatch_Stop" xml:space="preserve"><value>Désactiver la page</value></data>
+  <data name="PublicMatch_Active" xml:space="preserve"><value>Page en ligne (mise à jour le {0}).</value></data>
+  <data name="PublicMatch_NoLinkHere" xml:space="preserve"><value>Le lien complet n'est pas sur cet appareil. Crée un nouveau lien pour le retrouver : l'ancien cessera de marcher.</value></data>
+  <data name="PublicMatch_Published" xml:space="preserve"><value>Page mise à jour.</value></data>
+  <data name="PublicMatch_Stopped" xml:space="preserve"><value>Page désactivée : le lien ne marche plus.</value></data>
+  <data name="PublicMatch_Copied" xml:space="preserve"><value>Lien copié.</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>
