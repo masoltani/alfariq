@@ -893,6 +893,10 @@
   <data name="Notif_MaybeRemoved" xml:space="preserve"><value>You were removed from “{1}”: your “maybe” was not confirmed in time.</value></data>
   <data name="Notif_MatchChanged" xml:space="preserve"><value>“{1}” has a new date or place.</value></data>
   <data name="Notif_MatchCancelled" xml:space="preserve"><value>“{1}” is cancelled.</value></data>
+  <data name="TeamRoleAssign_Aria" xml:space="preserve"><value>Role of {0}</value></data>
+  <data name="MemberInvite_Title" xml:space="preserve"><value>Invite to the team</value></data>
+  <data name="MemberInvite_Hint" xml:space="preserve"><value>Your role lets you create an invitation link. The team organizer sees it and can revoke it.</value></data>
+  <data name="Invite_Problem_Forbidden" xml:space="preserve"><value>Your role in the team does not allow this action.</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>

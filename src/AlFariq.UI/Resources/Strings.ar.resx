@@ -893,6 +893,10 @@
   <data name="Notif_MaybeRemoved" xml:space="preserve"><value>أُزلت من «{1}»: لم يُؤكَّد ردّك «ربما» في الوقت المناسب.</value></data>
   <data name="Notif_MatchChanged" xml:space="preserve"><value>تغيّر موعد «{1}» أو مكانها.</value></data>
   <data name="Notif_MatchCancelled" xml:space="preserve"><value>أُلغيت «{1}».</value></data>
+  <data name="TeamRoleAssign_Aria" xml:space="preserve"><value>دور {0}</value></data>
+  <data name="MemberInvite_Title" xml:space="preserve"><value>الدعوة إلى الفريق</value></data>
+  <data name="MemberInvite_Hint" xml:space="preserve"><value>يتيح لك دورك إنشاء رابط دعوة. يراه منظّم الفريق ويمكنه إلغاؤه.</value></data>
+  <data name="Invite_Problem_Forbidden" xml:space="preserve"><value>دورك في الفريق لا يسمح بهذا الإجراء.</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>

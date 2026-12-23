@@ -162,6 +162,17 @@
                                             @onclick="() => LinkAsync(accountId)">@L["PlayerLink_Action"]</button>
                                 }
                             }
+                            @if (Target == InvitationTarget.Team && member.AccountId is { } roleAccount)
+                            {
+                                @* US-069 : le propriétaire donne un rôle ; le serveur le garde et refuse le rôle de président. *@
+                                <select aria-label="@L["TeamRoleAssign_Aria", member.DisplayName]" disabled="@_busy"
+                                        @onchange="args => SetRoleAsync(roleAccount, args.Value?.ToString())">
+                                    @foreach (var role in AssignableRoles)
+                                    {
+                                        <option value="@role" selected="@((member.Role ?? TeamRole.Player) == role)">@L[TeamLabels.RoleKey(role)]</option>
+                                    }
+                                </select>
+                            }
                             @if (Target == InvitationTarget.Match)
                             {
                                 <span class="badge">@L[member.Response is { } response ? $"Rsvp_Status_{response}" : "Rsvp_Status_None"]@(member.WaitingRank is { } rank ? " " + L["Rsvp_WaitingRankOf", rank].Value : "")</span>
@@ -353,6 +364,34 @@
         catch (KeyNotFoundException)
         {
             _error = "Storage_Unavailable";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static readonly TeamRole[] AssignableRoles =
+        Enum.GetValues<TeamRole>().Where(ServerTeamRules.IsAssignable).ToArray();
+
+    private async Task SetRoleAsync(Guid accountId, string? value)
+    {
+        if (_busy || !Enum.TryParse<TeamRole>(value, out var role))
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            var result = await Invitations.SetMemberRoleAsync(TargetId, accountId, role);
+            if (!result.Succeeded)
+            {
+                _error = ProblemKey(result.Problem!.Value);
+            }
+
+            await LoadAsync();
         }
         finally
         {

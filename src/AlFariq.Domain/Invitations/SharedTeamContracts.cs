@@ -28,7 +28,11 @@ public sealed record SnapshotPublished(DateTimeOffset PublishedAt);
 /// <summary>L'équipe que j'ai rejointe, vue par un membre.</summary>
 /// <param name="InvitationId">Le lien par lequel j'ai rejoint l'équipe.</param>
 /// <param name="PublishedAt">Quand l'organisateur a publié cet instantané.</param>
-public sealed record SharedTeam(Guid InvitationId, TeamSnapshot Team, DateTimeOffset PublishedAt);
+/// <param name="MyRole">
+/// Mon rôle, tel que le serveur le garde (US-069) : jamais lu dans l'instantané, que l'organisateur écrit librement.
+/// </param>
+public sealed record SharedTeam(
+    Guid InvitationId, TeamSnapshot Team, DateTimeOffset PublishedAt, TeamRole MyRole = TeamRole.Player);
 
 /// <summary>Les règles d'un instantané d'équipe (US-067).</summary>
 public static class SharedTeamRules
