@@ -1,0 +1,148 @@
+@using AlFariq.Application
+@using AlFariq.Application.Invitations
+@inject IStringLocalizer<Strings> L
+@inject IInvitationService Invitations
+@inject IShareService Share
+@inject IInvitationLinkVault Vault
+@inject TimeProvider Clock
+
+@* US-030 : une page de match lisible sans compte (composition et score), avec un lien que l'organisateur peut couper.
+   Le serveur ne garde que l'empreinte du jeton : le lien complet se garde sur l'appareil qui l'a créé. *@
+@if (Invitations.IsAvailable && Invitations.IsSignedIn)
+{
+    <div class="card">
+        <h2>@L["PublicMatch_Title"]</h2>
+        <p class="hint">@L["PublicMatch_Hint"]</p>
+        <div role="status">
+            @if (_error is not null)
+            {
+                <p class="field__error" role="alert">@L[_error]</p>
+            }
+            @if (_note is not null)
+            {
+                <p class="form-success">@L[_note]</p>
+            }
+        </div>
+
+        @if (_status is { Active: true })
+        {
+            <p>@L["PublicMatch_Active", Clock.GetLocalNow().ToString("yyyy-MM-dd HH:mm")]</p>
+            @if (_link is not null)
+            {
+                <p class="user-text" dir="ltr">@_link</p>
+                <div class="actions">
+                    <button type="button" class="button button--small" @onclick="CopyAsync">@L["Invite_CopyLink"]</button>
+                </div>
+            }
+            else
+            {
+                <p class="hint">@L["PublicMatch_NoLinkHere"]</p>
+            }
+            <div class="actions">
+                <button type="button" class="button button--small" disabled="@_busy" @onclick="() => PublishAsync(false)">@L["PublicMatch_Update"]</button>
+                <button type="button" class="button button--small button--ghost" disabled="@_busy" @onclick="() => PublishAsync(true)">@L["PublicMatch_NewLink"]</button>
+                <button type="button" class="button button--small button--danger" disabled="@_busy" @onclick="StopAsync">@L["PublicMatch_Stop"]</button>
+            </div>
+        }
+        else
+        {
+            <div class="actions">
+                <button type="button" class="button button--small" disabled="@_busy" @onclick="() => PublishAsync(false)">@L["PublicMatch_Publish"]</button>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private PublicMatchStatus? _status;
+    private string? _link;
+    private string? _error;
+    private string? _note;
+    private bool _busy;
+
+    /// <summary>La composition et le score à publier.</summary>
+    [Parameter, EditorRequired]
+    public MatchSheet Sheet { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Invitations.IsAvailable || !Invitations.IsSignedIn)
+        {
+            return;
+        }
+
+        var result = await Invitations.GetPublicMatchStatusAsync(Sheet.Match.Id);
+        if (result.Succeeded)
+        {
+            _status = result.Value;
+            _link = await Vault.GetAsync(Sheet.Match.Id);
+        }
+        else if (result.Problem != InvitationProblem.Offline)
+        {
+            _error = InvitePanel.ProblemKey(result.Problem!.Value);
+        }
+    }
+
+    private async Task PublishAsync(bool renew)
+    {
+        _busy = true;
+        _error = null;
+        _note = null;
+        try
+        {
+            var page = TeamSnapshotBuilder.BuildPublic(Sheet, L["Teams_DefaultA"].Value, L["Teams_DefaultB"].Value);
+            var result = await Invitations.PublishPublicMatchAsync(Sheet.Match.Id, page, renew);
+            if (!result.Succeeded)
+            {
+                _error = InvitePanel.ProblemKey(result.Problem!.Value);
+                return;
+            }
+
+            if (result.Value!.Link is { } link)
+            {
+                _link = link;
+                await Vault.SaveAsync(Sheet.Match.Id, link);
+            }
+
+            _status = new PublicMatchStatus(true, result.Value.PublishedAt);
+            _note = "PublicMatch_Published";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task StopAsync()
+    {
+        _busy = true;
+        _error = null;
+        _note = null;
+        try
+        {
+            var result = await Invitations.StopPublicMatchAsync(Sheet.Match.Id);
+            if (!result.Succeeded && result.Problem != InvitationProblem.NotFound)
+            {
+                _error = InvitePanel.ProblemKey(result.Problem!.Value);
+                return;
+            }
+
+            await Vault.ForgetAsync(Sheet.Match.Id);
+            _link = null;
+            _status = new PublicMatchStatus(false, null);
+            _note = "PublicMatch_Stopped";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CopyAsync()
+    {
+        if (_link is not null && await Share.CopyTextAsync(_link))
+        {
+            _note = "PublicMatch_Copied";
+        }
+    }
+}

@@ -165,6 +165,24 @@ public sealed class InvitationClient : IInvitationService
             : InvitationResult<bool>.Failure(result.Problem!.Value);
     }
 
+    public Task<InvitationResult<PublicMatchPublished>> PublishPublicMatchAsync(
+        Guid matchId, PublicMatch page, bool renew = false, CancellationToken cancellationToken = default) =>
+        SendAsync<PublicMatchPublished>(
+            HttpMethod.Put, $"public/match/{matchId}{(renew ? "?renew=true" : string.Empty)}", page, signedIn: true, cancellationToken);
+
+    public Task<InvitationResult<PublicMatchStatus>> GetPublicMatchStatusAsync(
+        Guid matchId, CancellationToken cancellationToken = default) =>
+        SendAsync<PublicMatchStatus>(HttpMethod.Get, $"public/match/{matchId}", null, signedIn: true, cancellationToken);
+
+    public async Task<InvitationResult<bool>> StopPublicMatchAsync(Guid matchId, CancellationToken cancellationToken = default)
+    {
+        var result = await SendAsync<object>(
+            HttpMethod.Delete, $"public/match/{matchId}", null, signedIn: true, cancellationToken);
+        return result.Succeeded
+            ? InvitationResult<bool>.Success(true)
+            : InvitationResult<bool>.Failure(result.Problem!.Value);
+    }
+
     public Task<InvitationResult<SharedMatchView>> GetSharedMatchAsync(
         Guid invitationId, CancellationToken cancellationToken = default) =>
         SendAsync<SharedMatchView>(

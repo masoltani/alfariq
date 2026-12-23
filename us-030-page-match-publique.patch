@@ -1,0 +1,1358 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index f0d4cf6..79adebe 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.45.0</Version>
++    <Version>0.46.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/backend.md b/docs/backend.md
+index eb5fffa..a7e13c5 100644
+--- a/docs/backend.md
++++ b/docs/backend.md
+@@ -41,6 +41,7 @@ Ne jamais modifier une migration déjà appliquée dans un environnement.
+ - **Synchronisation (US-022)** : `POST /sync`, protégé par le jeton Supabase. Variables de l'API : `Supabase__Url` (obligatoire pour la synchronisation) et, pour un ancien projet à clé partagée, `Supabase__JwtSecret`. Voir `docs/sync.md`.
+ - **Invitations (US-026)** : `POST /invitations`, `GET /invitations`, `DELETE /invitations/{id}`, `POST /invitations/accept`, `GET /invitations/joined`, `POST /invitations/preview` et la page d'aperçu publique `GET /i/{jeton}`. Variables de l'API : `Invitations__PublicUrl` (adresse publique de l'API, celle que porte le lien partagé ; sinon l'adresse de la requête) et `Invitations__AppUrl` (adresse de la PWA, vers laquelle mène la page d'aperçu, par exemple `https://masoltani.github.io/alfariq`). Les jetons sont stockés hachés, ne sont jamais journalisés (ne pas ajouter de journal du chemin de `/i/…`) et les points d'entrée ont une limite de débit (30 par minute). La migration `Invitations` doit être appliquée avant le déploiement.
+ - **Partage de l'équipe (US-067)** : `PUT` et `DELETE /invitations/shared/team/{équipe}`, `GET /invitations/joined/{adhésion}/team` et `DELETE /invitations/joined/{adhésion}`. Table `shared_snapshots` (migration `SharedSnapshots`, à appliquer avant le déploiement) : une copie JSON de 64 Ko au plus par organisateur et par équipe, lue seulement par ceux qui sont entrés par un lien de cette équipe. **US-068** : même table pour un match (`PUT` et `DELETE /invitations/shared/match/{match}`, `GET /invitations/joined/{adhésion}/match`), sans migration de plus.
++- **Page publique d'un match (US-030)** : `GET /m/{jeton}` (sans compte, HTML avec balises Open Graph, `no-store`, 404 si le jeton est inconnu ou désactivé) ; `PUT`/`GET`/`DELETE /public/match/{match}` pour l'organisateur (`?renew=true` = nouveau lien). Table `public_matches` (migration `PublicMatches`, à appliquer avant le déploiement) : empreinte du jeton, contenu JSON, date ; écrite et lue par l'API seule (RLS sans politique).
+ - **Lecture sans effet (US-070, lot 4)** : `GET …/roster?peek=true` et `GET …/fixtures?peek=true` rendent l'état sans faire gérer l'effectif ou le calendrier par le serveur (vue vide et non gérée tant qu'aucun éditeur ne l'a ouvert). Aucune migration.
+ - **Calendrier partagé (US-070, lot 3)** : `GET`/`POST`/`PUT`/`DELETE` sous `/invitations/team/{équipe}/fixtures` et `/invitations/joined/{adhésion}/fixtures` ; `DELETE /invitations/team/{équipe}/fixtures` reprend le calendrier. Tables `team_fixtures` et `team_fixtures_state` (migration `TeamFixtures`, à appliquer avant le déploiement). Même contrôle de version que l'effectif.
+ - **Effectif partagé (US-070, lot 2)** : `GET`/`POST`/`PUT`/`DELETE` sous `/invitations/team/{équipe}/roster` (propriétaire) et `/invitations/joined/{adhésion}/roster` (président, entraîneur, organisateur) ; `DELETE /invitations/team/{équipe}/roster` reprend l'effectif. Tables `team_roster` et `team_roster_state` (migration `TeamRoster`, à appliquer avant le déploiement). Version par ligne vérifiée dans le `UPDATE`/`DELETE` : conflit = 409 `conflict`.
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 65d6ab1..9f811e0 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -689,6 +689,8 @@ Critères d'acceptation :
+ 
+ **Note (US-070, lot 4)** : décisions de l'utilisateur : l'appli **signale** les changements du serveur, **les détaille** et laisse le propriétaire **en choisir quelques-uns et ignorer les autres** (rien ne change dans le répertoire sans son accord) ; hors ligne, la modification va dans une **file d'attente** sur l'appareil, avec la version lue, **rejouée au retour du réseau** (un conflit est signalé comme en ligne). Côté serveur : `GET …/roster?peek=true` et `GET …/fixtures?peek=true` lisent sans faire gérer l'effectif ou le calendrier par le serveur (le propriétaire peut regarder sans rien déclencher). Côté appareil : `SharedChangeDetector` compare l'équipe locale à l'effectif et au calendrier du serveur ; les liens ligne du serveur → joueur ou match de l'appareil sont gardés **sur l'appareil, par compte** (`ISharedLinkStore`, jamais synchronisés) et créés à la première rencontre par le **nom** (joueurs) ou l'**heure de début** (matchs). Changements proposés : joueur ajouté, renommé, retiré ; match ajouté, déplacé ou modifié (ancienne → nouvelle valeur), retiré. Chaque changement porte une clé liée à la **version** de la ligne : un changement ignoré ne revient que si quelqu'un modifie encore la ligne. Le retrait du président n'est jamais proposé. L'import (`SharedChangeService.ApplyAsync`) passe par les services existants : joueur = nom + poste principal, match = match d'une équipe planifié, retrait de match = annulation ; ce que les règles de l'appareil refusent est signalé et reste à décider. File d'attente (`ISharedEditQueue`) : une seule modification en attente par ligne (la dernière, avec la version lue la plus ancienne), envoi dans l'ordre au retour du réseau (`MainLayout`) ou sur demande, arrêt au premier échec réseau, une modification refusée (conflit, droits) reste affichée jusqu'à ce qu'on l'abandonne. L'appli : carte « Changements de l'équipe partagée » (`SharedChangesPanel`) et liste « Modifications en attente » (`PendingEdits`) dans les éditeurs. **Limites** : on ne peut modifier hors ligne que si l'éditeur a été ouvert avec le réseau pendant la session (pas de copie persistante de la vue) ; l'import ne touche ni aux niveaux ni aux notes, et un joueur importé n'a que son poste principal ; un joueur relié à un profil peut voir son renommage refusé ; les changements faits par le propriétaire lui-même depuis un autre appareil apparaissent aussi ; pas de mise à jour en direct ; aucune nouvelle migration.
+ 
++**Note (US-030)** : décisions de l'utilisateur : la page montre **équipes, composition et score** (jamais d'e-mail, de note ni d'identifiant de compte) et se met à jour **par republication manuelle** (« Mettre à jour la page »). Hypothèse retenue faute de réponse : la page est **rendue par l'API** (`GET /m/{jeton}`, HTML léger avec balises Open Graph, sans script), parce que la PWA statique ne peut pas fournir d'aperçu aux messageries ; elle n'est pas une route Blazor. Table `public_matches` (migration `PublicMatches`, à appliquer avant le déploiement) : une ligne par match, **empreinte** du jeton (jamais le jeton), contenu publié, date. Points d'entrée de l'organisateur : `PUT /public/match/{match}` (publie ou met à jour ; `?renew=true` crée un nouveau lien), `GET` (état), `DELETE` (désactive : le lien rend 404). Le lien complet n'est rendu **qu'à sa création** et se garde sur l'appareil (`IInvitationLinkVault`, clé = identifiant du match) ; depuis un autre appareil, « Nouveau lien » le remplace et l'ancien cesse de marcher. Contenu (`PublicMatch`) : date avec décalage, lieu, sport, format, statut, deux équipes (nom, noms des joueurs, score) ; un match d'une seule équipe n'a pas d'adversaire ; le score ne s'affiche que pour un match terminé. En-têtes `no-store`, `noindex`, `no-referrer` ; tout texte d'utilisateur est échappé. L'appli : carte « Page publique du match » (`PublicMatchPanel`) sur la fiche d'un match non annulé qui a des joueurs. **Limites** : pas d'image d'aperçu (titre et description seulement) ; la page ne montre ni postes ni formation ni buteurs ; la page est figée à la dernière publication (pas de mise à jour automatique, pas d'indication si le match a changé depuis) ; la date est affichée avec le décalage de l'organisateur, sans conversion vers le visiteur ; pas de statistiques de visites.
++
+ ### US-071 — Finitions des invitations
+ En tant qu'organisateur, je veux des liens d'invitation plus complets afin de mieux les gérer.
+ Priorité : C — Taille : S — Dépend de : US-026
+diff --git a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+index cd32546..62790f8 100644
+--- a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
++++ b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+@@ -111,6 +111,18 @@ public static class InvitationEndpoints
+         // Sans compte : la personne voit l'aperçu avant de s'inscrire (RG-INV-03).
+         endpoints.MapPost("/invitations/preview", PreviewAsync).RequireRateLimiting(RateLimitPolicy);
+         endpoints.MapGet("/i/{token}", PageAsync).RequireRateLimiting(RateLimitPolicy);
++
++        // US-030 : la page publique d'un match, lisible sans compte, et sa gestion par l'organisateur.
++        endpoints.MapGet("/m/{token}", PublicMatchPageAsync).RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapPut("/public/match/{matchId:guid}", PublishPublicMatchAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapGet("/public/match/{matchId:guid}", PublicMatchStatusAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapDelete("/public/match/{matchId:guid}", StopPublicMatchAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(RateLimitPolicy);
+         return endpoints;
+     }
+ 
+@@ -294,6 +306,43 @@ public static class InvitationEndpoints
+         return Results.Content(html, "text/html; charset=utf-8", statusCode: preview is null ? 404 : 200);
+     }
+ 
++    private static async Task<IResult> PublishPublicMatchAsync(
++        Guid matchId, PublicMatch page, bool? renew, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++            Results.Ok(await service.PublishPublicMatchAsync(
++                userId, matchId, page, LinkBase(http), renew == true, cancellationToken)));
++
++    private static async Task<IResult> PublicMatchStatusAsync(
++        Guid matchId, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++            Results.Ok(await service.PublicMatchStatusAsync(userId, matchId, cancellationToken)));
++
++    private static async Task<IResult> StopPublicMatchAsync(
++        Guid matchId, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++            await service.StopPublicMatchAsync(userId, matchId, cancellationToken)
++                ? Results.NoContent()
++                : Problem(404, "not_found", "Ce match n'a pas de page publique."));
++
++    private static async Task<IResult> PublicMatchPageAsync(string token, HttpContext http, CancellationToken cancellationToken)
++    {
++        var options = http.RequestServices.GetRequiredService<InvitationOptions>();
++        var service = http.RequestServices.GetService<InvitationService>();
++        var language = InvitationPage.LanguageOf(http.Request.Headers.AcceptLanguage);
++
++        // Le jeton n'est jamais journalisé ; un lien inconnu ou désactivé ne dit rien de plus.
++        var found = service is null ? null : await service.PublicMatchByTokenAsync(token, cancellationToken);
++        var appLink = string.IsNullOrEmpty(options.AppUrl) ? "#" : options.AppUrl;
++        var html = found is { } page
++            ? PublicMatchHtml.Render(page.Page, page.PublishedAt, $"{LinkBase(http)}/m/{token}", appLink, language)
++            : PublicMatchHtml.RenderUnknown(appLink, language);
++
++        http.Response.Headers.CacheControl = "no-store";
++        http.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
++        http.Response.Headers["Referrer-Policy"] = "no-referrer";
++        return Results.Content(html, "text/html; charset=utf-8", statusCode: found is null ? 404 : 200);
++    }
++
+     private static async Task<IResult> RunAsync(HttpContext http, Func<InvitationService, Guid, Task<IResult>> action)
+     {
+         if (!Guid.TryParse(http.User.FindFirst("sub")?.Value, out var userId))
+diff --git a/src/AlFariq.Api/Invitations/InvitationService.cs b/src/AlFariq.Api/Invitations/InvitationService.cs
+index 5bafa5d..dc20483 100644
+--- a/src/AlFariq.Api/Invitations/InvitationService.cs
++++ b/src/AlFariq.Api/Invitations/InvitationService.cs
+@@ -321,6 +321,72 @@ public sealed class InvitationService
+         return stopped;
+     }
+ 
++    /// <summary>
++    /// Publie, ou met à jour, la page publique d'un match (US-030). Le lien se crée à la première publication et reste
++    /// le même ensuite ; <paramref name="renew"/> en crée un nouveau (l'ancien cesse de marcher). Le lien complet n'est
++    /// rendu que quand il vient d'être créé : le serveur n'en garde que l'empreinte.
++    /// </summary>
++    /// <exception cref="InvitationRequestException">Contenu invalide ou trop gros.</exception>
++    public async Task<PublicMatchPublished> PublishPublicMatchAsync(
++        Guid ownerId, Guid matchId, PublicMatch page, string linkBase, bool renew, CancellationToken cancellationToken)
++    {
++        if (PublicMatchRules.Validate(page) is { } problem)
++        {
++            throw new InvitationRequestException(400, "invalid", problem);
++        }
++
++        var content = JsonSerializer.Serialize(PublicMatchRules.Clean(page), Json);
++        if (content.Length > PublicMatchRules.MaxJsonLength)
++        {
++            throw new InvitationRequestException(400, "invalid", "Page trop grosse.");
++        }
++
++        var now = _clock.GetUtcNow();
++        var existing = await _store.GetPublicMatchAsync(ownerId, matchId, cancellationToken);
++        string? link = null;
++        var hash = existing?.TokenHash;
++        if (existing is null || renew)
++        {
++            var token = InvitationRules.NewToken();
++            hash = InvitationRules.HashToken(token);
++            link = $"{linkBase}/m/{token}";
++        }
++
++        await _store.SavePublicMatchAsync(new PublicMatchRecord(ownerId, matchId, hash!, content, now), cancellationToken);
++        return new PublicMatchPublished(link, now);
++    }
++
++    /// <summary>Où en est la page publique d'un match de cet organisateur.</summary>
++    public async Task<PublicMatchStatus> PublicMatchStatusAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken)
++    {
++        var existing = await _store.GetPublicMatchAsync(ownerId, matchId, cancellationToken);
++        return new PublicMatchStatus(existing is not null, existing?.PublishedAt);
++    }
++
++    /// <summary>Désactive la page publique : le lien cesse de marcher. Faux s'il n'y en avait pas.</summary>
++    public Task<bool> StopPublicMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken) =>
++        _store.DeletePublicMatchAsync(ownerId, matchId, cancellationToken);
++
++    /// <summary>La page publique derrière un jeton ; null si le jeton est inconnu ou désactivé. Sans compte.</summary>
++    public async Task<(PublicMatch Page, DateTimeOffset PublishedAt)?> PublicMatchByTokenAsync(
++        string? token, CancellationToken cancellationToken)
++    {
++        if (!InvitationRules.LooksLikeToken(token))
++        {
++            return null;
++        }
++
++        var record = await _store.FindPublicMatchByHashAsync(InvitationRules.HashToken(token!), cancellationToken);
++        try
++        {
++            return record is null ? null : (JsonSerializer.Deserialize<PublicMatch>(record.Content, Json)!, record.PublishedAt);
++        }
++        catch (JsonException)
++        {
++            return null;
++        }
++    }
++
+     /// <summary>Le match tel que l'organisateur l'a publié, pour quelqu'un qui est entré par ce lien.</summary>
+     /// <exception cref="InvitationRequestException"><c>not_found</c> ou <c>not_published</c>, comme pour l'équipe.</exception>
+     public async Task<SharedMatchView> SharedMatchAsync(
+diff --git a/src/AlFariq.Api/Invitations/PublicMatchHtml.cs b/src/AlFariq.Api/Invitations/PublicMatchHtml.cs
+new file mode 100644
+index 0000000..dd5fafe
+--- /dev/null
++++ b/src/AlFariq.Api/Invitations/PublicMatchHtml.cs
+@@ -0,0 +1,129 @@
++using System.Globalization;
++using AlFariq.Domain;
++
++namespace AlFariq.Api;
++
++/// <summary>
++/// La page publique d'un match (US-030), rendue par l'API : les messageries lisent ses balises Open Graph, ce que ne
++/// peut pas faire l'application statique. Elle montre date, lieu, équipes, composition et score ; jamais de donnée
++/// privée. Tout ce qui vient d'un utilisateur est échappé, et aucun script n'y tourne.
++/// </summary>
++public static class PublicMatchHtml
++{
++    public static string Render(PublicMatch match, DateTimeOffset publishedAt, string pageLink, string appLink, string language)
++    {
++        ArgumentNullException.ThrowIfNull(match);
++
++        var texts = TextsFor(language);
++        var title = Title(match, texts);
++        var description = string.Join(" · ", Details(match, texts));
++        var direction = language == "ar" ? "rtl" : "ltr";
++        var score = match.Status == MatchStatus.Finished && match.TeamA.Score is { } goalsA
++            ? $"<p class=\"score\">{goalsA} – {match.TeamB?.Score ?? 0}</p>"
++            : string.Empty;
++        var teams = string.Concat(new[] { match.TeamA, match.TeamB }.OfType<PublicTeam>().Select(team => TeamHtml(team, texts)));
++
++        return $$"""
++            <!doctype html>
++            <html lang="{{language}}" dir="{{direction}}">
++            <head>
++            <meta charset="utf-8">
++            <meta name="viewport" content="width=device-width, initial-scale=1">
++            <meta name="robots" content="noindex, nofollow">
++            <meta name="referrer" content="no-referrer">
++            <title>{{Encode(title)}}</title>
++            <meta property="og:type" content="website">
++            <meta property="og:site_name" content="AlFariq">
++            <meta property="og:title" content="{{Encode(title)}}">
++            <meta property="og:description" content="{{Encode(description)}}">
++            <meta property="og:url" content="{{Encode(pageLink)}}">
++            <meta name="description" content="{{Encode(description)}}">
++            <style>
++            body{font-family:system-ui,sans-serif;margin:0;padding:1rem;line-height:1.5;max-width:40rem;margin-inline:auto}
++            .score{font-size:2.5rem;font-weight:700;text-align:center;margin:.5rem 0}
++            .teams{display:flex;flex-wrap:wrap;gap:1rem}.team{flex:1 1 14rem}
++            .muted{color:#666}ul{padding-inline-start:1.2rem}
++            </style>
++            </head>
++            <body>
++            <h1>{{Encode(title)}}</h1>
++            <p class="muted">{{Encode(description)}}</p>
++            {{score}}
++            <div class="teams">{{teams}}</div>
++            <p class="muted">{{Encode(string.Format(CultureInfo.InvariantCulture, texts.Updated, InvitationPage.FormatStart(publishedAt)))}}</p>
++            <p><a href="{{Encode(appLink)}}">{{Encode(texts.Open)}}</a></p>
++            </body>
++            </html>
++            """;
++    }
++
++    public static string RenderUnknown(string appLink, string language)
++    {
++        var texts = TextsFor(language);
++        var direction = language == "ar" ? "rtl" : "ltr";
++        return $"""
++            <!doctype html>
++            <html lang="{language}" dir="{direction}">
++            <head>
++            <meta charset="utf-8">
++            <meta name="viewport" content="width=device-width, initial-scale=1">
++            <meta name="robots" content="noindex, nofollow">
++            <meta name="referrer" content="no-referrer">
++            <title>{Encode(texts.Unknown)}</title>
++            </head>
++            <body>
++            <p>{Encode(texts.Unknown)}</p>
++            <p><a href="{Encode(appLink)}">{Encode(texts.Open)}</a></p>
++            </body>
++            </html>
++            """;
++    }
++
++    private static string Title(PublicMatch match, Texts texts)
++    {
++        var versus = match.TeamB is null ? match.TeamA.Name : $"{match.TeamA.Name} – {match.TeamB.Name}";
++        return match.Status == MatchStatus.Finished && match.TeamA.Score is { } a
++            ? match.TeamB is null ? $"{match.TeamA.Name} {a}" : $"{match.TeamA.Name} {a} – {match.TeamB.Score ?? 0} {match.TeamB.Name}"
++            : match.Status == MatchStatus.Cancelled ? $"{versus} ({texts.Cancelled})" : versus;
++    }
++
++    private static List<string> Details(PublicMatch match, Texts texts)
++    {
++        var parts = new List<string> { InvitationPage.FormatStart(match.StartsAt) };
++        if (!string.IsNullOrWhiteSpace(match.Location))
++        {
++            parts.Add(match.Location);
++        }
++
++        if (match.Status == MatchStatus.Cancelled)
++        {
++            parts.Add(texts.Cancelled);
++        }
++
++        return parts;
++    }
++
++    private static string TeamHtml(PublicTeam team, Texts texts)
++    {
++        var players = team.Players.Count == 0
++            ? $"<p class=\"muted\">{Encode(texts.NoPlayers)}</p>"
++            : "<ul>" + string.Concat(team.Players.Select(name => $"<li>{Encode(name)}</li>")) + "</ul>";
++        return $"<section class=\"team\"><h2>{Encode(team.Name)}</h2>{players}</section>";
++    }
++
++    private static string Encode(string value) => value
++        .Replace("&", "&amp;", StringComparison.Ordinal)
++        .Replace("<", "&lt;", StringComparison.Ordinal)
++        .Replace(">", "&gt;", StringComparison.Ordinal)
++        .Replace("\"", "&quot;", StringComparison.Ordinal)
++        .Replace("'", "&#39;", StringComparison.Ordinal);
++
++    private static Texts TextsFor(string language) => language switch
++    {
++        "ar" => new Texts("مُلغاة", "لا يوجد لاعبون", "آخر تحديث: {0}", "فتح التطبيق", "صفحة غير معروفة أو معطّلة"),
++        "en" => new Texts("cancelled", "No players yet", "Last updated: {0}", "Open the app", "Unknown or disabled page"),
++        _ => new Texts("annulé", "Pas encore de joueurs", "Dernière mise à jour : {0}", "Ouvrir l'application", "Page inconnue ou désactivée"),
++    };
++
++    private sealed record Texts(string Cancelled, string NoPlayers, string Updated, string Open, string Unknown);
++}
+diff --git a/src/AlFariq.Application/Invitations/IInvitationService.cs b/src/AlFariq.Application/Invitations/IInvitationService.cs
+index cdecff8..dbd0ed3 100644
+--- a/src/AlFariq.Application/Invitations/IInvitationService.cs
++++ b/src/AlFariq.Application/Invitations/IInvitationService.cs
+@@ -165,6 +165,17 @@ public interface IInvitationService
+     /// <summary>Arrête de partager le match : les invités ne le voient plus.</summary>
+     Task<InvitationResult<bool>> StopSharingMatchAsync(Guid matchId, CancellationToken cancellationToken = default);
+ 
++    /// <summary>Publie ou met à jour la page publique d'un match (US-030) ; <paramref name="renew"/> change le lien.</summary>
++    Task<InvitationResult<PublicMatchPublished>> PublishPublicMatchAsync(
++        Guid matchId, PublicMatch page, bool renew = false, CancellationToken cancellationToken = default);
++
++    /// <summary>Où en est la page publique d'un match.</summary>
++    Task<InvitationResult<PublicMatchStatus>> GetPublicMatchStatusAsync(
++        Guid matchId, CancellationToken cancellationToken = default);
++
++    /// <summary>Désactive la page publique : le lien cesse de marcher.</summary>
++    Task<InvitationResult<bool>> StopPublicMatchAsync(Guid matchId, CancellationToken cancellationToken = default);
++
+     /// <summary>Le match auquel j'ai été invité, tel que l'organisateur l'a publié.</summary>
+     Task<InvitationResult<SharedMatchView>> GetSharedMatchAsync(
+         Guid invitationId, CancellationToken cancellationToken = default);
+diff --git a/src/AlFariq.Application/TeamSnapshotBuilder.cs b/src/AlFariq.Application/TeamSnapshotBuilder.cs
+index bc059f9..d8ed2a5 100644
+--- a/src/AlFariq.Application/TeamSnapshotBuilder.cs
++++ b/src/AlFariq.Application/TeamSnapshotBuilder.cs
+@@ -79,6 +79,34 @@ public static class TeamSnapshotBuilder
+                 .ToList());
+     }
+ 
++    /// <summary>
++    /// La page publique d'un match (US-030) : équipes, composition, score. Le nom d'une équipe vient du match ou, à
++    /// défaut, « Équipe A » / « Équipe B » ; rien de privé n'y entre.
++    /// </summary>
++    public static PublicMatch BuildPublic(MatchSheet sheet, string teamAFallback, string teamBFallback)
++    {
++        ArgumentNullException.ThrowIfNull(sheet);
++
++        var lineup = sheet.Lineup;
++
++        var match = lineup.Match;
++        PublicTeam Team(TeamLineup team, string fallback, int? score) => new(
++            Shorten(string.IsNullOrWhiteSpace(team.Name) ? fallback : team.Name, Domain.Team.MaxNameLength),
++            team.Starters.Concat(team.Others).Select(player => Shorten(player.Name, Player.MaxNameLength))
++                .Take(PublicMatchRules.MaxPlayersPerTeam).ToList(),
++            score);
++
++        return new PublicMatch(
++            match.StartsAt,
++            match.DurationMinutes,
++            match.SportCode,
++            match.PlayersPerSide,
++            string.IsNullOrWhiteSpace(match.Location) ? null : Shorten(match.Location, Match.MaxLocationLength),
++            match.Status,
++            Team(lineup.TeamA, teamAFallback, sheet.Score?.A),
++            match.IsSingleTeam ? null : Team(lineup.TeamB, teamBFallback, sheet.Score?.B));
++    }
++
+     private static string Shorten(string text, int max)
+     {
+         var trimmed = text.Trim();
+diff --git a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+index ab1ddb8..9a78185 100644
+--- a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
++++ b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+@@ -165,6 +165,24 @@ public sealed class InvitationClient : IInvitationService
+             : InvitationResult<bool>.Failure(result.Problem!.Value);
+     }
+ 
++    public Task<InvitationResult<PublicMatchPublished>> PublishPublicMatchAsync(
++        Guid matchId, PublicMatch page, bool renew = false, CancellationToken cancellationToken = default) =>
++        SendAsync<PublicMatchPublished>(
++            HttpMethod.Put, $"public/match/{matchId}{(renew ? "?renew=true" : string.Empty)}", page, signedIn: true, cancellationToken);
++
++    public Task<InvitationResult<PublicMatchStatus>> GetPublicMatchStatusAsync(
++        Guid matchId, CancellationToken cancellationToken = default) =>
++        SendAsync<PublicMatchStatus>(HttpMethod.Get, $"public/match/{matchId}", null, signedIn: true, cancellationToken);
++
++    public async Task<InvitationResult<bool>> StopPublicMatchAsync(Guid matchId, CancellationToken cancellationToken = default)
++    {
++        var result = await SendAsync<object>(
++            HttpMethod.Delete, $"public/match/{matchId}", null, signedIn: true, cancellationToken);
++        return result.Succeeded
++            ? InvitationResult<bool>.Success(true)
++            : InvitationResult<bool>.Failure(result.Problem!.Value);
++    }
++
+     public Task<InvitationResult<SharedMatchView>> GetSharedMatchAsync(
+         Guid invitationId, CancellationToken cancellationToken = default) =>
+         SendAsync<SharedMatchView>(
+diff --git a/src/AlFariq.Domain/Invitations/PublicMatchContracts.cs b/src/AlFariq.Domain/Invitations/PublicMatchContracts.cs
+new file mode 100644
+index 0000000..32b81b5
+--- /dev/null
++++ b/src/AlFariq.Domain/Invitations/PublicMatchContracts.cs
+@@ -0,0 +1,80 @@
++namespace AlFariq.Domain;
++
++/// <summary>Une équipe sur la page publique d'un match : un nom, les noms des joueurs, un score (US-030).</summary>
++public sealed record PublicTeam(string Name, IReadOnlyList<string> Players, int? Score);
++
++/// <summary>
++/// Ce que la page publique d'un match montre (US-030) : date, lieu, équipes, composition, score. Rien de privé n'y
++/// entre : ni e-mail, ni note, ni commentaire, ni identifiant de compte.
++/// </summary>
++/// <param name="TeamB">L'adversaire ; null pour un match d'une seule équipe.</param>
++public sealed record PublicMatch(
++    DateTimeOffset StartsAt,
++    int DurationMinutes,
++    string SportCode,
++    int PlayersPerSide,
++    string? Location,
++    MatchStatus Status,
++    PublicTeam TeamA,
++    PublicTeam? TeamB);
++
++/// <summary>Le résultat d'une publication.</summary>
++/// <param name="Link">Le lien complet ; seulement quand il vient d'être créé (le serveur n'en garde que l'empreinte).</param>
++public sealed record PublicMatchPublished(string? Link, DateTimeOffset PublishedAt);
++
++/// <summary>Où en est la page publique d'un match, pour son organisateur.</summary>
++public sealed record PublicMatchStatus(bool Active, DateTimeOffset? PublishedAt);
++
++public static class PublicMatchRules
++{
++    public const int MaxPlayersPerTeam = Match.MaxPlayersPerSide * 2;
++    public const int MaxJsonLength = 16_000;
++
++    public static string? Validate(PublicMatch? page)
++    {
++        if (page is null || page.TeamA is null)
++        {
++            return "Page vide.";
++        }
++
++        if (SportCatalog.Find(page.SportCode) is null)
++        {
++            return "Sport inconnu.";
++        }
++
++        if (page.PlayersPerSide is < Match.MinPlayersPerSide or > Match.MaxPlayersPerSide
++            || page.DurationMinutes is < Match.MinDurationMinutes or > Match.MaxDurationMinutes
++            || !Enum.IsDefined(page.Status))
++        {
++            return "Match hors limites.";
++        }
++
++        if (page.Location is { } location && location.Trim().Length > Match.MaxLocationLength)
++        {
++            return "Lieu trop long.";
++        }
++
++        foreach (var team in new[] { page.TeamA, page.TeamB }.OfType<PublicTeam>())
++        {
++            if (team.Name is null || team.Name.Trim().Length is 0 or > Team.MaxNameLength
++                || team.Players is null || team.Players.Count > MaxPlayersPerTeam
++                || team.Players.Any(name => string.IsNullOrWhiteSpace(name) || name.Trim().Length > Player.MaxNameLength)
++                || team.Score is < 0 or > MatchSide.MaxScore)
++            {
++                return "Équipe invalide.";
++            }
++        }
++
++        return null;
++    }
++
++    public static PublicMatch Clean(PublicMatch page) => page with
++    {
++        Location = string.IsNullOrWhiteSpace(page.Location) ? null : page.Location.Trim(),
++        TeamA = CleanTeam(page.TeamA),
++        TeamB = page.TeamB is null ? null : CleanTeam(page.TeamB),
++    };
++
++    private static PublicTeam CleanTeam(PublicTeam team) =>
++        team with { Name = team.Name.Trim(), Players = team.Players.Select(name => name.Trim()).ToList() };
++}
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index 280ebc9..f69e008 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.46.0",
++      "date": "2026-12-22",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Un match peut maintenant avoir une page publique : un lien que n'importe qui ouvre sans compte et qui montre la date, le lieu, les équipes, la composition et le score, sans e-mail ni note. L'aperçu du lien dans les messageries affiche le titre et la date. L'organisateur met la page à jour quand il le souhaite, peut créer un nouveau lien, ou désactiver la page.",
++            "en": "A match can now have a public page: a link anyone can open without an account, showing the date, place, teams, lineup and score, with no e-mail or rating. The link preview in messaging apps shows the title and date. The organizer updates the page whenever they want, can create a new link, or turn the page off.",
++            "ar": "يمكن الآن أن تكون للمباراة صفحة عامة: رابط يفتحه أي شخص بدون حساب ويعرض التاريخ والمكان والفريقين والتشكيلة والنتيجة، دون بريد إلكتروني أو تقييم. تعرض معاينة الرابط في تطبيقات المراسلة العنوان والتاريخ. يحدّث المنظّم الصفحة متى شاء، ويمكنه إنشاء رابط جديد أو تعطيل الصفحة."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.45.0",
+       "date": "2026-12-22",
+diff --git a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+index de344b2..9c295d0 100644
+--- a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+@@ -34,6 +34,11 @@ public sealed record InvitationMemberRecord(Guid InvitationId, Guid UserId, stri
+ public sealed record SnapshotRecord(
+     Guid OwnerId, InvitationTarget Target, Guid TargetId, string Content, DateTimeOffset PublishedAt);
+ 
++/// <summary>La page publique d'un match (US-030), telle que la base la garde ; le jeton n'y est que sous forme d'empreinte.</summary>
++/// <param name="Content">Le JSON d'un <see cref="PublicMatch"/>.</param>
++public sealed record PublicMatchRecord(
++    Guid OwnerId, Guid MatchId, string TokenHash, string Content, DateTimeOffset PublishedAt);
++
+ /// <summary>La réponse d'un invité à un match (US-027), telle que la base la garde.</summary>
+ public sealed record RsvpRecord(
+     Guid OwnerId, Guid TargetId, Guid UserId, RsvpResponse Response, DateTimeOffset AnsweredAt);
+@@ -101,6 +106,18 @@ public interface IInvitationStore
+     Task<SnapshotRecord?> GetSnapshotAsync(
+         Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken);
+ 
++    /// <summary>La page publique d'un match de cet organisateur ; null s'il n'y en a pas.</summary>
++    Task<PublicMatchRecord?> GetPublicMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken);
++
++    /// <summary>La page publique qui porte cette empreinte de jeton ; null si inconnue ou désactivée.</summary>
++    Task<PublicMatchRecord?> FindPublicMatchByHashAsync(string tokenHash, CancellationToken cancellationToken);
++
++    /// <summary>Crée ou remplace la page publique d'un match (US-030).</summary>
++    Task SavePublicMatchAsync(PublicMatchRecord page, CancellationToken cancellationToken);
++
++    /// <summary>Désactive la page publique ; faux s'il n'y en avait pas.</summary>
++    Task<bool> DeletePublicMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken);
++
+     /// <summary>Les réponses des invités à un match de cet organisateur.</summary>
+     Task<IReadOnlyList<RsvpRecord>> ListRsvpAsync(Guid ownerId, Guid targetId, CancellationToken cancellationToken);
+ 
+diff --git a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+index 8bfd45b..a2da5e9 100644
+--- a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+@@ -889,6 +889,69 @@ public sealed class PostgresInvitationStore : IInvitationStore
+                 : null;
+         });
+ 
++    public Task<PublicMatchRecord?> GetPublicMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "SELECT token_hash, content, published_at FROM alfariq.public_matches " +
++                "WHERE owner_id = @owner AND match_id = @match",
++                ("owner", ownerId),
++                ("match", matchId));
++            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++            return await reader.ReadAsync(cancellationToken)
++                ? new PublicMatchRecord(
++                    ownerId, matchId, reader.GetString(0), reader.GetString(1), reader.GetFieldValue<DateTimeOffset>(2))
++                : null;
++        });
++
++    public Task<PublicMatchRecord?> FindPublicMatchByHashAsync(string tokenHash, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "SELECT owner_id, match_id, content, published_at FROM alfariq.public_matches WHERE token_hash = @hash",
++                ("hash", tokenHash));
++            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++            return await reader.ReadAsync(cancellationToken)
++                ? new PublicMatchRecord(
++                    reader.GetGuid(0), reader.GetGuid(1), tokenHash, reader.GetString(2), reader.GetFieldValue<DateTimeOffset>(3))
++                : null;
++        });
++
++    public Task SavePublicMatchAsync(PublicMatchRecord page, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "INSERT INTO alfariq.public_matches (owner_id, match_id, token_hash, content, published_at) " +
++                "VALUES (@owner, @match, @hash, @content, @published) " +
++                "ON CONFLICT (owner_id, match_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, " +
++                "content = EXCLUDED.content, published_at = EXCLUDED.published_at",
++                ("owner", page.OwnerId),
++                ("match", page.MatchId),
++                ("hash", page.TokenHash),
++                ("content", page.Content),
++                ("published", page.PublishedAt));
++            await command.ExecuteNonQueryAsync(cancellationToken);
++            return 0;
++        });
++
++    public Task<bool> DeletePublicMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "DELETE FROM alfariq.public_matches WHERE owner_id = @owner AND match_id = @match",
++                ("owner", ownerId),
++                ("match", matchId));
++            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
++        });
++
+     public Task<IReadOnlyList<RsvpRecord>> ListRsvpAsync(
+         Guid ownerId, Guid targetId, CancellationToken cancellationToken) =>
+         WithConnectionAsync<IReadOnlyList<RsvpRecord>>(async connection =>
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261228000000_PublicMatches.Designer.cs b/src/AlFariq.Infrastructure/Migrations/20261228000000_PublicMatches.Designer.cs
+new file mode 100644
+index 0000000..0889751
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261228000000_PublicMatches.Designer.cs
+@@ -0,0 +1,28 @@
++// <auto-generated />
++using AlFariq.Infrastructure;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Infrastructure;
++using Microsoft.EntityFrameworkCore.Migrations;
++using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++[DbContext(typeof(AlFariqDbContext))]
++[Migration("20261228000000_PublicMatches")]
++partial class PublicMatches
++{
++    /// <inheritdoc />
++    protected override void BuildTargetModel(ModelBuilder modelBuilder)
++    {
++#pragma warning disable 612, 618
++        modelBuilder
++            .HasDefaultSchema("alfariq")
++            .HasAnnotation("ProductVersion", "10.0.0")
++            .HasAnnotation("Relational:MaxIdentifierLength", 63);
++
++        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
++#pragma warning restore 612, 618
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261228000000_PublicMatches.cs b/src/AlFariq.Infrastructure/Migrations/20261228000000_PublicMatches.cs
+new file mode 100644
+index 0000000..a0903a5
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261228000000_PublicMatches.cs
+@@ -0,0 +1,43 @@
++using Microsoft.EntityFrameworkCore.Migrations;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++/// <summary>
++/// La page publique d'un match (US-030) : une ligne par match, avec l'empreinte du jeton du lien (jamais le jeton) et
++/// le contenu publié. Lue sans compte par l'API seule ; RLS sans politique.
++/// </summary>
++public partial class PublicMatches : Migration
++{
++    protected override void Up(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.Sql("""
++            CREATE TABLE alfariq.public_matches (
++                owner_id uuid NOT NULL,
++                match_id uuid NOT NULL,
++                token_hash text NOT NULL,
++                content text NOT NULL,
++                published_at timestamptz NOT NULL,
++                CONSTRAINT pk_public_matches PRIMARY KEY (owner_id, match_id)
++            )
++            """);
++        migrationBuilder.Sql("CREATE UNIQUE INDEX ux_public_matches_token ON alfariq.public_matches (token_hash)");
++        migrationBuilder.Sql("ALTER TABLE alfariq.public_matches ENABLE ROW LEVEL SECURITY");
++        migrationBuilder.Sql("""
++            DO $$
++            BEGIN
++                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
++                    REVOKE ALL ON alfariq.public_matches FROM anon;
++                END IF;
++                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
++                    REVOKE ALL ON alfariq.public_matches FROM authenticated;
++                END IF;
++            END
++            $$
++            """);
++    }
++
++    protected override void Down(MigrationBuilder migrationBuilder) =>
++        migrationBuilder.Sql("DROP TABLE IF EXISTS alfariq.public_matches");
++}
+diff --git a/src/AlFariq.UI/Components/PublicMatchPanel.razor b/src/AlFariq.UI/Components/PublicMatchPanel.razor
+new file mode 100644
+index 0000000..8685d38
+--- /dev/null
++++ b/src/AlFariq.UI/Components/PublicMatchPanel.razor
+@@ -0,0 +1,148 @@
++@using AlFariq.Application
++@using AlFariq.Application.Invitations
++@inject IStringLocalizer<Strings> L
++@inject IInvitationService Invitations
++@inject IShareService Share
++@inject IInvitationLinkVault Vault
++@inject TimeProvider Clock
++
++@* US-030 : une page de match lisible sans compte (composition et score), avec un lien que l'organisateur peut couper.
++   Le serveur ne garde que l'empreinte du jeton : le lien complet se garde sur l'appareil qui l'a créé. *@
++@if (Invitations.IsAvailable && Invitations.IsSignedIn)
++{
++    <div class="card">
++        <h2>@L["PublicMatch_Title"]</h2>
++        <p class="hint">@L["PublicMatch_Hint"]</p>
++        <div role="status">
++            @if (_error is not null)
++            {
++                <p class="field__error" role="alert">@L[_error]</p>
++            }
++            @if (_note is not null)
++            {
++                <p class="form-success">@L[_note]</p>
++            }
++        </div>
++
++        @if (_status is { Active: true })
++        {
++            <p>@L["PublicMatch_Active", Clock.GetLocalNow().ToString("yyyy-MM-dd HH:mm")]</p>
++            @if (_link is not null)
++            {
++                <p class="user-text" dir="ltr">@_link</p>
++                <div class="actions">
++                    <button type="button" class="button button--small" @onclick="CopyAsync">@L["Invite_CopyLink"]</button>
++                </div>
++            }
++            else
++            {
++                <p class="hint">@L["PublicMatch_NoLinkHere"]</p>
++            }
++            <div class="actions">
++                <button type="button" class="button button--small" disabled="@_busy" @onclick="() => PublishAsync(false)">@L["PublicMatch_Update"]</button>
++                <button type="button" class="button button--small button--ghost" disabled="@_busy" @onclick="() => PublishAsync(true)">@L["PublicMatch_NewLink"]</button>
++                <button type="button" class="button button--small button--danger" disabled="@_busy" @onclick="StopAsync">@L["PublicMatch_Stop"]</button>
++            </div>
++        }
++        else
++        {
++            <div class="actions">
++                <button type="button" class="button button--small" disabled="@_busy" @onclick="() => PublishAsync(false)">@L["PublicMatch_Publish"]</button>
++            </div>
++        }
++    </div>
++}
++
++@code {
++    private PublicMatchStatus? _status;
++    private string? _link;
++    private string? _error;
++    private string? _note;
++    private bool _busy;
++
++    /// <summary>La composition et le score à publier.</summary>
++    [Parameter, EditorRequired]
++    public MatchSheet Sheet { get; set; } = default!;
++
++    protected override async Task OnInitializedAsync()
++    {
++        if (!Invitations.IsAvailable || !Invitations.IsSignedIn)
++        {
++            return;
++        }
++
++        var result = await Invitations.GetPublicMatchStatusAsync(Sheet.Match.Id);
++        if (result.Succeeded)
++        {
++            _status = result.Value;
++            _link = await Vault.GetAsync(Sheet.Match.Id);
++        }
++        else if (result.Problem != InvitationProblem.Offline)
++        {
++            _error = InvitePanel.ProblemKey(result.Problem!.Value);
++        }
++    }
++
++    private async Task PublishAsync(bool renew)
++    {
++        _busy = true;
++        _error = null;
++        _note = null;
++        try
++        {
++            var page = TeamSnapshotBuilder.BuildPublic(Sheet, L["Teams_DefaultA"].Value, L["Teams_DefaultB"].Value);
++            var result = await Invitations.PublishPublicMatchAsync(Sheet.Match.Id, page, renew);
++            if (!result.Succeeded)
++            {
++                _error = InvitePanel.ProblemKey(result.Problem!.Value);
++                return;
++            }
++
++            if (result.Value!.Link is { } link)
++            {
++                _link = link;
++                await Vault.SaveAsync(Sheet.Match.Id, link);
++            }
++
++            _status = new PublicMatchStatus(true, result.Value.PublishedAt);
++            _note = "PublicMatch_Published";
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    private async Task StopAsync()
++    {
++        _busy = true;
++        _error = null;
++        _note = null;
++        try
++        {
++            var result = await Invitations.StopPublicMatchAsync(Sheet.Match.Id);
++            if (!result.Succeeded && result.Problem != InvitationProblem.NotFound)
++            {
++                _error = InvitePanel.ProblemKey(result.Problem!.Value);
++                return;
++            }
++
++            await Vault.ForgetAsync(Sheet.Match.Id);
++            _link = null;
++            _status = new PublicMatchStatus(false, null);
++            _note = "PublicMatch_Stopped";
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    private async Task CopyAsync()
++    {
++        if (_link is not null && await Share.CopyTextAsync(_link))
++        {
++            _note = "PublicMatch_Copied";
++        }
++    }
++}
+diff --git a/src/AlFariq.UI/Pages/MatchDetails.razor b/src/AlFariq.UI/Pages/MatchDetails.razor
+index c9803ff..956e847 100644
+--- a/src/AlFariq.UI/Pages/MatchDetails.razor
++++ b/src/AlFariq.UI/Pages/MatchDetails.razor
+@@ -114,6 +114,11 @@
+                          MatchSnapshot="TeamSnapshotBuilder.Build(lineup)" />
+         }
+ 
++        if (_sheet is not null && lineup.PlayerCount > 0 && _match.Status != MatchStatus.Cancelled)
++        {
++            <PublicMatchPanel Sheet="_sheet" />
++        }
++
+         if (lineup.PlayerCount > 0)
+         {
+             <div class="card">
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index 9b2d884..d5f6584 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -974,6 +974,17 @@
+   <data name="SharedChange_FixtureAdded" xml:space="preserve"><value>مباراة جديدة: {0} {1}</value></data>
+   <data name="SharedChange_FixtureChanged" xml:space="preserve"><value>تغيّرت المباراة: {0} ← {1} {2}</value></data>
+   <data name="SharedChange_FixtureRemoved" xml:space="preserve"><value>أُزيلت مباراة من الجدول المشترك: {0} (ستُلغى على الجهاز)</value></data>
++  <data name="PublicMatch_Title" xml:space="preserve"><value>صفحة المباراة العامة</value></data>
++  <data name="PublicMatch_Hint" xml:space="preserve"><value>رابط يمكن لأي شخص فتحه بدون حساب: التاريخ والمكان والفريقان والتشكيلة والنتيجة. لا يظهر بريد إلكتروني ولا تقييم. لا تتغير الصفحة إلا عندما تحدّثها.</value></data>
++  <data name="PublicMatch_Publish" xml:space="preserve"><value>نشر الصفحة</value></data>
++  <data name="PublicMatch_Update" xml:space="preserve"><value>تحديث الصفحة</value></data>
++  <data name="PublicMatch_NewLink" xml:space="preserve"><value>رابط جديد</value></data>
++  <data name="PublicMatch_Stop" xml:space="preserve"><value>تعطيل الصفحة</value></data>
++  <data name="PublicMatch_Active" xml:space="preserve"><value>الصفحة متاحة (آخر تحديث {0}).</value></data>
++  <data name="PublicMatch_NoLinkHere" xml:space="preserve"><value>الرابط الكامل ليس على هذا الجهاز. أنشئ رابطاً جديداً لاسترجاعه: سيتوقف القديم عن العمل.</value></data>
++  <data name="PublicMatch_Published" xml:space="preserve"><value>تم تحديث الصفحة.</value></data>
++  <data name="PublicMatch_Stopped" xml:space="preserve"><value>تم تعطيل الصفحة: لم يعد الرابط يعمل.</value></data>
++  <data name="PublicMatch_Copied" xml:space="preserve"><value>تم نسخ الرابط.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index 194d28f..cc5d62f 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -974,6 +974,17 @@
+   <data name="SharedChange_FixtureAdded" xml:space="preserve"><value>New match: {0} {1}</value></data>
+   <data name="SharedChange_FixtureChanged" xml:space="preserve"><value>Match changed: {0} → {1} {2}</value></data>
+   <data name="SharedChange_FixtureRemoved" xml:space="preserve"><value>Match removed from the shared calendar: {0} (it will be cancelled on the device)</value></data>
++  <data name="PublicMatch_Title" xml:space="preserve"><value>Public match page</value></data>
++  <data name="PublicMatch_Hint" xml:space="preserve"><value>A link anyone can open without an account: date, place, teams, lineup and score. No e-mail or rating appears. The page only changes when you update it.</value></data>
++  <data name="PublicMatch_Publish" xml:space="preserve"><value>Publish the page</value></data>
++  <data name="PublicMatch_Update" xml:space="preserve"><value>Update the page</value></data>
++  <data name="PublicMatch_NewLink" xml:space="preserve"><value>New link</value></data>
++  <data name="PublicMatch_Stop" xml:space="preserve"><value>Turn the page off</value></data>
++  <data name="PublicMatch_Active" xml:space="preserve"><value>Page online (updated {0}).</value></data>
++  <data name="PublicMatch_NoLinkHere" xml:space="preserve"><value>The full link is not on this device. Create a new link to get it back: the old one will stop working.</value></data>
++  <data name="PublicMatch_Published" xml:space="preserve"><value>Page updated.</value></data>
++  <data name="PublicMatch_Stopped" xml:space="preserve"><value>Page turned off: the link no longer works.</value></data>
++  <data name="PublicMatch_Copied" xml:space="preserve"><value>Link copied.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index 2df51e7..d588d42 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -994,6 +994,17 @@
+   <data name="SharedChange_FixtureAdded" xml:space="preserve"><value>Nouveau match : {0} {1}</value></data>
+   <data name="SharedChange_FixtureChanged" xml:space="preserve"><value>Match déplacé : {0} → {1} {2}</value></data>
+   <data name="SharedChange_FixtureRemoved" xml:space="preserve"><value>Match retiré du calendrier partagé : {0} (il sera annulé sur l'appareil)</value></data>
++  <data name="PublicMatch_Title" xml:space="preserve"><value>Page publique du match</value></data>
++  <data name="PublicMatch_Hint" xml:space="preserve"><value>Un lien que n'importe qui peut ouvrir sans compte : date, lieu, équipes, composition et score. Ni e-mail ni note n'y figurent. La page ne change que quand tu la mets à jour.</value></data>
++  <data name="PublicMatch_Publish" xml:space="preserve"><value>Publier la page</value></data>
++  <data name="PublicMatch_Update" xml:space="preserve"><value>Mettre à jour la page</value></data>
++  <data name="PublicMatch_NewLink" xml:space="preserve"><value>Nouveau lien</value></data>
++  <data name="PublicMatch_Stop" xml:space="preserve"><value>Désactiver la page</value></data>
++  <data name="PublicMatch_Active" xml:space="preserve"><value>Page en ligne (mise à jour le {0}).</value></data>
++  <data name="PublicMatch_NoLinkHere" xml:space="preserve"><value>Le lien complet n'est pas sur cet appareil. Crée un nouveau lien pour le retrouver : l'ancien cessera de marcher.</value></data>
++  <data name="PublicMatch_Published" xml:space="preserve"><value>Page mise à jour.</value></data>
++  <data name="PublicMatch_Stopped" xml:space="preserve"><value>Page désactivée : le lien ne marche plus.</value></data>
++  <data name="PublicMatch_Copied" xml:space="preserve"><value>Lien copié.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>
+diff --git a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+index 1cbeb32..979fbbe 100644
+--- a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
++++ b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+@@ -13,6 +13,7 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+     private readonly List<InvitationRecord> _links = [];
+     private readonly List<InvitationMemberRecord> _members = [];
+     private readonly Dictionary<(Guid Owner, InvitationTarget Target, Guid TargetId), SnapshotRecord> _snapshots = [];
++    private readonly Dictionary<(Guid Owner, Guid Match), PublicMatchRecord> _publicMatches = [];
+     private readonly List<RsvpRecord> _rsvps = [];
+     private readonly Dictionary<(Guid Owner, Guid Team, Guid User), TeamRole> _roles = [];
+ 
+@@ -141,6 +142,40 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+         }
+     }
+ 
++    public Task<PublicMatchRecord?> GetPublicMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult(_publicMatches.GetValueOrDefault((ownerId, matchId)));
++        }
++    }
++
++    public Task<PublicMatchRecord?> FindPublicMatchByHashAsync(string tokenHash, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult(_publicMatches.Values.FirstOrDefault(page => page.TokenHash == tokenHash));
++        }
++    }
++
++    public Task SavePublicMatchAsync(PublicMatchRecord page, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            _publicMatches[(page.OwnerId, page.MatchId)] = page;
++        }
++
++        return Task.CompletedTask;
++    }
++
++    public Task<bool> DeletePublicMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult(_publicMatches.Remove((ownerId, matchId)));
++        }
++    }
++
+     public Task SaveSnapshotAsync(SnapshotRecord snapshot, CancellationToken cancellationToken)
+     {
+         lock (_gate)
+diff --git a/tests/AlFariq.Api.Tests/PublicMatchEndpointTests.cs b/tests/AlFariq.Api.Tests/PublicMatchEndpointTests.cs
+new file mode 100644
+index 0000000..1c2ae95
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/PublicMatchEndpointTests.cs
+@@ -0,0 +1,67 @@
++using System.Net;
++using System.Net.Http.Headers;
++using System.Net.Http.Json;
++using AlFariq.Domain;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>US-030 : la page publique d'un match de bout en bout (publication, lecture sans compte, désactivation).</summary>
++public sealed class PublicMatchEndpointTests : IClassFixture<SyncApiFactory>
++{
++    private static readonly DateTimeOffset Start = new(2026, 12, 24, 19, 30, 0, TimeSpan.Zero);
++
++    private readonly HttpClient _client;
++
++    public PublicMatchEndpointTests(SyncApiFactory factory) => _client = factory.CreateClient();
++
++    private static PublicMatch Page() => new(
++        Start,
++        60,
++        SportCatalog.FootballCode,
++        5,
++        "Stade Nord",
++        MatchStatus.Finished,
++        new PublicTeam("Les Aigles", ["Karim", "Sami"], 3),
++        new PublicTeam("Les Lions", ["Nabil"], 2));
++
++    private static string TokenOf(string link) => link[(link.LastIndexOf('/') + 1)..];
++
++    [Fact]
++    public async Task The_public_page_is_published_read_without_an_account_and_turned_off_end_to_end()
++    {
++        // Arrange
++        var user = Guid.NewGuid();
++        var match = Guid.NewGuid();
++        HttpRequestMessage Put(string url, HttpMethod method, object? body = null)
++        {
++            var message = new HttpRequestMessage(method, url);
++            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", SyncApiFactory.Token(user));
++            if (body is not null)
++            {
++                message.Content = JsonContent.Create(body);
++            }
++
++            return message;
++        }
++
++        using var publish = await _client.SendAsync(Put($"/public/match/{match}", HttpMethod.Put, Page()));
++        var published = (await publish.Content.ReadFromJsonAsync<PublicMatchPublished>())!;
++        var token = TokenOf(published.Link!);
++
++        // Act
++        using var anonymous = await _client.GetAsync($"/m/{token}");
++        using var off = await _client.SendAsync(Put($"/public/match/{match}", HttpMethod.Delete));
++        using var after = await _client.GetAsync($"/m/{token}");
++        using var withoutAccount = await _client.PutAsJsonAsync($"/public/match/{match}", Page());
++
++        // Assert
++        publish.StatusCode.Should().Be(HttpStatusCode.OK);
++        published.Link.Should().StartWith($"{SyncApiFactory.InvitationPublicUrl}/m/");
++        anonymous.StatusCode.Should().Be(HttpStatusCode.OK);
++        (await anonymous.Content.ReadAsStringAsync()).Should().Contain("Les Aigles 3 – 2 Les Lions");
++        anonymous.Headers.CacheControl!.NoStore.Should().BeTrue();
++        off.StatusCode.Should().Be(HttpStatusCode.NoContent);
++        after.StatusCode.Should().Be(HttpStatusCode.NotFound);
++        withoutAccount.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/PublicMatchTests.cs b/tests/AlFariq.Api.Tests/PublicMatchTests.cs
+new file mode 100644
+index 0000000..df0f779
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/PublicMatchTests.cs
+@@ -0,0 +1,168 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>US-030 : la page publique d'un match, publiée par son organisateur et lue sans compte.</summary>
++public sealed class PublicMatchTests
++{
++    private const string LinkBase = "https://api.example.test";
++
++    private static readonly DateTimeOffset Start = new(2026, 12, 24, 19, 30, 0, TimeSpan.Zero);
++
++    private readonly InMemoryInvitationStore _store = new();
++    private readonly InvitationService _service;
++    private readonly Guid _owner = Guid.NewGuid();
++    private readonly Guid _matchId = Guid.NewGuid();
++
++    public PublicMatchTests() => _service = new InvitationService(_store, TimeProvider.System);
++
++    private static PublicMatch Page(string location = "Stade Nord", MatchStatus status = MatchStatus.Finished) => new(
++        Start,
++        60,
++        SportCatalog.FootballCode,
++        5,
++        location,
++        status,
++        new PublicTeam("Les Aigles", ["Karim", "Sami"], 3),
++        new PublicTeam("Les Lions", ["Nabil"], 2));
++
++    private static string TokenOf(string link) => link[(link.LastIndexOf('/') + 1)..];
++
++    private static async Task<string> CodeOfAsync(Func<Task> action) =>
++        (await action.Should().ThrowAsync<InvitationRequestException>()).Which.Code;
++
++    [Fact]
++    public async Task The_first_publication_gives_the_link_and_the_next_ones_keep_it()
++    {
++        // Arrange
++        var first = await _service.PublishPublicMatchAsync(_owner, _matchId, Page(), LinkBase, false, CancellationToken.None);
++
++        // Act
++        var second = await _service.PublishPublicMatchAsync(_owner, _matchId, Page("Parc"), LinkBase, false, CancellationToken.None);
++        var read = await _service.PublicMatchByTokenAsync(TokenOf(first.Link!), CancellationToken.None);
++
++        // Assert
++        first.Link.Should().StartWith($"{LinkBase}/m/");
++        second.Link.Should().BeNull();
++        read!.Value.Page.Location.Should().Be("Parc");
++    }
++
++    [Fact]
++    public async Task A_new_link_makes_the_old_one_stop_working()
++    {
++        // Arrange
++        var first = await _service.PublishPublicMatchAsync(_owner, _matchId, Page(), LinkBase, false, CancellationToken.None);
++
++        // Act
++        var renewed = await _service.PublishPublicMatchAsync(_owner, _matchId, Page(), LinkBase, true, CancellationToken.None);
++
++        // Assert
++        renewed.Link.Should().NotBeNull();
++        renewed.Link.Should().NotBe(first.Link);
++        (await _service.PublicMatchByTokenAsync(TokenOf(first.Link!), CancellationToken.None)).Should().BeNull();
++        (await _service.PublicMatchByTokenAsync(TokenOf(renewed.Link!), CancellationToken.None)).Should().NotBeNull();
++    }
++
++    [Fact]
++    public async Task Turning_the_page_off_removes_it_and_says_so_once()
++    {
++        // Arrange
++        var published = await _service.PublishPublicMatchAsync(_owner, _matchId, Page(), LinkBase, false, CancellationToken.None);
++
++        // Act
++        var stopped = await _service.StopPublicMatchAsync(_owner, _matchId, CancellationToken.None);
++        var again = await _service.StopPublicMatchAsync(_owner, _matchId, CancellationToken.None);
++
++        // Assert
++        stopped.Should().BeTrue();
++        again.Should().BeFalse();
++        (await _service.PublicMatchByTokenAsync(TokenOf(published.Link!), CancellationToken.None)).Should().BeNull();
++        (await _service.PublicMatchStatusAsync(_owner, _matchId, CancellationToken.None)).Active.Should().BeFalse();
++    }
++
++    [Fact]
++    public async Task Only_the_owner_sees_the_status_and_can_turn_off_a_page()
++    {
++        // Arrange
++        await _service.PublishPublicMatchAsync(_owner, _matchId, Page(), LinkBase, false, CancellationToken.None);
++        var stranger = Guid.NewGuid();
++
++        // Act
++        var status = await _service.PublicMatchStatusAsync(stranger, _matchId, CancellationToken.None);
++        var stopped = await _service.StopPublicMatchAsync(stranger, _matchId, CancellationToken.None);
++
++        // Assert
++        status.Active.Should().BeFalse();
++        stopped.Should().BeFalse();
++    }
++
++    [Fact]
++    public async Task An_invalid_page_is_refused()
++    {
++        // Arrange
++        var page = Page() with { SportCode = "inconnu" };
++
++        // Act
++        var code = await CodeOfAsync(() => _service.PublishPublicMatchAsync(_owner, _matchId, page, LinkBase, false, CancellationToken.None));
++
++        // Assert
++        code.Should().Be("invalid");
++    }
++
++    [Fact]
++    public async Task A_token_that_does_not_look_like_one_is_unknown()
++    {
++        // Act
++        var read = await _service.PublicMatchByTokenAsync("pas-un-jeton", CancellationToken.None);
++
++        // Assert
++        read.Should().BeNull();
++    }
++
++    [Fact]
++    public void The_page_shows_the_score_the_lineup_and_the_open_graph_tags()
++    {
++        // Act
++        var html = PublicMatchHtml.Render(Page(), Start, $"{LinkBase}/m/abc", "https://app.example.test", "fr");
++
++        // Assert
++        html.Should().Contain("<meta property=\"og:title\" content=\"Les Aigles 3 – 2 Les Lions\">");
++        html.Should().Contain("2026-12-24 19:30 UTC");
++        html.Should().Contain("<p class=\"score\">3 – 2</p>");
++        html.Should().Contain("<li>Karim</li>").And.Contain("<li>Nabil</li>");
++        html.Should().Contain($"<meta property=\"og:url\" content=\"{LinkBase}/m/abc\">");
++        html.Should().NotContain("<script");
++    }
++
++    [Fact]
++    public void A_match_not_played_yet_shows_no_score()
++    {
++        // Arrange
++        var page = Page(status: MatchStatus.Planned) with { TeamA = new PublicTeam("Les Aigles", [], null) };
++
++        // Act
++        var html = PublicMatchHtml.Render(page, Start, $"{LinkBase}/m/abc", "#", "en");
++
++        // Assert
++        html.Should().NotContain("class=\"score\"");
++        html.Should().Contain("No players yet");
++        html.Should().Contain("<title>Les Aigles – Les Lions</title>");
++    }
++
++    [Fact]
++    public void Everything_that_comes_from_a_user_is_escaped()
++    {
++        // Arrange
++        var page = Page("<img src=x onerror=alert(1)>") with
++        {
++            TeamA = new PublicTeam("\"><script>x</script>", ["<b>Karim</b>"], 1),
++        };
++
++        // Act
++        var html = PublicMatchHtml.Render(page, Start, $"{LinkBase}/m/abc", "#", "fr");
++
++        // Assert
++        html.Should().NotContain("<script>").And.NotContain("<img").And.NotContain("<b>Karim");
++        html.Should().Contain("&lt;b&gt;Karim&lt;/b&gt;");
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs b/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
+index c231122..c94c664 100644
+--- a/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
++++ b/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
+@@ -362,4 +362,36 @@ public sealed class InvitationClientTests
+             $"https://api.example.test/invitations/team/{teamId}/roster?peek=true",
+             $"https://api.example.test/invitations/team/{teamId}/fixtures?peek=true");
+     }
++
++    [Fact]
++    public async Task The_public_page_of_a_match_is_published_read_and_turned_off_at_its_own_address()
++    {
++        // Arrange
++        var matchId = _fixture.Create<Guid>();
++        var page = new PublicMatch(
++            Now, 60, SportCatalog.FootballCode, 5, "Stade", MatchStatus.Planned,
++            new PublicTeam("Les Aigles", ["Karim"], null), null);
++        _server.Respond = request => request.Method == HttpMethod.Delete
++            ? new HttpResponseMessage(HttpStatusCode.NoContent)
++            : request.Method == HttpMethod.Put
++                ? StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(new PublicMatchPublished("https://api.example.test/m/abc", Now), Web))
++                : StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(new PublicMatchStatus(true, Now), Web));
++        var client = Client();
++
++        // Act
++        var published = await client.PublishPublicMatchAsync(matchId, page);
++        var renewed = await client.PublishPublicMatchAsync(matchId, page, renew: true);
++        var status = await client.GetPublicMatchStatusAsync(matchId);
++        var stopped = await client.StopPublicMatchAsync(matchId);
++
++        // Assert
++        published.Value!.Link.Should().Be("https://api.example.test/m/abc");
++        renewed.Succeeded.Should().BeTrue();
++        status.Value!.Active.Should().BeTrue();
++        stopped.Succeeded.Should().BeTrue();
++        _server.Requests.Select(request => request.Uri.PathAndQuery).Should().Equal(
++            $"/public/match/{matchId}", $"/public/match/{matchId}?renew=true", $"/public/match/{matchId}", $"/public/match/{matchId}");
++        _server.Requests.Select(request => request.Method).Should().Equal(
++            HttpMethod.Put, HttpMethod.Put, HttpMethod.Get, HttpMethod.Delete);
++    }
+ }
+diff --git a/tests/AlFariq.Client.Core.Tests/PublicMatchBuilderTests.cs b/tests/AlFariq.Client.Core.Tests/PublicMatchBuilderTests.cs
+new file mode 100644
+index 0000000..6babf75
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/PublicMatchBuilderTests.cs
+@@ -0,0 +1,66 @@
++using AlFariq.Application;
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++using Microsoft.Extensions.DependencyInjection;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>US-030 : ce que l'appli met dans la page publique d'un match, et rien de plus.</summary>
++public sealed class PublicMatchBuilderTests : IDisposable
++{
++    private readonly Fixture _fixture = new();
++    private readonly ServiceProvider _app = MatchTestHost.Create(new FakeClock());
++
++    public void Dispose() => _app.Dispose();
++
++    private async Task<Guid> MatchWithPlayersAsync(params string[] names)
++    {
++        var match = await _app.GetRequiredService<MatchService>().CreateAsync(
++            new MatchInput(new DateOnly(2026, 12, 24), new TimeOnly(20, 0), 5, Location: " Stade Nord "));
++        var squad = _app.GetRequiredService<SquadService>();
++        foreach (var name in names)
++        {
++            var player = await squad.AddNewPlayerAsync(match.Id, name);
++            await _app.GetRequiredService<LineupService>().AssignAsync(match.Id, player.Id, TeamSide.A);
++        }
++
++        return match.Id;
++    }
++
++    [Fact]
++    public async Task The_page_carries_the_team_name_the_players_and_the_place_only()
++    {
++        // Arrange
++        var matchId = await MatchWithPlayersAsync("Karim", "Sami");
++        var sheet = (await _app.GetRequiredService<ResultService>().GetAsync(matchId))!;
++
++        // Act
++        var page = TeamSnapshotBuilder.BuildPublic(sheet, "Équipe A", "Équipe B");
++
++        // Assert
++        page.Location.Should().Be("Stade Nord");
++        page.TeamA.Name.Should().Be("Équipe A");
++        page.TeamA.Players.Order().ToList().Should().Equal("Karim", "Sami");
++        page.TeamA.Score.Should().BeNull();
++        page.TeamB!.Players.Should().BeEmpty();
++        PublicMatchRules.Validate(page).Should().BeNull();
++    }
++
++    [Fact]
++    public async Task A_one_team_match_has_no_opponent_on_the_page()
++    {
++        // Arrange
++        var matchId = await MatchWithPlayersAsync("Karim");
++        var matches = _app.GetRequiredService<MatchService>();
++        var input = (await matches.GetInputAsync(matchId))! with { Mode = MatchMode.SingleTeam };
++        await matches.UpdateAsync(matchId, input);
++        var sheet = (await _app.GetRequiredService<ResultService>().GetAsync(matchId))!;
++
++        // Act
++        var page = TeamSnapshotBuilder.BuildPublic(sheet, "Équipe A", "Équipe B");
++
++        // Assert
++        page.TeamB.Should().BeNull();
++    }
++}

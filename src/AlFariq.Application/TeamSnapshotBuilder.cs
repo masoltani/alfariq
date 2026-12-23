@@ -79,6 +79,34 @@ public static class TeamSnapshotBuilder
                 .ToList());
     }
 
+    /// <summary>
+    /// La page publique d'un match (US-030) : équipes, composition, score. Le nom d'une équipe vient du match ou, à
+    /// défaut, « Équipe A » / « Équipe B » ; rien de privé n'y entre.
+    /// </summary>
+    public static PublicMatch BuildPublic(MatchSheet sheet, string teamAFallback, string teamBFallback)
+    {
+        ArgumentNullException.ThrowIfNull(sheet);
+
+        var lineup = sheet.Lineup;
+
+        var match = lineup.Match;
+        PublicTeam Team(TeamLineup team, string fallback, int? score) => new(
+            Shorten(string.IsNullOrWhiteSpace(team.Name) ? fallback : team.Name, Domain.Team.MaxNameLength),
+            team.Starters.Concat(team.Others).Select(player => Shorten(player.Name, Player.MaxNameLength))
+                .Take(PublicMatchRules.MaxPlayersPerTeam).ToList(),
+            score);
+
+        return new PublicMatch(
+            match.StartsAt,
+            match.DurationMinutes,
+            match.SportCode,
+            match.PlayersPerSide,
+            string.IsNullOrWhiteSpace(match.Location) ? null : Shorten(match.Location, Match.MaxLocationLength),
+            match.Status,
+            Team(lineup.TeamA, teamAFallback, sheet.Score?.A),
+            match.IsSingleTeam ? null : Team(lineup.TeamB, teamBFallback, sheet.Score?.B));
+    }
+
     private static string Shorten(string text, int max)
     {
         var trimmed = text.Trim();

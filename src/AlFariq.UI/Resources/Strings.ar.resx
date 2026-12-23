@@ -974,6 +974,17 @@
   <data name="SharedChange_FixtureAdded" xml:space="preserve"><value>مباراة جديدة: {0} {1}</value></data>
   <data name="SharedChange_FixtureChanged" xml:space="preserve"><value>تغيّرت المباراة: {0} ← {1} {2}</value></data>
   <data name="SharedChange_FixtureRemoved" xml:space="preserve"><value>أُزيلت مباراة من الجدول المشترك: {0} (ستُلغى على الجهاز)</value></data>
+  <data name="PublicMatch_Title" xml:space="preserve"><value>صفحة المباراة العامة</value></data>
+  <data name="PublicMatch_Hint" xml:space="preserve"><value>رابط يمكن لأي شخص فتحه بدون حساب: التاريخ والمكان والفريقان والتشكيلة والنتيجة. لا يظهر بريد إلكتروني ولا تقييم. لا تتغير الصفحة إلا عندما تحدّثها.</value></data>
+  <data name="PublicMatch_Publish" xml:space="preserve"><value>نشر الصفحة</value></data>
+  <data name="PublicMatch_Update" xml:space="preserve"><value>تحديث الصفحة</value></data>
+  <data name="PublicMatch_NewLink" xml:space="preserve"><value>رابط جديد</value></data>
+  <data name="PublicMatch_Stop" xml:space="preserve"><value>تعطيل الصفحة</value></data>
+  <data name="PublicMatch_Active" xml:space="preserve"><value>الصفحة متاحة (آخر تحديث {0}).</value></data>
+  <data name="PublicMatch_NoLinkHere" xml:space="preserve"><value>الرابط الكامل ليس على هذا الجهاز. أنشئ رابطاً جديداً لاسترجاعه: سيتوقف القديم عن العمل.</value></data>
+  <data name="PublicMatch_Published" xml:space="preserve"><value>تم تحديث الصفحة.</value></data>
+  <data name="PublicMatch_Stopped" xml:space="preserve"><value>تم تعطيل الصفحة: لم يعد الرابط يعمل.</value></data>
+  <data name="PublicMatch_Copied" xml:space="preserve"><value>تم نسخ الرابط.</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>

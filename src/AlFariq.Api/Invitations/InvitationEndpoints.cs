@@ -111,6 +111,18 @@ public static class InvitationEndpoints
         // Sans compte : la personne voit l'aperçu avant de s'inscrire (RG-INV-03).
         endpoints.MapPost("/invitations/preview", PreviewAsync).RequireRateLimiting(RateLimitPolicy);
         endpoints.MapGet("/i/{token}", PageAsync).RequireRateLimiting(RateLimitPolicy);
+
+        // US-030 : la page publique d'un match, lisible sans compte, et sa gestion par l'organisateur.
+        endpoints.MapGet("/m/{token}", PublicMatchPageAsync).RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapPut("/public/match/{matchId:guid}", PublishPublicMatchAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapGet("/public/match/{matchId:guid}", PublicMatchStatusAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapDelete("/public/match/{matchId:guid}", StopPublicMatchAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
         return endpoints;
     }
 
@@ -292,6 +304,43 @@ public static class InvitationEndpoints
         http.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
         http.Response.Headers["Referrer-Policy"] = "no-referrer";
         return Results.Content(html, "text/html; charset=utf-8", statusCode: preview is null ? 404 : 200);
+    }
+
+    private static async Task<IResult> PublishPublicMatchAsync(
+        Guid matchId, PublicMatch page, bool? renew, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            Results.Ok(await service.PublishPublicMatchAsync(
+                userId, matchId, page, LinkBase(http), renew == true, cancellationToken)));
+
+    private static async Task<IResult> PublicMatchStatusAsync(
+        Guid matchId, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            Results.Ok(await service.PublicMatchStatusAsync(userId, matchId, cancellationToken)));
+
+    private static async Task<IResult> StopPublicMatchAsync(
+        Guid matchId, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            await service.StopPublicMatchAsync(userId, matchId, cancellationToken)
+                ? Results.NoContent()
+                : Problem(404, "not_found", "Ce match n'a pas de page publique."));
+
+    private static async Task<IResult> PublicMatchPageAsync(string token, HttpContext http, CancellationToken cancellationToken)
+    {
+        var options = http.RequestServices.GetRequiredService<InvitationOptions>();
+        var service = http.RequestServices.GetService<InvitationService>();
+        var language = InvitationPage.LanguageOf(http.Request.Headers.AcceptLanguage);
+
+        // Le jeton n'est jamais journalisé ; un lien inconnu ou désactivé ne dit rien de plus.
+        var found = service is null ? null : await service.PublicMatchByTokenAsync(token, cancellationToken);
+        var appLink = string.IsNullOrEmpty(options.AppUrl) ? "#" : options.AppUrl;
+        var html = found is { } page
+            ? PublicMatchHtml.Render(page.Page, page.PublishedAt, $"{LinkBase(http)}/m/{token}", appLink, language)
+            : PublicMatchHtml.RenderUnknown(appLink, language);
+
+        http.Response.Headers.CacheControl = "no-store";
+        http.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
+        http.Response.Headers["Referrer-Policy"] = "no-referrer";
+        return Results.Content(html, "text/html; charset=utf-8", statusCode: found is null ? 404 : 200);
     }
 
     private static async Task<IResult> RunAsync(HttpContext http, Func<InvitationService, Guid, Task<IResult>> action)

@@ -165,6 +165,17 @@ public interface IInvitationService
     /// <summary>Arrête de partager le match : les invités ne le voient plus.</summary>
     Task<InvitationResult<bool>> StopSharingMatchAsync(Guid matchId, CancellationToken cancellationToken = default);
 
+    /// <summary>Publie ou met à jour la page publique d'un match (US-030) ; <paramref name="renew"/> change le lien.</summary>
+    Task<InvitationResult<PublicMatchPublished>> PublishPublicMatchAsync(
+        Guid matchId, PublicMatch page, bool renew = false, CancellationToken cancellationToken = default);
+
+    /// <summary>Où en est la page publique d'un match.</summary>
+    Task<InvitationResult<PublicMatchStatus>> GetPublicMatchStatusAsync(
+        Guid matchId, CancellationToken cancellationToken = default);
+
+    /// <summary>Désactive la page publique : le lien cesse de marcher.</summary>
+    Task<InvitationResult<bool>> StopPublicMatchAsync(Guid matchId, CancellationToken cancellationToken = default);
+
     /// <summary>Le match auquel j'ai été invité, tel que l'organisateur l'a publié.</summary>
     Task<InvitationResult<SharedMatchView>> GetSharedMatchAsync(
         Guid invitationId, CancellationToken cancellationToken = default);

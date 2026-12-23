@@ -889,6 +889,69 @@ public sealed class PostgresInvitationStore : IInvitationStore
                 : null;
         });
 
+    public Task<PublicMatchRecord?> GetPublicMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "SELECT token_hash, content, published_at FROM alfariq.public_matches " +
+                "WHERE owner_id = @owner AND match_id = @match",
+                ("owner", ownerId),
+                ("match", matchId));
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            return await reader.ReadAsync(cancellationToken)
+                ? new PublicMatchRecord(
+                    ownerId, matchId, reader.GetString(0), reader.GetString(1), reader.GetFieldValue<DateTimeOffset>(2))
+                : null;
+        });
+
+    public Task<PublicMatchRecord?> FindPublicMatchByHashAsync(string tokenHash, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "SELECT owner_id, match_id, content, published_at FROM alfariq.public_matches WHERE token_hash = @hash",
+                ("hash", tokenHash));
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            return await reader.ReadAsync(cancellationToken)
+                ? new PublicMatchRecord(
+                    reader.GetGuid(0), reader.GetGuid(1), tokenHash, reader.GetString(2), reader.GetFieldValue<DateTimeOffset>(3))
+                : null;
+        });
+
+    public Task SavePublicMatchAsync(PublicMatchRecord page, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "INSERT INTO alfariq.public_matches (owner_id, match_id, token_hash, content, published_at) " +
+                "VALUES (@owner, @match, @hash, @content, @published) " +
+                "ON CONFLICT (owner_id, match_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, " +
+                "content = EXCLUDED.content, published_at = EXCLUDED.published_at",
+                ("owner", page.OwnerId),
+                ("match", page.MatchId),
+                ("hash", page.TokenHash),
+                ("content", page.Content),
+                ("published", page.PublishedAt));
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        });
+
+    public Task<bool> DeletePublicMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "DELETE FROM alfariq.public_matches WHERE owner_id = @owner AND match_id = @match",
+                ("owner", ownerId),
+                ("match", matchId));
+            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+        });
+
     public Task<IReadOnlyList<RsvpRecord>> ListRsvpAsync(
         Guid ownerId, Guid targetId, CancellationToken cancellationToken) =>
         WithConnectionAsync<IReadOnlyList<RsvpRecord>>(async connection =>

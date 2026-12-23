@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.46.0",
+      "date": "2026-12-22",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Un match peut maintenant avoir une page publique : un lien que n'importe qui ouvre sans compte et qui montre la date, le lieu, les équipes, la composition et le score, sans e-mail ni note. L'aperçu du lien dans les messageries affiche le titre et la date. L'organisateur met la page à jour quand il le souhaite, peut créer un nouveau lien, ou désactiver la page.",
+            "en": "A match can now have a public page: a link anyone can open without an account, showing the date, place, teams, lineup and score, with no e-mail or rating. The link preview in messaging apps shows the title and date. The organizer updates the page whenever they want, can create a new link, or turn the page off.",
+            "ar": "يمكن الآن أن تكون للمباراة صفحة عامة: رابط يفتحه أي شخص بدون حساب ويعرض التاريخ والمكان والفريقين والتشكيلة والنتيجة، دون بريد إلكتروني أو تقييم. تعرض معاينة الرابط في تطبيقات المراسلة العنوان والتاريخ. يحدّث المنظّم الصفحة متى شاء، ويمكنه إنشاء رابط جديد أو تعطيل الصفحة."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.45.0",
       "date": "2026-12-22",
       "changes": [
