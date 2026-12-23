@@ -1,0 +1,118 @@
+@using AlFariq.Application
+@using AlFariq.Application.Auth
+@using AlFariq.Application.Invitations
+@inject IStringLocalizer<Strings> L
+@inject IInvitationService Invitations
+@inject IAccountService Account
+@inject TimeProvider Clock
+
+@* US-070 (lot 1) : le journal d'une équipe ou d'un match partagé. Le propriétaire passe par la cible, un membre par son adhésion. *@
+@if (Invitations.IsAvailable && Invitations.IsSignedIn)
+{
+    <div class="card">
+        <h2>@L["Journal_Title"]</h2>
+        <div role="status">
+            @if (_error is not null)
+            {
+                <p class="field__error" role="alert">@L[_error]</p>
+            }
+        </div>
+        @if (_entries is { Count: 0 })
+        {
+            <p class="hint">@L["Journal_Empty"]</p>
+        }
+        else if (_entries is not null)
+        {
+            <ul class="player-list">
+                @foreach (var entry in _entries)
+                {
+                    <li @key="entry.Id">
+                        <span class="player-list__name">@Describe(entry)</span>
+                        <span class="player-list__details">@When(entry.At)</span>
+                    </li>
+                }
+            </ul>
+        }
+        <div class="actions">
+            <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                    @onclick="LoadAsync">@L["Journal_Refresh"]</button>
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>Propriétaire : le type de ce qui est partagé.</summary>
+    [Parameter]
+    public InvitationTarget Target { get; set; }
+
+    /// <summary>Propriétaire : l'équipe ou le match.</summary>
+    [Parameter]
+    public Guid TargetId { get; set; }
+
+    /// <summary>Membre : l'adhésion (prioritaire sur la cible quand elle est donnée).</summary>
+    [Parameter]
+    public Guid? InvitationId { get; set; }
+
+    private IReadOnlyList<JournalEntry>? _entries;
+    private string? _error;
+    private bool _busy;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_entries is null && !_busy)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        if (!Invitations.IsAvailable || !Invitations.IsSignedIn)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var result = InvitationId is { } invitation
+                ? await Invitations.GetJoinedJournalAsync(invitation)
+                : await Invitations.GetJournalAsync(Target, TargetId);
+            if (result.Succeeded)
+            {
+                _entries = result.Value!.Entries;
+                _error = null;
+            }
+            else
+            {
+                // Hors ligne : on garde ce qu'on a déjà affiché, sans bruit ; sinon la liste reste vide.
+                _error = result.Problem == InvitationProblem.Offline ? null : InvitePanel.ProblemKey(result.Problem!.Value);
+                _entries ??= [];
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private string Describe(JournalEntry entry)
+    {
+        var me = Account.Session?.UserId;
+        var actor = me is not null && Guid.TryParse(me, out var mine) && mine == entry.ActorId
+            ? L["Journal_You"].Value
+            : !string.IsNullOrWhiteSpace(entry.ActorName) ? entry.ActorName : L["Journal_Organizer"].Value;
+        var value = entry.Value is { Length: > 0 } text && DateTimeOffset.TryParse(text, null, System.Globalization.DateTimeStyles.RoundtripKind, out var start)
+            ? When(start)
+            : entry.Value is { Length: > 0 } label && Enum.TryParse<TeamRole>(label, out var role)
+                ? L[TeamLabels.RoleKey(role)].Value
+                : entry.Value ?? "";
+        return L[$"Journal_Kind_{entry.Kind}", actor, entry.SubjectName ?? "", value].Value;
+    }
+
+    private string When(DateTimeOffset at)
+    {
+        var local = MatchSchedule.ToLocal(at, Clock.LocalTimeZone);
+        return $"{MatchLabels.LongDate(local)} · {MatchLabels.Time(local)}";
+    }
+}

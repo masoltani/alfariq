@@ -42,7 +42,27 @@ public enum InvitationProblem
     /// <summary>Mon rôle dans l'équipe ne permet pas cette action (US-069).</summary>
     Forbidden,
 
+    /// <summary>Quelqu'un d'autre a modifié cette ligne depuis ma lecture ; rien n'a été écrit (US-070).</summary>
+    Conflict,
+
     Server,
+}
+
+/// <summary>
+/// L'effectif partagé que je modifie (US-070) : celui de mon équipe (propriétaire) ou celui de l'équipe que j'ai
+/// rejointe (par mon adhésion).
+/// </summary>
+public readonly record struct RosterTarget(Guid Id, bool IsOwner)
+{
+    public static RosterTarget OfTeam(Guid teamId) => new(teamId, true);
+
+    public static RosterTarget OfMembership(Guid invitationId) => new(invitationId, false);
+
+    /// <summary>Le chemin de l'API, sans barre finale.</summary>
+    public string Path => IsOwner ? $"invitations/team/{Id}/roster" : $"invitations/joined/{Id}/roster";
+
+    /// <summary>Le chemin du calendrier partagé, sans barre finale.</summary>
+    public string FixturesPath => IsOwner ? $"invitations/team/{Id}/fixtures" : $"invitations/joined/{Id}/fixtures";
 }
 
 /// <summary>Le résultat d'un appel : la valeur, ou le problème.</summary>
@@ -69,6 +89,50 @@ public interface IInvitationService
 
     Task<InvitationResult<CreatedInvitation>> CreateAsync(
         CreateInvitationRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>Le journal d'une de mes équipes ou d'un de mes matchs partagés (US-070).</summary>
+    Task<InvitationResult<JournalList>> GetJournalAsync(
+        InvitationTarget target, Guid targetId, CancellationToken cancellationToken = default);
+
+    /// <summary>Le journal de l'équipe ou du match que j'ai rejoint, sans ce qui ne regarde que le propriétaire (US-070).</summary>
+    Task<InvitationResult<JournalList>> GetJoinedJournalAsync(
+        Guid invitationId, CancellationToken cancellationToken = default);
+
+    /// <summary>L'effectif partagé ; la première lecture d'un éditeur le fait gérer par le serveur (US-070).</summary>
+    /// <param name="peek">Regarder sans faire gérer l'effectif par le serveur (US-070, lot 4).</param>
+    Task<InvitationResult<RosterView>> GetRosterAsync(
+        RosterTarget target, CancellationToken cancellationToken = default, bool peek = false);
+
+    Task<InvitationResult<RosterMember>> AddRosterMemberAsync(
+        RosterTarget target, RosterEditRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>Modifie un joueur dont j'ai lu la version ; <see cref="InvitationProblem.Conflict"/> si elle a changé.</summary>
+    Task<InvitationResult<RosterMember>> UpdateRosterMemberAsync(
+        RosterTarget target, Guid memberId, RosterEditRequest request, CancellationToken cancellationToken = default);
+
+    Task<InvitationResult<bool>> RemoveRosterMemberAsync(
+        RosterTarget target, Guid memberId, int expectedVersion, CancellationToken cancellationToken = default);
+
+    /// <summary>Je reprends l'effectif de mon appareil : republier le remplace de nouveau (propriétaire).</summary>
+    Task<InvitationResult<bool>> ReleaseRosterAsync(Guid teamId, CancellationToken cancellationToken = default);
+
+    /// <summary>Le calendrier partagé ; la première lecture d'un éditeur le fait gérer par le serveur (US-070, lot 3).</summary>
+    /// <param name="peek">Regarder sans faire gérer le calendrier par le serveur.</param>
+    Task<InvitationResult<FixtureView>> GetFixturesAsync(
+        RosterTarget target, CancellationToken cancellationToken = default, bool peek = false);
+
+    Task<InvitationResult<TeamFixture>> AddFixtureAsync(
+        RosterTarget target, FixtureEditRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>Modifie un match dont j'ai lu la version ; <see cref="InvitationProblem.Conflict"/> si elle a changé.</summary>
+    Task<InvitationResult<TeamFixture>> UpdateFixtureAsync(
+        RosterTarget target, Guid fixtureId, FixtureEditRequest request, CancellationToken cancellationToken = default);
+
+    Task<InvitationResult<bool>> RemoveFixtureAsync(
+        RosterTarget target, Guid fixtureId, int expectedVersion, CancellationToken cancellationToken = default);
+
+    /// <summary>Je reprends le calendrier de mon appareil (propriétaire).</summary>
+    Task<InvitationResult<bool>> ReleaseFixturesAsync(Guid teamId, CancellationToken cancellationToken = default);
 
     Task<InvitationResult<InvitationList>> ListAsync(
         InvitationTarget target, Guid targetId, CancellationToken cancellationToken = default);

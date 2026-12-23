@@ -1,0 +1,1217 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 2655b53..ae67bf5 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.41.0</Version>
++    <Version>0.42.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/backend.md b/docs/backend.md
+index 93bf2d8..1a31b1e 100644
+--- a/docs/backend.md
++++ b/docs/backend.md
+@@ -41,6 +41,7 @@ Ne jamais modifier une migration déjà appliquée dans un environnement.
+ - **Synchronisation (US-022)** : `POST /sync`, protégé par le jeton Supabase. Variables de l'API : `Supabase__Url` (obligatoire pour la synchronisation) et, pour un ancien projet à clé partagée, `Supabase__JwtSecret`. Voir `docs/sync.md`.
+ - **Invitations (US-026)** : `POST /invitations`, `GET /invitations`, `DELETE /invitations/{id}`, `POST /invitations/accept`, `GET /invitations/joined`, `POST /invitations/preview` et la page d'aperçu publique `GET /i/{jeton}`. Variables de l'API : `Invitations__PublicUrl` (adresse publique de l'API, celle que porte le lien partagé ; sinon l'adresse de la requête) et `Invitations__AppUrl` (adresse de la PWA, vers laquelle mène la page d'aperçu, par exemple `https://masoltani.github.io/alfariq`). Les jetons sont stockés hachés, ne sont jamais journalisés (ne pas ajouter de journal du chemin de `/i/…`) et les points d'entrée ont une limite de débit (30 par minute). La migration `Invitations` doit être appliquée avant le déploiement.
+ - **Partage de l'équipe (US-067)** : `PUT` et `DELETE /invitations/shared/team/{équipe}`, `GET /invitations/joined/{adhésion}/team` et `DELETE /invitations/joined/{adhésion}`. Table `shared_snapshots` (migration `SharedSnapshots`, à appliquer avant le déploiement) : une copie JSON de 64 Ko au plus par organisateur et par équipe, lue seulement par ceux qui sont entrés par un lien de cette équipe. **US-068** : même table pour un match (`PUT` et `DELETE /invitations/shared/match/{match}`, `GET /invitations/joined/{adhésion}/match`), sans migration de plus.
++- **Journal (US-070, lot 1)** : `GET /invitations/journal` (propriétaire) et `GET /invitations/joined/{adhésion}/journal` (membre, sans les lignes de liens). Table `team_journal` (migration `TeamJournal`, à appliquer avant le déploiement), 200 lignes et 90 jours au plus par équipe ou match, écriture au mieux.
+ - **Finitions des liens (US-071)** : colonnes `role` et `starts_offset_minutes` sur `invitations` (migration `InvitationFinishing`, à appliquer avant le déploiement) ; purge des liens inutilisés expirés ou révoqués depuis plus de 7 jours à la lecture de la liste ; le rôle du lien ne monte jamais celui d'un membre vers le bas.
+ - **Rôles d'équipe (US-069)** : `PUT /invitations/team/{équipe}/members/{compte}/role` (propriétaire) et `POST /invitations/joined/{adhésion}/links` (président, entraîneur, organisateur). Table `team_roles` (migration `TeamRoles`, à appliquer avant le déploiement). Le rôle n'est jamais lu dans l'instantané publié.
+ - **Notifications (US-031)** : `GET /notifications`, `GET /notifications/unread`, `POST /notifications/read`. Table `notifications` (migration `Notifications`, à appliquer avant le déploiement) ; création à la volée, sans tâche planifiée.
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index cd550fa..85a211a 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -679,6 +679,10 @@ Critères d'acceptation :
+ - Les conflits de modification sont résolus de façon prévisible et visible.
+ - Le mode hors ligne reste utilisable et se synchronise à la reconnexion.
+ 
++**Découpage (US-070)** : lot 1 = **journal des modifications** (fait) ; lot 2 = édition de l'effectif par le président et l'entraîneur, côté serveur, avec version par ligne et conflit signalé ; lot 3 = matchs ; lot 4 = hors ligne et reprise à la reconnexion. Le journal vient d'abord pour que les lots suivants y écrivent leurs modifications.
++
++**Note (US-070, lot 1)** : table `team_journal` (migration `TeamJournal`, à appliquer avant le déploiement ; propriétaire, cible Team ou Match, auteur, nom de l'auteur, personne concernée, valeur, date). Lignes écrites par `InvitationService` : copie publiée ou mise à jour, partage arrêté, membre entré ou retiré, rôle changé, lien créé ou révoqué (un lien créé par un membre porte son nom, une deuxième révocation n'écrit rien). Le propriétaire lit le journal (`GET /invitations/journal?target=&targetId=`), un membre aussi (`GET /invitations/joined/{adhésion}/journal`) mais **sans les lignes de liens**, qui ne regardent que le propriétaire ; un non-membre reçoit « introuvable ». Taille bornée à l'écriture : 200 lignes et 90 jours par équipe ou match. **Le journal est un confort** : s'il ne s'écrit pas, l'action racontée a réussi quand même. L'appli : carte « Journal des modifications » sous le panneau d'invitation (équipe du propriétaire) et sur la page de l'équipe rejointe ; l'auteur s'affiche « Toi » pour soi, son nom pour un membre, « L'organisateur » pour le propriétaire. **Limites** : pas de journal pour les matchs côté membre (page du match invité), pas de copie hors ligne (il se lit avec le réseau) ; les modifications de l'effectif elles-mêmes arrivent au lot 2 ; la date d'une ligne est celle du serveur.
++
+ ### US-071 — Finitions des invitations
+ En tant qu'organisateur, je veux des liens d'invitation plus complets afin de mieux les gérer.
+ Priorité : C — Taille : S — Dépend de : US-026
+diff --git a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+index 0bfb285..c9a3e16 100644
+--- a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
++++ b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+@@ -14,6 +14,10 @@ public static class InvitationEndpoints
+ 
+         endpoints.MapPost("/invitations", CreateAsync).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+         endpoints.MapGet("/invitations", ListAsync).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapGet("/invitations/journal", JournalAsync).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
++        endpoints.MapGet("/invitations/joined/{invitationId:guid}/journal", JoinedJournalAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(RateLimitPolicy);
+         endpoints.MapDelete("/invitations/{id:guid}", RevokeAsync)
+             .RequireAuthorization()
+             .RequireRateLimiting(RateLimitPolicy);
+@@ -76,6 +80,24 @@ public static class InvitationEndpoints
+         await RunAsync(http, async (service, userId) =>
+             Results.Ok(await service.ListAsync(userId, target, targetId, cancellationToken)));
+ 
++    private static async Task<IResult> JournalAsync(
++        InvitationTarget target, Guid targetId, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++        {
++            var journal = await service.JournalAsync(userId, target, targetId, cancellationToken);
++            http.Response.Headers.CacheControl = "no-store";
++            return Results.Ok(journal);
++        });
++
++    private static async Task<IResult> JoinedJournalAsync(
++        Guid invitationId, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++        {
++            var journal = await service.JoinedJournalAsync(userId, invitationId, cancellationToken);
++            http.Response.Headers.CacheControl = "no-store";
++            return Results.Ok(journal);
++        });
++
+     private static async Task<IResult> RevokeAsync(Guid id, HttpContext http, CancellationToken cancellationToken) =>
+         await RunAsync(http, async (service, userId) =>
+             await service.RevokeAsync(userId, id, cancellationToken)
+diff --git a/src/AlFariq.Api/Invitations/InvitationService.cs b/src/AlFariq.Api/Invitations/InvitationService.cs
+index d1db14d..e50accc 100644
+--- a/src/AlFariq.Api/Invitations/InvitationService.cs
++++ b/src/AlFariq.Api/Invitations/InvitationService.cs
+@@ -57,7 +57,8 @@ public sealed class InvitationService
+ 
+     /// <exception cref="InvitationRequestException">Demande invalide, ou trop de liens actifs.</exception>
+     public async Task<CreatedInvitation> CreateAsync(
+-        Guid ownerId, CreateInvitationRequest request, string linkBase, CancellationToken cancellationToken)
++        Guid ownerId, CreateInvitationRequest request, string linkBase, CancellationToken cancellationToken,
++        Guid? actorId = null)
+     {
+         // Le corps JSON peut valoir « null » : l'API le reçoit alors tel quel.
+         if (request is null)
+@@ -97,6 +98,16 @@ public sealed class InvitationService
+             // Le décalage de l'organisateur : l'aperçu montre l'heure telle qu'il l'a saisie, pas l'UTC (US-071).
+             request.StartsAt is { } starts ? (int)starts.Offset.TotalMinutes : null);
+         await _store.AddAsync(record, cancellationToken);
++        await RecordAsync(
++            ownerId,
++            request.Target,
++            request.TargetId,
++            JournalKind.LinkCreated,
++            actorId ?? ownerId,
++            actorId is null ? null : await NameOfAsync(ownerId, request.Target, request.TargetId, actorId.Value, cancellationToken),
++            null,
++            request.Target == InvitationTarget.Team ? request.Role.ToString() : null,
++            cancellationToken);
+         return new CreatedInvitation(ToInfo(record, now), $"{linkBase.TrimEnd('/')}/i/{token}");
+     }
+ 
+@@ -165,14 +176,27 @@ public sealed class InvitationService
+         }
+ 
+         var now = _clock.GetUtcNow();
++        var published = await _store.GetSnapshotAsync(ownerId, InvitationTarget.Team, teamId, cancellationToken) is not null;
+         await _store.SaveSnapshotAsync(
+             new SnapshotRecord(ownerId, InvitationTarget.Team, teamId, content, now), cancellationToken);
++        await RecordAsync(
++            ownerId, InvitationTarget.Team, teamId, published ? JournalKind.Updated : JournalKind.Published,
++            ownerId, null, null, null, cancellationToken);
+         return new SnapshotPublished(now);
+     }
+ 
+     /// <summary>Arrête de partager l'équipe : les membres ne la voient plus. Faux si elle n'était pas publiée.</summary>
+-    public Task<bool> StopSharingTeamAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken) =>
+-        _store.DeleteSnapshotAsync(ownerId, InvitationTarget.Team, teamId, cancellationToken);
++    public async Task<bool> StopSharingTeamAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken)
++    {
++        var stopped = await _store.DeleteSnapshotAsync(ownerId, InvitationTarget.Team, teamId, cancellationToken);
++        if (stopped)
++        {
++            await RecordAsync(
++                ownerId, InvitationTarget.Team, teamId, JournalKind.StoppedSharing, ownerId, null, null, null, cancellationToken);
++        }
++
++        return stopped;
++    }
+ 
+     /// <summary>L'équipe telle que l'organisateur l'a publiée, pour quelqu'un qui est entré par ce lien.</summary>
+     /// <exception cref="InvitationRequestException">
+@@ -235,6 +259,9 @@ public sealed class InvitationService
+         var previous = ParseMatch(await _store.GetSnapshotAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken));
+         await _store.SaveSnapshotAsync(
+             new SnapshotRecord(ownerId, InvitationTarget.Match, matchId, content, now), cancellationToken);
++        await RecordAsync(
++            ownerId, InvitationTarget.Match, matchId, previous is null ? JournalKind.Published : JournalKind.Updated,
++            ownerId, null, null, null, cancellationToken);
+ 
+         // US-031 : ceux qui ont rejoint le match sont prévenus quand il est annulé, ou quand sa date ou son lieu change.
+         if (previous is not null)
+@@ -252,8 +279,17 @@ public sealed class InvitationService
+     }
+ 
+     /// <summary>Arrête de partager le match. Faux s'il n'était pas publié.</summary>
+-    public Task<bool> StopSharingMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken) =>
+-        _store.DeleteSnapshotAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken);
++    public async Task<bool> StopSharingMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken)
++    {
++        var stopped = await _store.DeleteSnapshotAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken);
++        if (stopped)
++        {
++            await RecordAsync(
++                ownerId, InvitationTarget.Match, matchId, JournalKind.StoppedSharing, ownerId, null, null, null, cancellationToken);
++        }
++
++        return stopped;
++    }
+ 
+     /// <summary>Le match tel que l'organisateur l'a publié, pour quelqu'un qui est entré par ce lien.</summary>
+     /// <exception cref="InvitationRequestException"><c>not_found</c> ou <c>not_published</c>, comme pour l'équipe.</exception>
+@@ -528,12 +564,92 @@ public sealed class InvitationService
+     }
+ 
+     /// <summary>Le membre se retire ; sa place est rendue au lien. Faux s'il n'était pas membre.</summary>
+-    public Task<bool> LeaveAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken) =>
+-        _store.LeaveAsync(userId, invitationId, cancellationToken);
++    public async Task<bool> LeaveAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken)
++    {
++        // Après le départ, la ligne n'est plus là : on retient où c'était et sous quel nom.
++        var view = await _store.MemberViewAsync(userId, invitationId, cancellationToken);
++        var name = view is null
++            ? null
++            : await NameOfAsync(view.Invitation.OwnerId, view.Invitation.Target, view.Invitation.TargetId, userId, cancellationToken);
++        var left = await _store.LeaveAsync(userId, invitationId, cancellationToken);
++        if (left && view is not null)
++        {
++            await RecordAsync(
++                view.Invitation.OwnerId, view.Invitation.Target, view.Invitation.TargetId,
++                JournalKind.MemberLeft, userId, name, null, null, cancellationToken);
++        }
++
++        return left;
++    }
+ 
+     /// <summary>Révoque le lien ; faux s'il n'existe pas ou n'est pas à cette personne.</summary>
+-    public Task<bool> RevokeAsync(Guid ownerId, Guid id, CancellationToken cancellationToken) =>
+-        _store.RevokeAsync(ownerId, id, _clock.GetUtcNow(), cancellationToken);
++    public async Task<bool> RevokeAsync(Guid ownerId, Guid id, CancellationToken cancellationToken)
++    {
++        var link = await _store.GetAsync(ownerId, id, cancellationToken);
++        var revoked = await _store.RevokeAsync(ownerId, id, _clock.GetUtcNow(), cancellationToken);
++        if (revoked && link is not null && link.RevokedAt is null)
++        {
++            await RecordAsync(
++                ownerId, link.Target, link.TargetId, JournalKind.LinkRevoked, ownerId, null, null, null, cancellationToken);
++        }
++
++        return revoked;
++    }
++
++    /// <summary>Le journal d'une équipe ou d'un match, pour son propriétaire (US-070).</summary>
++    public async Task<JournalList> JournalAsync(
++        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
++        new(await _store.ListJournalAsync(ownerId, target, targetId, cancellationToken));
++
++    /// <summary>
++    /// Le journal vu par un membre : seulement s'il est entré par un lien de cette équipe ou de ce match, sans ce qui
++    /// ne regarde que le propriétaire (les liens).
++    /// </summary>
++    /// <exception cref="InvitationRequestException"><c>not_found</c> si la personne n'est pas membre.</exception>
++    public async Task<JournalList> JoinedJournalAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken)
++    {
++        var view = await _store.MemberViewAsync(userId, invitationId, cancellationToken)
++            ?? throw new InvitationRequestException(404, "not_found", "Cette adhésion n'existe pas.");
++        var entries = await _store.ListJournalAsync(
++            view.Invitation.OwnerId, view.Invitation.Target, view.Invitation.TargetId, cancellationToken);
++        return new(entries.Where(entry => JournalRules.VisibleToMembers(entry.Kind)).ToList());
++    }
++
++    /// <summary>
++    /// Écrit une ligne du journal. Le journal est un confort : s'il ne s'écrit pas, l'action qu'il raconte a réussi
++    /// quand même.
++    /// </summary>
++    private async Task RecordAsync(
++        Guid ownerId,
++        InvitationTarget target,
++        Guid targetId,
++        JournalKind kind,
++        Guid actorId,
++        string? actorName,
++        string? subjectName,
++        string? value,
++        CancellationToken cancellationToken)
++    {
++        try
++        {
++            await _store.AddJournalAsync(
++                new JournalRecord(
++                    ownerId,
++                    target,
++                    targetId,
++                    new JournalEntry(Guid.CreateVersion7(), kind, actorId, actorName, subjectName, value, _clock.GetUtcNow())),
++                cancellationToken);
++        }
++        catch (Exception exception) when (exception is not OperationCanceledException)
++        {
++            // Pas de ligne cette fois.
++        }
++    }
++
++    private async Task<string?> NameOfAsync(
++        Guid ownerId, InvitationTarget target, Guid targetId, Guid userId, CancellationToken cancellationToken) =>
++        (await _store.MembersAsync(ownerId, target, targetId, cancellationToken))
++            .FirstOrDefault(member => member.UserId == userId)?.DisplayName;
+ 
+     /// <summary>Ce que montre le lien ; null si le jeton est inconnu (ou n'a pas la forme d'un jeton).</summary>
+     public async Task<InvitationPreview?> PreviewAsync(string? token, CancellationToken cancellationToken)
+@@ -582,6 +698,16 @@ public sealed class InvitationService
+                 var invitation = result.Invitation!;
+                 if (result.Outcome == AcceptOutcome.Joined)
+                 {
++                    await RecordAsync(
++                        invitation.OwnerId,
++                        invitation.Target,
++                        invitation.TargetId,
++                        JournalKind.MemberJoined,
++                        userId,
++                        InvitationRules.CleanDisplayName(request.DisplayName),
++                        null,
++                        null,
++                        cancellationToken);
+                     await NotifyOrganizerAsync(
+                         invitation.OwnerId,
+                         invitation.Target,
+@@ -671,6 +797,16 @@ public sealed class InvitationService
+         }
+ 
+         await _store.SetRoleAsync(ownerId, teamId, memberId, request.Role, _clock.GetUtcNow(), cancellationToken);
++        await RecordAsync(
++            ownerId,
++            InvitationTarget.Team,
++            teamId,
++            JournalKind.RoleChanged,
++            ownerId,
++            null,
++            members.First(member => member.UserId == memberId).DisplayName,
++            request.Role.ToString(),
++            cancellationToken);
+         return request.Role;
+     }
+ 
+@@ -717,7 +853,8 @@ public sealed class InvitationService
+                 request.MaxUses,
+                 request.ValidityDays),
+             linkBase,
+-            cancellationToken);
++            cancellationToken,
++            actorId: userId);
+     }
+ 
+     private static InvitationStatus StatusOf(InvitationRecord record, DateTimeOffset now) =>
+diff --git a/src/AlFariq.Application/Invitations/IInvitationService.cs b/src/AlFariq.Application/Invitations/IInvitationService.cs
+index fd8d4bb..19f8d16 100644
+--- a/src/AlFariq.Application/Invitations/IInvitationService.cs
++++ b/src/AlFariq.Application/Invitations/IInvitationService.cs
+@@ -70,6 +70,14 @@ public interface IInvitationService
+     Task<InvitationResult<CreatedInvitation>> CreateAsync(
+         CreateInvitationRequest request, CancellationToken cancellationToken = default);
+ 
++    /// <summary>Le journal d'une de mes équipes ou d'un de mes matchs partagés (US-070).</summary>
++    Task<InvitationResult<JournalList>> GetJournalAsync(
++        InvitationTarget target, Guid targetId, CancellationToken cancellationToken = default);
++
++    /// <summary>Le journal de l'équipe ou du match que j'ai rejoint, sans ce qui ne regarde que le propriétaire (US-070).</summary>
++    Task<InvitationResult<JournalList>> GetJoinedJournalAsync(
++        Guid invitationId, CancellationToken cancellationToken = default);
++
+     Task<InvitationResult<InvitationList>> ListAsync(
+         InvitationTarget target, Guid targetId, CancellationToken cancellationToken = default);
+ 
+diff --git a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+index 4a340ed..37fe7ee 100644
+--- a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
++++ b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+@@ -38,6 +38,16 @@ public sealed class InvitationClient : IInvitationService
+         SendAsync<InvitationList>(
+             HttpMethod.Get, $"invitations?target={target}&targetId={targetId}", null, signedIn: true, cancellationToken);
+ 
++    public Task<InvitationResult<JournalList>> GetJournalAsync(
++        InvitationTarget target, Guid targetId, CancellationToken cancellationToken = default) =>
++        SendAsync<JournalList>(
++            HttpMethod.Get, $"invitations/journal?target={target}&targetId={targetId}", null, signedIn: true, cancellationToken);
++
++    public Task<InvitationResult<JournalList>> GetJoinedJournalAsync(
++        Guid invitationId, CancellationToken cancellationToken = default) =>
++        SendAsync<JournalList>(
++            HttpMethod.Get, $"invitations/joined/{invitationId}/journal", null, signedIn: true, cancellationToken);
++
+     public async Task<InvitationResult<bool>> RevokeAsync(Guid id, CancellationToken cancellationToken = default)
+     {
+         var result = await SendAsync<object>(
+diff --git a/src/AlFariq.Domain/Invitations/JournalContracts.cs b/src/AlFariq.Domain/Invitations/JournalContracts.cs
+new file mode 100644
+index 0000000..a899b99
+--- /dev/null
++++ b/src/AlFariq.Domain/Invitations/JournalContracts.cs
+@@ -0,0 +1,59 @@
++namespace AlFariq.Domain;
++
++/// <summary>Ce qui s'est passé dans une équipe ou un match partagé (US-070, lot 1).</summary>
++public enum JournalKind
++{
++    /// <summary>L'organisateur a publié la copie pour la première fois.</summary>
++    Published,
++
++    /// <summary>L'organisateur a republié la copie.</summary>
++    Updated,
++
++    /// <summary>L'organisateur a arrêté de partager.</summary>
++    StoppedSharing,
++
++    /// <summary>Quelqu'un est entré par un lien.</summary>
++    MemberJoined,
++
++    /// <summary>Quelqu'un s'est retiré.</summary>
++    MemberLeft,
++
++    /// <summary>Le propriétaire a changé le rôle d'un membre (<see cref="JournalEntry.SubjectName"/>, <see cref="JournalEntry.Value"/>).</summary>
++    RoleChanged,
++
++    /// <summary>Un lien d'invitation a été créé (<see cref="JournalEntry.Value"/> : le rôle qu'il donne, pour une équipe).</summary>
++    LinkCreated,
++
++    /// <summary>Un lien d'invitation a été révoqué.</summary>
++    LinkRevoked,
++}
++
++/// <summary>Une ligne du journal.</summary>
++/// <param name="ActorId">Qui a agi ; le client reconnaît le sien et écrit « toi ».</param>
++/// <param name="ActorName">Son nom quand c'est un membre (celui qu'il a donné en entrant) ; vide pour le propriétaire.</param>
++/// <param name="SubjectName">La personne concernée, quand ce n'est pas l'auteur (changement de rôle).</param>
++/// <param name="Value">Une valeur courte : le rôle donné.</param>
++public sealed record JournalEntry(
++    Guid Id,
++    JournalKind Kind,
++    Guid ActorId,
++    string? ActorName,
++    string? SubjectName,
++    string? Value,
++    DateTimeOffset At);
++
++/// <summary>Le journal, du plus récent au plus ancien.</summary>
++public sealed record JournalList(IReadOnlyList<JournalEntry> Entries);
++
++/// <summary>Les règles du journal.</summary>
++public static class JournalRules
++{
++    /// <summary>Lignes gardées par équipe ou par match ; les plus anciennes sont retirées.</summary>
++    public const int MaxEntries = 200;
++
++    /// <summary>Jours de conservation.</summary>
++    public const int RetentionDays = 90;
++
++    /// <summary>Ce que voit un membre : les liens d'invitation ne regardent que le propriétaire.</summary>
++    public static bool VisibleToMembers(JournalKind kind) => kind is not (JournalKind.LinkCreated or JournalKind.LinkRevoked);
++}
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index f26feb1..ae1e42d 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.42.0",
++      "date": "2026-12-21",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Un journal des modifications apparaît pour chaque équipe partagée : le propriétaire et les membres y voient qui a publié ou mis à jour la copie, qui est entré ou parti, et qui a reçu quel rôle. Le propriétaire y voit aussi les liens créés et révoqués. C'est la première étape pour modifier une équipe à plusieurs.",
++            "en": "A change log now appears for every shared team: the owner and the members can see who published or updated the copy, who joined or left, and who was given which role. The owner also sees the links that were created and revoked. This is the first step towards editing a team together.",
++            "ar": "يظهر الآن سجل للتعديلات لكل فريق مشترك: يرى المالك والأعضاء من نشر النسخة أو حدّثها، ومن انضم أو غادر، ومن مُنح أي دور. ويرى المالك أيضاً الروابط التي أُنشئت وأُلغيت. هذه هي الخطوة الأولى نحو تعديل الفريق بشكل مشترك."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.41.0",
+       "date": "2026-12-21",
+diff --git a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+index 2f0b2eb..beea40e 100644
+--- a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+@@ -142,6 +142,16 @@ public interface IInvitationStore
+     /// <summary>Mes rôles dans les équipes que j'ai rejointes, par propriétaire et équipe (US-069).</summary>
+     Task<IReadOnlyDictionary<(Guid OwnerId, Guid TeamId), TeamRole>> RolesOfAsync(Guid userId, CancellationToken cancellationToken);
+ 
++    /// <summary>Un lien de cet organisateur, par identifiant ; null s'il n'existe pas ou n'est pas à lui (US-070).</summary>
++    Task<InvitationRecord?> GetAsync(Guid ownerId, Guid id, CancellationToken cancellationToken);
++
++    /// <summary>Ajoute une ligne au journal (US-070) et retire les plus anciennes au-delà des limites.</summary>
++    Task AddJournalAsync(JournalRecord entry, CancellationToken cancellationToken);
++
++    /// <summary>Le journal d'une équipe ou d'un match, du plus récent au plus ancien.</summary>
++    Task<IReadOnlyList<JournalEntry>> ListJournalAsync(
++        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken);
++
+     /// <summary>Donne, ou remplace, le rôle d'un membre d'une équipe (US-069).</summary>
+     Task SetRoleAsync(Guid ownerId, Guid teamId, Guid userId, TeamRole role, DateTimeOffset now, CancellationToken cancellationToken);
+ 
+@@ -167,3 +177,10 @@ public interface IInvitationStore
+     /// </summary>
+     Task<bool> LeaveAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken);
+ }
++
++/// <summary>Une ligne du journal, avec l'équipe ou le match auquel elle appartient (US-070).</summary>
++public sealed record JournalRecord(
++    Guid OwnerId,
++    InvitationTarget Target,
++    Guid TargetId,
++    JournalEntry Entry);
+diff --git a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+index a6358d0..769ceea 100644
+--- a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+@@ -121,6 +121,88 @@ public sealed class PostgresInvitationStore : IInvitationStore
+             return roles;
+         });
+ 
++    public Task<InvitationRecord?> GetAsync(Guid ownerId, Guid id, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                $"SELECT {Columns} FROM alfariq.invitations WHERE id = @id AND owner_id = @owner",
++                ("id", id),
++                ("owner", ownerId));
++            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++            return await reader.ReadAsync(cancellationToken) ? Read(reader) : null;
++        });
++
++    public Task AddJournalAsync(JournalRecord entry, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            var line = entry.Entry;
++            await using (var insert = PostgresSyncStore.Command(
++                connection,
++                null,
++                "INSERT INTO alfariq.team_journal (id, owner_id, target, target_id, kind, actor_id, actor_name, subject_name, value, at) " +
++                "VALUES (@id, @owner, @target, @targetId, @kind, @actor, @actorName, @subject, @value, @at)",
++                ("id", line.Id),
++                ("owner", entry.OwnerId),
++                ("target", entry.Target.ToString()),
++                ("targetId", entry.TargetId),
++                ("kind", line.Kind.ToString()),
++                ("actor", line.ActorId),
++                ("actorName", line.ActorName),
++                ("subject", line.SubjectName),
++                ("value", line.Value),
++                ("at", line.At)))
++            {
++                await insert.ExecuteNonQueryAsync(cancellationToken);
++            }
++
++            // Le journal a une taille bornée : trop vieux ou au-delà des dernières lignes, on retire.
++            await using var trim = PostgresSyncStore.Command(
++                connection,
++                null,
++                "DELETE FROM alfariq.team_journal WHERE owner_id = @owner AND target = @target AND target_id = @targetId " +
++                "AND (at < @before OR id NOT IN (SELECT id FROM alfariq.team_journal " +
++                "WHERE owner_id = @owner AND target = @target AND target_id = @targetId ORDER BY at DESC, id DESC LIMIT @max))",
++                ("owner", entry.OwnerId),
++                ("target", entry.Target.ToString()),
++                ("targetId", entry.TargetId),
++                ("before", line.At.AddDays(-JournalRules.RetentionDays)),
++                ("max", JournalRules.MaxEntries));
++            await trim.ExecuteNonQueryAsync(cancellationToken);
++            return 0;
++        });
++
++    public Task<IReadOnlyList<JournalEntry>> ListJournalAsync(
++        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
++        WithConnectionAsync<IReadOnlyList<JournalEntry>>(async connection =>
++        {
++            await using var command = PostgresSyncStore.Command(
++                connection,
++                null,
++                "SELECT id, kind, actor_id, actor_name, subject_name, value, at FROM alfariq.team_journal " +
++                "WHERE owner_id = @owner AND target = @target AND target_id = @targetId ORDER BY at DESC, id DESC LIMIT @max",
++                ("owner", ownerId),
++                ("target", target.ToString()),
++                ("targetId", targetId),
++                ("max", JournalRules.MaxEntries));
++            var list = new List<JournalEntry>();
++            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++            while (await reader.ReadAsync(cancellationToken))
++            {
++                list.Add(new JournalEntry(
++                    reader.GetGuid(0),
++                    Enum.Parse<JournalKind>(reader.GetString(1)),
++                    reader.GetGuid(2),
++                    reader.IsDBNull(3) ? null : reader.GetString(3),
++                    reader.IsDBNull(4) ? null : reader.GetString(4),
++                    reader.IsDBNull(5) ? null : reader.GetString(5),
++                    reader.GetFieldValue<DateTimeOffset>(6)));
++            }
++
++            return list;
++        });
++
+     public Task SetRoleAsync(
+         Guid ownerId, Guid teamId, Guid userId, TeamRole role, DateTimeOffset now, CancellationToken cancellationToken) =>
+         WithConnectionAsync(async connection =>
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261225000000_TeamJournal.Designer.cs b/src/AlFariq.Infrastructure/Migrations/20261225000000_TeamJournal.Designer.cs
+new file mode 100644
+index 0000000..d4d4e10
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261225000000_TeamJournal.Designer.cs
+@@ -0,0 +1,28 @@
++// <auto-generated />
++using AlFariq.Infrastructure;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Infrastructure;
++using Microsoft.EntityFrameworkCore.Migrations;
++using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++[DbContext(typeof(AlFariqDbContext))]
++[Migration("20261225000000_TeamJournal")]
++partial class TeamJournal
++{
++    /// <inheritdoc />
++    protected override void BuildTargetModel(ModelBuilder modelBuilder)
++    {
++#pragma warning disable 612, 618
++        modelBuilder
++            .HasDefaultSchema("alfariq")
++            .HasAnnotation("ProductVersion", "10.0.0")
++            .HasAnnotation("Relational:MaxIdentifierLength", 63);
++
++        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
++#pragma warning restore 612, 618
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261225000000_TeamJournal.cs b/src/AlFariq.Infrastructure/Migrations/20261225000000_TeamJournal.cs
+new file mode 100644
+index 0000000..7a798c1
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261225000000_TeamJournal.cs
+@@ -0,0 +1,49 @@
++using Microsoft.EntityFrameworkCore.Migrations;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++/// <summary>
++/// Le journal des modifications d'une équipe ou d'un match partagé (US-070, lot 1) : qui a publié, rejoint, quitté,
++/// changé un rôle, créé ou révoqué un lien. Écrit par l'API seule ; sécurité au niveau des lignes sans politique, comme
++/// les autres tables. La taille est bornée à l'écriture (200 lignes, 90 jours).
++/// </summary>
++public partial class TeamJournal : Migration
++{
++    protected override void Up(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.Sql("""
++            CREATE TABLE alfariq.team_journal (
++                id uuid NOT NULL PRIMARY KEY,
++                owner_id uuid NOT NULL,
++                target text NOT NULL,
++                target_id uuid NOT NULL,
++                kind text NOT NULL,
++                actor_id uuid NOT NULL,
++                actor_name text NULL,
++                subject_name text NULL,
++                value text NULL,
++                at timestamptz NOT NULL,
++                CONSTRAINT ck_team_journal_target CHECK (target IN ('Team', 'Match'))
++            )
++            """);
++        migrationBuilder.Sql("CREATE INDEX ix_team_journal_scope ON alfariq.team_journal (owner_id, target, target_id, at DESC)");
++        migrationBuilder.Sql("ALTER TABLE alfariq.team_journal ENABLE ROW LEVEL SECURITY");
++        migrationBuilder.Sql("""
++            DO $$
++            BEGIN
++                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
++                    REVOKE ALL ON alfariq.team_journal FROM anon;
++                END IF;
++                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
++                    REVOKE ALL ON alfariq.team_journal FROM authenticated;
++                END IF;
++            END
++            $$
++            """);
++    }
++
++    protected override void Down(MigrationBuilder migrationBuilder) =>
++        migrationBuilder.Sql("DROP TABLE IF EXISTS alfariq.team_journal");
++}
+diff --git a/src/AlFariq.UI/Components/ChangeJournal.razor b/src/AlFariq.UI/Components/ChangeJournal.razor
+new file mode 100644
+index 0000000..9e21f74
+--- /dev/null
++++ b/src/AlFariq.UI/Components/ChangeJournal.razor
+@@ -0,0 +1,116 @@
++@using AlFariq.Application
++@using AlFariq.Application.Auth
++@using AlFariq.Application.Invitations
++@inject IStringLocalizer<Strings> L
++@inject IInvitationService Invitations
++@inject IAccountService Account
++@inject TimeProvider Clock
++
++@* US-070 (lot 1) : le journal d'une équipe ou d'un match partagé. Le propriétaire passe par la cible, un membre par son adhésion. *@
++@if (Invitations.IsAvailable && Invitations.IsSignedIn)
++{
++    <div class="card">
++        <h2>@L["Journal_Title"]</h2>
++        <div role="status">
++            @if (_error is not null)
++            {
++                <p class="field__error" role="alert">@L[_error]</p>
++            }
++        </div>
++        @if (_entries is { Count: 0 })
++        {
++            <p class="hint">@L["Journal_Empty"]</p>
++        }
++        else if (_entries is not null)
++        {
++            <ul class="player-list">
++                @foreach (var entry in _entries)
++                {
++                    <li @key="entry.Id">
++                        <span class="player-list__name">@Describe(entry)</span>
++                        <span class="player-list__details">@When(entry.At)</span>
++                    </li>
++                }
++            </ul>
++        }
++        <div class="actions">
++            <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                    @onclick="LoadAsync">@L["Journal_Refresh"]</button>
++        </div>
++    </div>
++}
++
++@code {
++    /// <summary>Propriétaire : le type de ce qui est partagé.</summary>
++    [Parameter]
++    public InvitationTarget Target { get; set; }
++
++    /// <summary>Propriétaire : l'équipe ou le match.</summary>
++    [Parameter]
++    public Guid TargetId { get; set; }
++
++    /// <summary>Membre : l'adhésion (prioritaire sur la cible quand elle est donnée).</summary>
++    [Parameter]
++    public Guid? InvitationId { get; set; }
++
++    private IReadOnlyList<JournalEntry>? _entries;
++    private string? _error;
++    private bool _busy;
++
++    protected override async Task OnParametersSetAsync()
++    {
++        if (_entries is null && !_busy)
++        {
++            await LoadAsync();
++        }
++    }
++
++    private async Task LoadAsync()
++    {
++        if (!Invitations.IsAvailable || !Invitations.IsSignedIn)
++        {
++            return;
++        }
++
++        _busy = true;
++        try
++        {
++            var result = InvitationId is { } invitation
++                ? await Invitations.GetJoinedJournalAsync(invitation)
++                : await Invitations.GetJournalAsync(Target, TargetId);
++            if (result.Succeeded)
++            {
++                _entries = result.Value!.Entries;
++                _error = null;
++            }
++            else
++            {
++                // Hors ligne : on garde ce qu'on a déjà affiché, sans bruit ; sinon la liste reste vide.
++                _error = result.Problem == InvitationProblem.Offline ? null : InvitePanel.ProblemKey(result.Problem!.Value);
++                _entries ??= [];
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    private string Describe(JournalEntry entry)
++    {
++        var me = Account.Session?.UserId;
++        var actor = me is not null && Guid.TryParse(me, out var mine) && mine == entry.ActorId
++            ? L["Journal_You"].Value
++            : !string.IsNullOrWhiteSpace(entry.ActorName) ? entry.ActorName : L["Journal_Organizer"].Value;
++        var value = entry.Value is { Length: > 0 } text && Enum.TryParse<TeamRole>(text, out var role)
++            ? L[TeamLabels.RoleKey(role)].Value
++            : entry.Value ?? "";
++        return L[$"Journal_Kind_{entry.Kind}", actor, entry.SubjectName ?? "", value].Value;
++    }
++
++    private string When(DateTimeOffset at)
++    {
++        var local = MatchSchedule.ToLocal(at, Clock.LocalTimeZone);
++        return $"{MatchLabels.LongDate(local)} · {MatchLabels.Time(local)}";
++    }
++}
+diff --git a/src/AlFariq.UI/Pages/SharedTeamPage.razor b/src/AlFariq.UI/Pages/SharedTeamPage.razor
+index d4e32f2..018a9eb 100644
+--- a/src/AlFariq.UI/Pages/SharedTeamPage.razor
++++ b/src/AlFariq.UI/Pages/SharedTeamPage.razor
+@@ -103,6 +103,8 @@
+             <MemberInvite InvitationId="InvitationId" />
+         }
+ 
++        <ChangeJournal InvitationId="InvitationId" />
++
+         <div class="card">
+             <p class="hint">@L["Shared_LeaveHint"]</p>
+             <div class="actions">
+diff --git a/src/AlFariq.UI/Pages/TeamDetails.razor b/src/AlFariq.UI/Pages/TeamDetails.razor
+index e5e5636..193104a 100644
+--- a/src/AlFariq.UI/Pages/TeamDetails.razor
++++ b/src/AlFariq.UI/Pages/TeamDetails.razor
+@@ -209,6 +209,7 @@
+             <InvitePanel Target="InvitationTarget.Team" TargetId="team.Id" Title="@team.Name"
+                          DefaultPlaces="@Math.Max(team.PlayersPerSide * 2, 10)"
+                          Snapshot="TeamSnapshotBuilder.Build(sheet, Clock.GetUtcNow())" />
++            <ChangeJournal Target="InvitationTarget.Team" TargetId="team.Id" />
+         }
+ 
+         <div class="card">
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index 27da665..499c31a 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -899,6 +899,19 @@
+   <data name="Invite_Problem_Forbidden" xml:space="preserve"><value>دورك في الفريق لا يسمح بهذا الإجراء.</value></data>
+   <data name="Invite_Role" xml:space="preserve"><value>دور الشخص الذي ينضم عبر هذا الرابط</value></data>
+   <data name="Invite_CopyLink" xml:space="preserve"><value>نسخ الرابط</value></data>
++  <data name="Journal_Title" xml:space="preserve"><value>سجل التعديلات</value></data>
++  <data name="Journal_Empty" xml:space="preserve"><value>لا شيء حتى الآن.</value></data>
++  <data name="Journal_Refresh" xml:space="preserve"><value>تحديث</value></data>
++  <data name="Journal_You" xml:space="preserve"><value>أنت</value></data>
++  <data name="Journal_Organizer" xml:space="preserve"><value>المنظّم</value></data>
++  <data name="Journal_Kind_Published" xml:space="preserve"><value>{0} نشر النسخة المشتركة.</value></data>
++  <data name="Journal_Kind_Updated" xml:space="preserve"><value>{0} حدّث النسخة المشتركة.</value></data>
++  <data name="Journal_Kind_StoppedSharing" xml:space="preserve"><value>{0} أوقف المشاركة.</value></data>
++  <data name="Journal_Kind_MemberJoined" xml:space="preserve"><value>{0} انضم عبر رابط.</value></data>
++  <data name="Journal_Kind_MemberLeft" xml:space="preserve"><value>{0} انسحب.</value></data>
++  <data name="Journal_Kind_RoleChanged" xml:space="preserve"><value>{0} منح {1} دور «{2}».</value></data>
++  <data name="Journal_Kind_LinkCreated" xml:space="preserve"><value>{0} أنشأ رابط دعوة.</value></data>
++  <data name="Journal_Kind_LinkRevoked" xml:space="preserve"><value>{0} ألغى رابط دعوة.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index 6752a5a..b9224fb 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -899,6 +899,19 @@
+   <data name="Invite_Problem_Forbidden" xml:space="preserve"><value>Your role in the team does not allow this action.</value></data>
+   <data name="Invite_Role" xml:space="preserve"><value>Role of the person joining through this link</value></data>
+   <data name="Invite_CopyLink" xml:space="preserve"><value>Copy the link</value></data>
++  <data name="Journal_Title" xml:space="preserve"><value>Change log</value></data>
++  <data name="Journal_Empty" xml:space="preserve"><value>Nothing yet.</value></data>
++  <data name="Journal_Refresh" xml:space="preserve"><value>Refresh</value></data>
++  <data name="Journal_You" xml:space="preserve"><value>You</value></data>
++  <data name="Journal_Organizer" xml:space="preserve"><value>The organizer</value></data>
++  <data name="Journal_Kind_Published" xml:space="preserve"><value>{0} published the shared copy.</value></data>
++  <data name="Journal_Kind_Updated" xml:space="preserve"><value>{0} updated the shared copy.</value></data>
++  <data name="Journal_Kind_StoppedSharing" xml:space="preserve"><value>{0} stopped sharing.</value></data>
++  <data name="Journal_Kind_MemberJoined" xml:space="preserve"><value>{0} joined through a link.</value></data>
++  <data name="Journal_Kind_MemberLeft" xml:space="preserve"><value>{0} left.</value></data>
++  <data name="Journal_Kind_RoleChanged" xml:space="preserve"><value>{0} gave {1} the role “{2}”.</value></data>
++  <data name="Journal_Kind_LinkCreated" xml:space="preserve"><value>{0} created an invitation link.</value></data>
++  <data name="Journal_Kind_LinkRevoked" xml:space="preserve"><value>{0} revoked an invitation link.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index 48cd218..b2a3b13 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -919,6 +919,19 @@
+   <data name="Invite_Problem_Forbidden" xml:space="preserve"><value>Ton rôle dans l'équipe ne permet pas cette action.</value></data>
+   <data name="Invite_Role" xml:space="preserve"><value>Rôle de la personne qui entre par ce lien</value></data>
+   <data name="Invite_CopyLink" xml:space="preserve"><value>Copier le lien</value></data>
++  <data name="Journal_Title" xml:space="preserve"><value>Journal des modifications</value></data>
++  <data name="Journal_Empty" xml:space="preserve"><value>Rien pour l'instant.</value></data>
++  <data name="Journal_Refresh" xml:space="preserve"><value>Actualiser</value></data>
++  <data name="Journal_You" xml:space="preserve"><value>Toi</value></data>
++  <data name="Journal_Organizer" xml:space="preserve"><value>L'organisateur</value></data>
++  <data name="Journal_Kind_Published" xml:space="preserve"><value>{0} a publié la copie partagée.</value></data>
++  <data name="Journal_Kind_Updated" xml:space="preserve"><value>{0} a mis à jour la copie partagée.</value></data>
++  <data name="Journal_Kind_StoppedSharing" xml:space="preserve"><value>{0} a arrêté de partager.</value></data>
++  <data name="Journal_Kind_MemberJoined" xml:space="preserve"><value>{0} a rejoint par un lien.</value></data>
++  <data name="Journal_Kind_MemberLeft" xml:space="preserve"><value>{0} s'est retiré.</value></data>
++  <data name="Journal_Kind_RoleChanged" xml:space="preserve"><value>{0} a donné le rôle « {2} » à {1}.</value></data>
++  <data name="Journal_Kind_LinkCreated" xml:space="preserve"><value>{0} a créé un lien d'invitation.</value></data>
++  <data name="Journal_Kind_LinkRevoked" xml:space="preserve"><value>{0} a révoqué un lien d'invitation.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>
+diff --git a/tests/AlFariq.Api.Tests/ChangeJournalTests.cs b/tests/AlFariq.Api.Tests/ChangeJournalTests.cs
+new file mode 100644
+index 0000000..c03974b
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/ChangeJournalTests.cs
+@@ -0,0 +1,229 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>US-070 (lot 1) : le journal raconte qui a publié, rejoint, quitté, changé un rôle, créé ou révoqué un lien.</summary>
++public class ChangeJournalTests
++{
++    private const string LinkBase = "https://api.example.test";
++
++    private static readonly DateTimeOffset Start = new(2026, 12, 21, 10, 0, 0, TimeSpan.Zero);
++
++    private readonly InMemoryInvitationStore _store = new();
++    private readonly Guid _owner = Guid.NewGuid();
++    private readonly Guid _teamId = Guid.NewGuid();
++    private DateTimeOffset _now = Start;
++    private bool _ticking = true;
++
++    private InvitationService Service() => new(_store, new Clock(() =>
++    {
++        // Chaque lecture de l'horloge avance d'une seconde : les lignes du journal ont des dates distinctes.
++        var current = _now;
++        if (_ticking)
++        {
++            _now = _now.AddSeconds(1);
++        }
++
++        return current;
++    }));
++
++    private static TeamSnapshot Team() => new("Les Aigles", SportCatalog.FootballCode, "green", 5, [], []);
++
++    private async Task<(Guid User, Guid Invitation, string Token)> JoinAsync(InvitationService service, string name)
++    {
++        var created = await service.CreateAsync(
++            _owner,
++            new CreateInvitationRequest(InvitationTarget.Team, _teamId, "Les Aigles", null, null, 20, 7),
++            LinkBase,
++            CancellationToken.None);
++        var token = created.Link[(created.Link.LastIndexOf('/') + 1)..];
++        var user = Guid.NewGuid();
++        var accepted = await service.AcceptAsync(user, new AcceptInvitationRequest(token, name), CancellationToken.None);
++        return (user, accepted.Joined.InvitationId, token);
++    }
++
++    private async Task<IReadOnlyList<JournalKind>> OwnerKindsAsync(InvitationService service) =>
++        (await service.JournalAsync(_owner, InvitationTarget.Team, _teamId, CancellationToken.None))
++            .Entries.Select(entry => entry.Kind).Reverse().ToList();
++
++    [Fact]
++    public async Task The_first_publication_is_logged_as_published_and_the_next_ones_as_updated()
++    {
++        // Arrange
++        var service = Service();
++
++        // Act
++        await service.PublishTeamAsync(_owner, _teamId, Team(), CancellationToken.None);
++        await service.PublishTeamAsync(_owner, _teamId, Team(), CancellationToken.None);
++
++        // Assert
++        (await OwnerKindsAsync(service)).Should().Equal(JournalKind.Published, JournalKind.Updated);
++    }
++
++    [Fact]
++    public async Task Stopping_the_sharing_is_logged_only_when_something_was_shared()
++    {
++        // Arrange
++        var service = Service();
++        await service.StopSharingTeamAsync(_owner, _teamId, CancellationToken.None);
++        await service.PublishTeamAsync(_owner, _teamId, Team(), CancellationToken.None);
++
++        // Act
++        await service.StopSharingTeamAsync(_owner, _teamId, CancellationToken.None);
++
++        // Assert
++        (await OwnerKindsAsync(service)).Should().Equal(JournalKind.Published, JournalKind.StoppedSharing);
++    }
++
++    [Fact]
++    public async Task Joining_leaving_and_changing_a_role_are_logged_with_the_names()
++    {
++        // Arrange
++        var service = Service();
++        var guest = await JoinAsync(service, "Sami");
++
++        // Act
++        await service.SetMemberRoleAsync(_owner, _teamId, guest.User, new SetRoleRequest(TeamRole.Coach), CancellationToken.None);
++        await service.LeaveAsync(guest.User, guest.Invitation, CancellationToken.None);
++        var journal = await service.JournalAsync(_owner, InvitationTarget.Team, _teamId, CancellationToken.None);
++
++        // Assert
++        var entries = journal.Entries.Reverse().ToList();
++        entries.Select(entry => entry.Kind).Should().Equal(
++            JournalKind.LinkCreated, JournalKind.MemberJoined, JournalKind.RoleChanged, JournalKind.MemberLeft);
++        entries[1].ActorName.Should().Be("Sami");
++        entries[1].ActorId.Should().Be(guest.User);
++        entries[2].SubjectName.Should().Be("Sami");
++        entries[2].Value.Should().Be("Coach");
++        entries[2].ActorId.Should().Be(_owner);
++        entries[3].ActorName.Should().Be("Sami");
++    }
++
++    [Fact]
++    public async Task Creating_and_revoking_a_link_are_logged_and_a_second_revocation_is_not()
++    {
++        // Arrange
++        var service = Service();
++        var created = await service.CreateAsync(
++            _owner,
++            new CreateInvitationRequest(InvitationTarget.Team, _teamId, "Les Aigles", null, null, 5, 7, TeamRole.Coach),
++            LinkBase,
++            CancellationToken.None);
++
++        // Act
++        await service.RevokeAsync(_owner, created.Invitation.Id, CancellationToken.None);
++        await service.RevokeAsync(_owner, created.Invitation.Id, CancellationToken.None);
++        var journal = await service.JournalAsync(_owner, InvitationTarget.Team, _teamId, CancellationToken.None);
++
++        // Assert
++        journal.Entries.Select(entry => entry.Kind).Reverse().Should().Equal(JournalKind.LinkCreated, JournalKind.LinkRevoked);
++        journal.Entries.Last().Value.Should().Be("Coach");
++    }
++
++    [Fact]
++    public async Task A_member_sees_the_journal_without_the_lines_about_links()
++    {
++        // Arrange
++        var service = Service();
++        await service.PublishTeamAsync(_owner, _teamId, Team(), CancellationToken.None);
++        var guest = await JoinAsync(service, "Sami");
++
++        // Act
++        var journal = await service.JoinedJournalAsync(guest.User, guest.Invitation, CancellationToken.None);
++
++        // Assert
++        journal.Entries.Select(entry => entry.Kind).Reverse().Should().Equal(JournalKind.Published, JournalKind.MemberJoined);
++    }
++
++    [Fact]
++    public async Task Someone_who_is_not_a_member_cannot_read_the_journal()
++    {
++        // Arrange
++        var service = Service();
++        var guest = await JoinAsync(service, "Sami");
++
++        // Act
++        var code = (await ((Func<Task>)(() => service.JoinedJournalAsync(Guid.NewGuid(), guest.Invitation, CancellationToken.None)))
++            .Should().ThrowAsync<InvitationRequestException>()).Which.Code;
++
++        // Assert
++        code.Should().Be("not_found");
++    }
++
++    [Fact]
++    public async Task The_journal_of_another_owner_stays_empty()
++    {
++        // Arrange
++        var service = Service();
++        await service.PublishTeamAsync(_owner, _teamId, Team(), CancellationToken.None);
++
++        // Act
++        var journal = await service.JournalAsync(Guid.NewGuid(), InvitationTarget.Team, _teamId, CancellationToken.None);
++
++        // Assert
++        journal.Entries.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task A_link_created_by_a_member_is_logged_under_his_name()
++    {
++        // Arrange
++        var service = Service();
++        var guest = await JoinAsync(service, "Sami");
++        await service.SetMemberRoleAsync(_owner, _teamId, guest.User, new SetRoleRequest(TeamRole.Coach), CancellationToken.None);
++
++        // Act
++        await service.CreateMemberLinkAsync(
++            guest.User, guest.Invitation, new CreateMemberLinkRequest(5, 7), LinkBase, CancellationToken.None);
++        var last = (await service.JournalAsync(_owner, InvitationTarget.Team, _teamId, CancellationToken.None)).Entries.First();
++
++        // Assert
++        last.Kind.Should().Be(JournalKind.LinkCreated);
++        last.ActorId.Should().Be(guest.User);
++        last.ActorName.Should().Be("Sami");
++    }
++
++    [Fact]
++    public async Task The_journal_keeps_the_latest_lines_only()
++    {
++        // Arrange
++        _ticking = false;
++        var service = Service();
++
++        // Act
++        for (var i = 0; i < JournalRules.MaxEntries + 5; i++)
++        {
++            _now = Start.AddMinutes(i);
++            await service.PublishTeamAsync(_owner, _teamId, Team(), CancellationToken.None);
++        }
++
++        var journal = await service.JournalAsync(_owner, InvitationTarget.Team, _teamId, CancellationToken.None);
++
++        // Assert
++        journal.Entries.Count.Should().Be(JournalRules.MaxEntries);
++        journal.Entries.First().At.Should().Be(Start.AddMinutes(JournalRules.MaxEntries + 4));
++    }
++
++    [Fact]
++    public async Task A_failing_journal_never_breaks_the_action_it_tells()
++    {
++        // Arrange
++        _store.FailJournal = true;
++        var service = Service();
++
++        // Act
++        var published = await service.PublishTeamAsync(_owner, _teamId, Team(), CancellationToken.None);
++
++        // Assert
++        (published.PublishedAt >= Start).Should().BeTrue();
++    }
++
++    private sealed class Clock : TimeProvider
++    {
++        private readonly Func<DateTimeOffset> _now;
++
++        public Clock(Func<DateTimeOffset> now) => _now = now;
++
++        public override DateTimeOffset GetUtcNow() => _now();
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+index 1cc0d34..6df91e9 100644
+--- a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
++++ b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+@@ -351,4 +351,56 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+             return Task.FromResult(doomed.Count);
+         }
+     }
++
++    private readonly List<JournalRecord> _journal = [];
++
++    public Task<InvitationRecord?> GetAsync(Guid ownerId, Guid id, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult(_links.FirstOrDefault(link => link.OwnerId == ownerId && link.Id == id));
++        }
++    }
++
++    /// <summary>Pour simuler un journal qui ne s'écrit pas.</summary>
++    public bool FailJournal { get; set; }
++
++    public Task AddJournalAsync(JournalRecord entry, CancellationToken cancellationToken)
++    {
++        if (FailJournal)
++        {
++            throw new InvalidOperationException("Journal indisponible.");
++        }
++
++        lock (_gate)
++        {
++            _journal.Add(entry);
++            var scope = _journal
++                .Where(line => line.OwnerId == entry.OwnerId && line.Target == entry.Target && line.TargetId == entry.TargetId)
++                .OrderByDescending(line => line.Entry.At)
++                .ThenByDescending(line => line.Entry.Id)
++                .ToList();
++            foreach (var line in scope.Skip(JournalRules.MaxEntries)
++                .Concat(scope.Where(line => line.Entry.At < entry.Entry.At.AddDays(-JournalRules.RetentionDays))))
++            {
++                _journal.Remove(line);
++            }
++        }
++
++        return Task.CompletedTask;
++    }
++
++    public Task<IReadOnlyList<JournalEntry>> ListJournalAsync(
++        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult<IReadOnlyList<JournalEntry>>(_journal
++                .Where(line => line.OwnerId == ownerId && line.Target == target && line.TargetId == targetId)
++                .Select(line => line.Entry)
++                .OrderByDescending(line => line.At)
++                .ThenByDescending(line => line.Id)
++                .ToList());
++        }
++    }
+ }
+diff --git a/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs b/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
+index 89f6526..f0b4047 100644
+--- a/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
++++ b/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
+@@ -204,4 +204,42 @@ public sealed class InvitationClientTests
+         // Assert
+         result.Problem.Should().Be(InvitationProblem.Server);
+     }
++
++    [Fact]
++    public async Task The_owner_reads_the_journal_of_a_team_or_a_match()
++    {
++        // Arrange
++        var targetId = _fixture.Create<Guid>();
++        var journal = new JournalList([new JournalEntry(
++            _fixture.Create<Guid>(), JournalKind.MemberJoined, _fixture.Create<Guid>(), "Sami", null, null, Now)]);
++        _server.Respond = _ => StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(journal, Web));
++
++        // Act
++        var result = await Client().GetJournalAsync(InvitationTarget.Team, targetId);
++
++        // Assert
++        result.Succeeded.Should().BeTrue();
++        result.Value!.Entries.Single().ActorName.Should().Be("Sami");
++        var sent = _server.Requests.Should().ContainSingle().Subject;
++        sent.Method.Should().Be(HttpMethod.Get);
++        sent.Uri.AbsoluteUri.Should().Be($"https://api.example.test/invitations/journal?target=Team&targetId={targetId}");
++    }
++
++    [Fact]
++    public async Task A_member_reads_the_journal_through_his_membership()
++    {
++        // Arrange
++        var invitationId = _fixture.Create<Guid>();
++        _server.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.OK, JsonSerializer.Serialize(new JournalList([]), Web));
++
++        // Act
++        var result = await Client().GetJoinedJournalAsync(invitationId);
++
++        // Assert
++        result.Succeeded.Should().BeTrue();
++        result.Value!.Entries.Should().BeEmpty();
++        _server.Requests.Should().ContainSingle().Subject.Uri.AbsoluteUri
++            .Should().Be($"https://api.example.test/invitations/joined/{invitationId}/journal");
++    }
+ }

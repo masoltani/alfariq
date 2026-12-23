@@ -31,8 +31,15 @@ public sealed record SnapshotPublished(DateTimeOffset PublishedAt);
 /// <param name="MyRole">
 /// Mon rôle, tel que le serveur le garde (US-069) : jamais lu dans l'instantané, que l'organisateur écrit librement.
 /// </param>
+/// <param name="FixturesManaged">Le calendrier est géré sur le serveur (US-070) : <see cref="Team"/> en porte les matchs à venir.</param>
+/// <param name="RosterManaged">L'effectif est géré sur le serveur (US-070) : <see cref="Team"/> le porte déjà.</param>
 public sealed record SharedTeam(
-    Guid InvitationId, TeamSnapshot Team, DateTimeOffset PublishedAt, TeamRole MyRole = TeamRole.Player);
+    Guid InvitationId,
+    TeamSnapshot Team,
+    DateTimeOffset PublishedAt,
+    TeamRole MyRole = TeamRole.Player,
+    bool RosterManaged = false,
+    bool FixturesManaged = false);
 
 /// <summary>Les règles d'un instantané d'équipe (US-067).</summary>
 public static class SharedTeamRules

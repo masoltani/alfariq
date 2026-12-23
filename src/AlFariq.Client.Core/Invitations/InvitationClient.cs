@@ -38,6 +38,72 @@ public sealed class InvitationClient : IInvitationService
         SendAsync<InvitationList>(
             HttpMethod.Get, $"invitations?target={target}&targetId={targetId}", null, signedIn: true, cancellationToken);
 
+    public Task<InvitationResult<RosterView>> GetRosterAsync(
+        RosterTarget target, CancellationToken cancellationToken = default, bool peek = false) =>
+        SendAsync<RosterView>(
+            HttpMethod.Get, peek ? $"{target.Path}?peek=true" : target.Path, null, signedIn: true, cancellationToken);
+
+    public Task<InvitationResult<RosterMember>> AddRosterMemberAsync(
+        RosterTarget target, RosterEditRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<RosterMember>(HttpMethod.Post, target.Path, request, signedIn: true, cancellationToken);
+
+    public Task<InvitationResult<RosterMember>> UpdateRosterMemberAsync(
+        RosterTarget target, Guid memberId, RosterEditRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<RosterMember>(HttpMethod.Put, $"{target.Path}/{memberId}", request, signedIn: true, cancellationToken);
+
+    public async Task<InvitationResult<bool>> RemoveRosterMemberAsync(
+        RosterTarget target, Guid memberId, int expectedVersion, CancellationToken cancellationToken = default)
+    {
+        var result = await SendAsync<object>(
+            HttpMethod.Delete, $"{target.Path}/{memberId}?expectedVersion={expectedVersion}", null, signedIn: true, cancellationToken);
+        return result.Succeeded ? InvitationResult<bool>.Success(true) : InvitationResult<bool>.Failure(result.Problem!.Value);
+    }
+
+    public async Task<InvitationResult<bool>> ReleaseRosterAsync(Guid teamId, CancellationToken cancellationToken = default)
+    {
+        var result = await SendAsync<object>(
+            HttpMethod.Delete, RosterTarget.OfTeam(teamId).Path, null, signedIn: true, cancellationToken);
+        return result.Succeeded ? InvitationResult<bool>.Success(true) : InvitationResult<bool>.Failure(result.Problem!.Value);
+    }
+
+    public Task<InvitationResult<FixtureView>> GetFixturesAsync(
+        RosterTarget target, CancellationToken cancellationToken = default, bool peek = false) =>
+        SendAsync<FixtureView>(
+            HttpMethod.Get, peek ? $"{target.FixturesPath}?peek=true" : target.FixturesPath, null, signedIn: true, cancellationToken);
+
+    public Task<InvitationResult<TeamFixture>> AddFixtureAsync(
+        RosterTarget target, FixtureEditRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<TeamFixture>(HttpMethod.Post, target.FixturesPath, request, signedIn: true, cancellationToken);
+
+    public Task<InvitationResult<TeamFixture>> UpdateFixtureAsync(
+        RosterTarget target, Guid fixtureId, FixtureEditRequest request, CancellationToken cancellationToken = default) =>
+        SendAsync<TeamFixture>(HttpMethod.Put, $"{target.FixturesPath}/{fixtureId}", request, signedIn: true, cancellationToken);
+
+    public async Task<InvitationResult<bool>> RemoveFixtureAsync(
+        RosterTarget target, Guid fixtureId, int expectedVersion, CancellationToken cancellationToken = default)
+    {
+        var result = await SendAsync<object>(
+            HttpMethod.Delete, $"{target.FixturesPath}/{fixtureId}?expectedVersion={expectedVersion}", null, signedIn: true, cancellationToken);
+        return result.Succeeded ? InvitationResult<bool>.Success(true) : InvitationResult<bool>.Failure(result.Problem!.Value);
+    }
+
+    public async Task<InvitationResult<bool>> ReleaseFixturesAsync(Guid teamId, CancellationToken cancellationToken = default)
+    {
+        var result = await SendAsync<object>(
+            HttpMethod.Delete, RosterTarget.OfTeam(teamId).FixturesPath, null, signedIn: true, cancellationToken);
+        return result.Succeeded ? InvitationResult<bool>.Success(true) : InvitationResult<bool>.Failure(result.Problem!.Value);
+    }
+
+    public Task<InvitationResult<JournalList>> GetJournalAsync(
+        InvitationTarget target, Guid targetId, CancellationToken cancellationToken = default) =>
+        SendAsync<JournalList>(
+            HttpMethod.Get, $"invitations/journal?target={target}&targetId={targetId}", null, signedIn: true, cancellationToken);
+
+    public Task<InvitationResult<JournalList>> GetJoinedJournalAsync(
+        Guid invitationId, CancellationToken cancellationToken = default) =>
+        SendAsync<JournalList>(
+            HttpMethod.Get, $"invitations/joined/{invitationId}/journal", null, signedIn: true, cancellationToken);
+
     public async Task<InvitationResult<bool>> RevokeAsync(Guid id, CancellationToken cancellationToken = default)
     {
         var result = await SendAsync<object>(
@@ -267,6 +333,7 @@ public sealed class InvitationClient : IInvitationService
             "locked" => InvitationProblem.Locked,
             "closed" => InvitationProblem.Closed,
             "forbidden" => InvitationProblem.Forbidden,
+            "conflict" => InvitationProblem.Conflict,
             _ => response.StatusCode switch
             {
                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => InvitationProblem.Unauthorized,

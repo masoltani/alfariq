@@ -1,5 +1,6 @@
 @page "/equipes/{Id:guid}"
 @using AlFariq.Application
+@using AlFariq.Application.Invitations
 @inject IStringLocalizer<Strings> L
 @inject TeamService Service
 @inject PlayerService Directory
@@ -209,6 +210,10 @@
             <InvitePanel Target="InvitationTarget.Team" TargetId="team.Id" Title="@team.Name"
                          DefaultPlaces="@Math.Max(team.PlayersPerSide * 2, 10)"
                          Snapshot="TeamSnapshotBuilder.Build(sheet, Clock.GetUtcNow())" />
+            <SharedChangesPanel TeamId="team.Id" OnImported="ReloadAsync" />
+            <RosterEditor Target="RosterTarget.OfTeam(team.Id)" />
+            <FixtureEditor Target="RosterTarget.OfTeam(team.Id)" />
+            <ChangeJournal Target="InvitationTarget.Team" TargetId="team.Id" />
         }
 
         <div class="card">

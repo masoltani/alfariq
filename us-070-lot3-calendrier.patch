@@ -1,0 +1,1662 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 4a5b472..9bd68af 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.43.0</Version>
++    <Version>0.44.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/backend.md b/docs/backend.md
+index b86372b..dd9ee21 100644
+--- a/docs/backend.md
++++ b/docs/backend.md
+@@ -41,6 +41,7 @@ Ne jamais modifier une migration déjà appliquée dans un environnement.
+ - **Synchronisation (US-022)** : `POST /sync`, protégé par le jeton Supabase. Variables de l'API : `Supabase__Url` (obligatoire pour la synchronisation) et, pour un ancien projet à clé partagée, `Supabase__JwtSecret`. Voir `docs/sync.md`.
+ - **Invitations (US-026)** : `POST /invitations`, `GET /invitations`, `DELETE /invitations/{id}`, `POST /invitations/accept`, `GET /invitations/joined`, `POST /invitations/preview` et la page d'aperçu publique `GET /i/{jeton}`. Variables de l'API : `Invitations__PublicUrl` (adresse publique de l'API, celle que porte le lien partagé ; sinon l'adresse de la requête) et `Invitations__AppUrl` (adresse de la PWA, vers laquelle mène la page d'aperçu, par exemple `https://masoltani.github.io/alfariq`). Les jetons sont stockés hachés, ne sont jamais journalisés (ne pas ajouter de journal du chemin de `/i/…`) et les points d'entrée ont une limite de débit (30 par minute). La migration `Invitations` doit être appliquée avant le déploiement.
+ - **Partage de l'équipe (US-067)** : `PUT` et `DELETE /invitations/shared/team/{équipe}`, `GET /invitations/joined/{adhésion}/team` et `DELETE /invitations/joined/{adhésion}`. Table `shared_snapshots` (migration `SharedSnapshots`, à appliquer avant le déploiement) : une copie JSON de 64 Ko au plus par organisateur et par équipe, lue seulement par ceux qui sont entrés par un lien de cette équipe. **US-068** : même table pour un match (`PUT` et `DELETE /invitations/shared/match/{match}`, `GET /invitations/joined/{adhésion}/match`), sans migration de plus.
++- **Calendrier partagé (US-070, lot 3)** : `GET`/`POST`/`PUT`/`DELETE` sous `/invitations/team/{équipe}/fixtures` et `/invitations/joined/{adhésion}/fixtures` ; `DELETE /invitations/team/{équipe}/fixtures` reprend le calendrier. Tables `team_fixtures` et `team_fixtures_state` (migration `TeamFixtures`, à appliquer avant le déploiement). Même contrôle de version que l'effectif.
+ - **Effectif partagé (US-070, lot 2)** : `GET`/`POST`/`PUT`/`DELETE` sous `/invitations/team/{équipe}/roster` (propriétaire) et `/invitations/joined/{adhésion}/roster` (président, entraîneur, organisateur) ; `DELETE /invitations/team/{équipe}/roster` reprend l'effectif. Tables `team_roster` et `team_roster_state` (migration `TeamRoster`, à appliquer avant le déploiement). Version par ligne vérifiée dans le `UPDATE`/`DELETE` : conflit = 409 `conflict`.
+ - **Journal (US-070, lot 1)** : `GET /invitations/journal` (propriétaire) et `GET /invitations/joined/{adhésion}/journal` (membre, sans les lignes de liens). Table `team_journal` (migration `TeamJournal`, à appliquer avant le déploiement), 200 lignes et 90 jours au plus par équipe ou match, écriture au mieux.
+ - **Finitions des liens (US-071)** : colonnes `role` et `starts_offset_minutes` sur `invitations` (migration `InvitationFinishing`, à appliquer avant le déploiement) ; purge des liens inutilisés expirés ou révoqués depuis plus de 7 jours à la lecture de la liste ; le rôle du lien ne monte jamais celui d'un membre vers le bas.
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 4f8cae8..16cd065 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -679,12 +679,14 @@ Critères d'acceptation :
+ - Les conflits de modification sont résolus de façon prévisible et visible.
+ - Le mode hors ligne reste utilisable et se synchronise à la reconnexion.
+ 
+-**Découpage (US-070)** : lot 1 = **journal des modifications** (fait) ; lot 2 = **édition de l'effectif** par le président, l'entraîneur et l'organisateur, côté serveur, avec version par ligne et conflit refusé (fait) ; lot 3 = matchs ; lot 4 = hors ligne et reprise à la reconnexion. Le journal vient d'abord pour que les lots suivants y écrivent leurs modifications.
++**Découpage (US-070)** : lot 1 = **journal des modifications** (fait) ; lot 2 = **édition de l'effectif** par le président, l'entraîneur et l'organisateur, côté serveur, avec version par ligne et conflit refusé (fait) ; lot 3 = **calendrier : matchs à venir de l'équipe** (fait) ; lot 4 = hors ligne et reprise à la reconnexion. Le journal vient d'abord pour que les lots suivants y écrivent leurs modifications.
+ 
+ **Note (US-070, lot 1)** : table `team_journal` (migration `TeamJournal`, à appliquer avant le déploiement ; propriétaire, cible Team ou Match, auteur, nom de l'auteur, personne concernée, valeur, date). Lignes écrites par `InvitationService` : copie publiée ou mise à jour, partage arrêté, membre entré ou retiré, rôle changé, lien créé ou révoqué (un lien créé par un membre porte son nom, une deuxième révocation n'écrit rien). Le propriétaire lit le journal (`GET /invitations/journal?target=&targetId=`), un membre aussi (`GET /invitations/joined/{adhésion}/journal`) mais **sans les lignes de liens**, qui ne regardent que le propriétaire ; un non-membre reçoit « introuvable ». Taille bornée à l'écriture : 200 lignes et 90 jours par équipe ou match. **Le journal est un confort** : s'il ne s'écrit pas, l'action racontée a réussi quand même. L'appli : carte « Journal des modifications » sous le panneau d'invitation (équipe du propriétaire) et sur la page de l'équipe rejointe ; l'auteur s'affiche « Toi » pour soi, son nom pour un membre, « L'organisateur » pour le propriétaire. **Limites** : pas de journal pour les matchs côté membre (page du match invité), pas de copie hors ligne (il se lit avec le réseau) ; les modifications de l'effectif elles-mêmes arrivent au lot 2 ; la date d'une ligne est celle du serveur.
+ 
+ **Note (US-070, lot 2)** : décisions de l'utilisateur : un conflit **refuse** la modification (409 `conflict`, rien n'est écrit, l'appli relit l'effectif et montre la ligne de l'autre avec « Modifié par ») ; les droits sont **président (le propriétaire), entraîneur et organisateur** (`RosterRules.CanEdit`, rôle gardé par le serveur, US-069) ; le joueur lit seulement. Tables `team_roster` (une ligne par joueur : identifiant, nom, poste, rôle d'affichage, **version**, auteur de la dernière modification) et `team_roster_state` (migration `TeamRoster`, à appliquer avant le déploiement). **La première lecture d'un éditeur** reprend l'effectif de la copie publiée et le fait gérer par le serveur (sous verrou : une seule création). Dès lors, les membres voient cet effectif (`SharedTeam.RosterManaged`) et **republier l'équipe ne le remplace plus** ; le propriétaire peut « reprendre l'effectif de l'appareil » (`DELETE /invitations/team/{équipe}/roster`), après quoi republier le remplace de nouveau. La version se vérifie dans la requête SQL même (`WHERE version = @attendue`) : deux écritures simultanées ne passent pas toutes les deux. Points d'entrée, pour le propriétaire (`/invitations/team/{équipe}/roster`) et pour un membre (`/invitations/joined/{adhésion}/roster`) : `GET` (lire), `POST` (ajouter), `PUT /{joueur}` (modifier : nom, poste, version lue), `DELETE /{joueur}?expectedVersion=` (retirer). Le journal reçoit ajout, modification, retrait et reprise. L'appli : carte « Effectif partagé » (`RosterEditor`) sur la page de l'équipe rejointe pour un éditeur, et sous le panneau d'invitation pour le propriétaire. **Limites** : l'effectif modifié sur le serveur **ne redescend pas** dans le répertoire de l'appareil du propriétaire (lot 4) ; le niveau, les notes et les liens avec le répertoire n'existent pas côté serveur, donc un joueur ajouté n'est qu'un nom et un poste ; pas de fusion champ par champ (un champ changé par un autre refuse toute la ligne) ; la liste ne se met pas à jour en direct (relecture après chaque écriture ou sur demande) ; les matchs restent en lecture seule (lot 3) ; un joueur ajouté a le rôle d'affichage « joueur ».
+ 
++**Note (US-070, lot 3)** : mêmes décisions que le lot 2, reprises sans les rediscuter : conflit = refus (409 `conflict`) puis relecture, droits = président, entraîneur, organisateur. Tables `team_fixtures` et `team_fixtures_state` (migration `TeamFixtures`, à appliquer avant le déploiement) ; une ligne par match : début (avec son décalage), lieu, joueurs par équipe, **version**, auteur de la dernière modification. Première lecture d'un éditeur = reprise des matchs de la copie publiée, sous verrou ; ensuite, republier l'équipe ne les remplace plus, jusqu'à ce que le propriétaire les reprenne (`DELETE /invitations/team/{équipe}/fixtures`). Le calendrier et l'effectif se gèrent **indépendamment** (reprendre l'un ne touche pas l'autre). Points d'entrée sous `/invitations/team/{équipe}/fixtures` (propriétaire) et `/invitations/joined/{adhésion}/fixtures` (membre autorisé) : `GET`, `POST`, `PUT /{match}`, `DELETE /{match}?expectedVersion=`. Les membres voient les matchs **à venir** (`SharedTeam.FixturesManaged`), 30 au plus comme la copie publiée ; l'éditeur voit aussi les passés. Le journal garde ajout, modification, retrait et reprise, avec la date du match. L'appli : carte « Calendrier partagé » (`FixtureEditor`) avec date, heure (fuseau de l'appareil), lieu et format. **Limites** : ces matchs sont des entrées de calendrier, pas des matchs de l'appli (pas de composition, de résultat ni d'invités) ; ils ne redescendent pas dans l'appareil du propriétaire (lot 4) ; pas de fusion champ par champ ; pas de mise à jour en direct.
++
+ ### US-071 — Finitions des invitations
+ En tant qu'organisateur, je veux des liens d'invitation plus complets afin de mieux les gérer.
+ Priorité : C — Taille : S — Dépend de : US-026
+diff --git a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+index 9f0bdfd..f9a9629 100644
+--- a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
++++ b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+@@ -35,6 +35,29 @@ public static class InvitationEndpoints
+                 .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+         }
+ 
++        foreach (var prefix in new[] { "/invitations/team/{teamId:guid}/fixtures", "/invitations/joined/{invitationId:guid}/fixtures" })
++        {
++            endpoints.MapGet(prefix, GetFixturesAsync)
++                .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
++            endpoints.MapPost(prefix, (FixtureEditRequest request, HttpContext http) => RosterAsync(http, async (service, scope) =>
++                Results.Ok(await service.AddFixtureAsync(scope, request, http.RequestAborted))))
++                .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
++            endpoints.MapPut(prefix + "/{fixtureId:guid}", (Guid fixtureId, FixtureEditRequest request, HttpContext http) =>
++                RosterAsync(http, async (service, scope) =>
++                    Results.Ok(await service.UpdateFixtureAsync(scope, fixtureId, request, http.RequestAborted))))
++                .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
++            endpoints.MapDelete(prefix + "/{fixtureId:guid}", (Guid fixtureId, int expectedVersion, HttpContext http) =>
++                RosterAsync(http, async (service, scope) =>
++                {
++                    await service.RemoveFixtureAsync(scope, fixtureId, expectedVersion, http.RequestAborted);
++                    return Results.NoContent();
++                }))
++                .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
++        }
++
++        endpoints.MapDelete("/invitations/team/{teamId:guid}/fixtures", ReleaseFixturesAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(RateLimitPolicy);
+         endpoints.MapDelete("/invitations/team/{teamId:guid}/roster", ReleaseRosterAsync)
+             .RequireAuthorization()
+             .RequireRateLimiting(RateLimitPolicy);
+@@ -120,6 +143,15 @@ public static class InvitationEndpoints
+     private static Task<IResult> GetRosterAsync(HttpContext http, CancellationToken cancellationToken) =>
+         RosterAsync(http, async (service, scope) => Results.Ok(await service.GetRosterAsync(scope, cancellationToken)));
+ 
++    private static Task<IResult> GetFixturesAsync(HttpContext http, CancellationToken cancellationToken) =>
++        RosterAsync(http, async (service, scope) => Results.Ok(await service.GetFixturesAsync(scope, cancellationToken)));
++
++    private static async Task<IResult> ReleaseFixturesAsync(Guid teamId, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++            await service.ReleaseFixturesAsync(userId, teamId, cancellationToken)
++                ? Results.NoContent()
++                : Problem(404, "not_found", "Le calendrier n'est pas géré sur le serveur."));
++
+     private static async Task<IResult> ReleaseRosterAsync(Guid teamId, HttpContext http, CancellationToken cancellationToken) =>
+         await RunAsync(http, async (service, userId) =>
+             await service.ReleaseRosterAsync(userId, teamId, cancellationToken)
+diff --git a/src/AlFariq.Api/Invitations/InvitationService.cs b/src/AlFariq.Api/Invitations/InvitationService.cs
+index 63e5a68..ebeeecc 100644
+--- a/src/AlFariq.Api/Invitations/InvitationService.cs
++++ b/src/AlFariq.Api/Invitations/InvitationService.cs
+@@ -250,7 +250,23 @@ public sealed class InvitationService
+             };
+         }
+ 
+-        return new SharedTeam(invitationId, team, view.Snapshot.PublishedAt, myRole, roster is not null);
++
++        // US-070, lot 3 : de même pour le calendrier, où l'on ne montre que les matchs à venir.
++        var fixtures = await _store.ListFixturesAsync(view.Invitation.OwnerId, view.Invitation.TargetId, cancellationToken);
++        if (fixtures is not null)
++        {
++            var now = _clock.GetUtcNow();
++            team = team with
++            {
++                Matches = fixtures
++                    .Where(row => row.StartsAt >= now)
++                    .Select(row => new SharedMatch(row.StartsAt, row.Location, row.PlayersPerSide))
++                    .ToList(),
++            };
++        }
++
++        return new SharedTeam(
++            invitationId, team, view.Snapshot.PublishedAt, myRole, roster is not null, fixtures is not null);
+     }
+ 
+     /// <summary>Publie la copie d'un match pour ses invités (US-068), ou la remplace.</summary>
+@@ -722,9 +738,11 @@ public sealed class InvitationService
+         return released;
+     }
+ 
+-    private static void ThrowIfRefused(RosterWrite write)
++    private static void ThrowIfRefused(RosterWrite write) => ThrowIfRefused(write.Outcome);
++
++    private static void ThrowIfRefused(RosterWriteOutcome outcome)
+     {
+-        switch (write.Outcome)
++        switch (outcome)
+         {
+             case RosterWriteOutcome.Conflict:
+                 throw new InvitationRequestException(
+@@ -736,10 +754,29 @@ public sealed class InvitationService
+ 
+     private async Task<(string Sport, IReadOnlyList<RosterRow> Rows)> EnsureRosterAsync(
+         RosterScope scope, CancellationToken cancellationToken)
++    {
++        var team = await EditableTeamAsync(scope, cancellationToken);
++        var existing = await _store.ListRosterAsync(scope.OwnerId, scope.TeamId, cancellationToken);
++        if (existing is not null)
++        {
++            return (team.SportCode, existing);
++        }
++
++        var now = _clock.GetUtcNow();
++        var seeded = team.Members
++            .Select(member => new RosterRow(
++                Guid.CreateVersion7(), scope.OwnerId, scope.TeamId, member.Name, member.Role, member.PositionCode,
++                1, scope.OwnerId, null, now))
++            .ToList();
++        return (team.SportCode, await _store.SeedRosterAsync(scope.OwnerId, scope.TeamId, seeded, cancellationToken));
++    }
++
++    /// <summary>La copie publiée de l'équipe, pour quelqu'un qui a le droit de la modifier.</summary>
++    private async Task<TeamSnapshot> EditableTeamAsync(RosterScope scope, CancellationToken cancellationToken)
+     {
+         if (!RosterRules.CanEdit(scope.Role))
+         {
+-            throw new InvitationRequestException(403, "forbidden", "Ton rôle dans l'équipe ne permet pas de modifier l'effectif.");
++            throw new InvitationRequestException(403, "forbidden", "Ton rôle dans l'équipe ne permet pas de modifier l'équipe partagée.");
+         }
+ 
+         var snapshot = await _store.GetSnapshotAsync(scope.OwnerId, InvitationTarget.Team, scope.TeamId, cancellationToken);
+@@ -761,21 +798,109 @@ public sealed class InvitationService
+             throw new InvitationRequestException(404, "not_published", "L'organisateur n'a pas encore publié l'équipe.");
+         }
+ 
+-        var existing = await _store.ListRosterAsync(scope.OwnerId, scope.TeamId, cancellationToken);
++        return team;
++    }
++
++    private async Task<IReadOnlyList<FixtureRow>> EnsureFixturesAsync(RosterScope scope, CancellationToken cancellationToken)
++    {
++        var team = await EditableTeamAsync(scope, cancellationToken);
++        var existing = await _store.ListFixturesAsync(scope.OwnerId, scope.TeamId, cancellationToken);
+         if (existing is not null)
+         {
+-            return (team.SportCode, existing);
++            return existing;
+         }
+ 
+         var now = _clock.GetUtcNow();
+-        var seeded = team.Members
+-            .Select(member => new RosterRow(
+-                Guid.CreateVersion7(), scope.OwnerId, scope.TeamId, member.Name, member.Role, member.PositionCode,
++        var seeded = team.Matches
++            .Select(match => new FixtureRow(
++                Guid.CreateVersion7(), scope.OwnerId, scope.TeamId, match.StartsAt, match.Location, match.PlayersPerSide,
+                 1, scope.OwnerId, null, now))
+             .ToList();
+-        return (team.SportCode, await _store.SeedRosterAsync(scope.OwnerId, scope.TeamId, seeded, cancellationToken));
++        return await _store.SeedFixturesAsync(scope.OwnerId, scope.TeamId, seeded, cancellationToken);
+     }
+ 
++    /// <summary>
++    /// Le calendrier partagé. La première lecture d'un éditeur reprend les matchs de la copie publiée et les gère sur le
++    /// serveur ; republier l'équipe ne les remplace alors plus, jusqu'à ce que le propriétaire les reprenne.
++    /// </summary>
++    public async Task<FixtureView> GetFixturesAsync(RosterScope scope, CancellationToken cancellationToken) =>
++        new(true, (await EnsureFixturesAsync(scope, cancellationToken)).Select(row => row.ToFixture()).ToList());
++
++    /// <summary>Ajoute un match au calendrier partagé.</summary>
++    /// <exception cref="InvitationRequestException"><c>invalid</c>, <c>forbidden</c>, <c>not_published</c>.</exception>
++    public async Task<TeamFixture> AddFixtureAsync(
++        RosterScope scope, FixtureEditRequest request, CancellationToken cancellationToken)
++    {
++        var rows = await EnsureFixturesAsync(scope, cancellationToken);
++        if (FixtureRules.Validate(request) is { } problem)
++        {
++            throw new InvitationRequestException(400, "invalid", problem);
++        }
++
++        if (rows.Count >= SharedTeamRules.MaxMatches)
++        {
++            throw new InvitationRequestException(400, "invalid", "Trop de matchs.");
++        }
++
++        var row = new FixtureRow(
++            Guid.CreateVersion7(), scope.OwnerId, scope.TeamId, request.StartsAt, CleanLocation(request.Location),
++            request.PlayersPerSide, 1, scope.ActorId, scope.ActorName, _clock.GetUtcNow());
++        await _store.AddFixtureAsync(row, cancellationToken);
++        await RecordAsync(
++            scope.OwnerId, InvitationTarget.Team, scope.TeamId, JournalKind.FixtureAdded,
++            scope.ActorId, scope.ActorName, null, row.StartsAt.ToString("O"), cancellationToken);
++        return row.ToFixture();
++    }
++
++    /// <summary>Modifie un match dont l'auteur a lu la version ; même règle de conflit que pour l'effectif.</summary>
++    /// <exception cref="InvitationRequestException"><c>conflict</c> (409), <c>not_found</c>, <c>invalid</c>, <c>forbidden</c>.</exception>
++    public async Task<TeamFixture> UpdateFixtureAsync(
++        RosterScope scope, Guid fixtureId, FixtureEditRequest request, CancellationToken cancellationToken)
++    {
++        await EnsureFixturesAsync(scope, cancellationToken);
++        if (FixtureRules.Validate(request) is { } problem)
++        {
++            throw new InvitationRequestException(400, "invalid", problem);
++        }
++
++        var write = await _store.UpdateFixtureAsync(
++            scope.OwnerId, scope.TeamId, fixtureId, request.ExpectedVersion, request.StartsAt, CleanLocation(request.Location),
++            request.PlayersPerSide, scope.ActorName, scope.ActorId, _clock.GetUtcNow(), cancellationToken);
++        ThrowIfRefused(write.Outcome);
++        await RecordAsync(
++            scope.OwnerId, InvitationTarget.Team, scope.TeamId, JournalKind.FixtureChanged,
++            scope.ActorId, scope.ActorName, null, write.Row!.StartsAt.ToString("O"), cancellationToken);
++        return write.Row.ToFixture();
++    }
++
++    /// <summary>Retire un match dont l'auteur a lu la version.</summary>
++    public async Task RemoveFixtureAsync(
++        RosterScope scope, Guid fixtureId, int expectedVersion, CancellationToken cancellationToken)
++    {
++        var rows = await EnsureFixturesAsync(scope, cancellationToken);
++        var startsAt = rows.FirstOrDefault(row => row.Id == fixtureId)?.StartsAt;
++        ThrowIfRefused((await _store.DeleteFixtureAsync(
++            scope.OwnerId, scope.TeamId, fixtureId, expectedVersion, cancellationToken)).Outcome);
++        await RecordAsync(
++            scope.OwnerId, InvitationTarget.Team, scope.TeamId, JournalKind.FixtureRemoved,
++            scope.ActorId, scope.ActorName, null, startsAt?.ToString("O"), cancellationToken);
++    }
++
++    /// <summary>Le propriétaire reprend le calendrier de son appareil. Faux s'il n'était pas géré ici.</summary>
++    public async Task<bool> ReleaseFixturesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken)
++    {
++        var released = await _store.ReleaseFixturesAsync(ownerId, teamId, cancellationToken);
++        if (released)
++        {
++            await RecordAsync(
++                ownerId, InvitationTarget.Team, teamId, JournalKind.FixturesReleased, ownerId, null, null, null, cancellationToken);
++        }
++
++        return released;
++    }
++
++    private static string? CleanLocation(string? location) => string.IsNullOrWhiteSpace(location) ? null : location.Trim();
++
+     /// <summary>Le journal d'une équipe ou d'un match, pour son propriétaire (US-070).</summary>
+     public async Task<JournalList> JournalAsync(
+         Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
+diff --git a/src/AlFariq.Application/Invitations/IInvitationService.cs b/src/AlFariq.Application/Invitations/IInvitationService.cs
+index bb152d1..8426125 100644
+--- a/src/AlFariq.Application/Invitations/IInvitationService.cs
++++ b/src/AlFariq.Application/Invitations/IInvitationService.cs
+@@ -60,6 +60,9 @@ public readonly record struct RosterTarget(Guid Id, bool IsOwner)
+ 
+     /// <summary>Le chemin de l'API, sans barre finale.</summary>
+     public string Path => IsOwner ? $"invitations/team/{Id}/roster" : $"invitations/joined/{Id}/roster";
++
++    /// <summary>Le chemin du calendrier partagé, sans barre finale.</summary>
++    public string FixturesPath => IsOwner ? $"invitations/team/{Id}/fixtures" : $"invitations/joined/{Id}/fixtures";
+ }
+ 
+ /// <summary>Le résultat d'un appel : la valeur, ou le problème.</summary>
+@@ -111,6 +114,22 @@ public interface IInvitationService
+     /// <summary>Je reprends l'effectif de mon appareil : republier le remplace de nouveau (propriétaire).</summary>
+     Task<InvitationResult<bool>> ReleaseRosterAsync(Guid teamId, CancellationToken cancellationToken = default);
+ 
++    /// <summary>Le calendrier partagé ; la première lecture d'un éditeur le fait gérer par le serveur (US-070, lot 3).</summary>
++    Task<InvitationResult<FixtureView>> GetFixturesAsync(RosterTarget target, CancellationToken cancellationToken = default);
++
++    Task<InvitationResult<TeamFixture>> AddFixtureAsync(
++        RosterTarget target, FixtureEditRequest request, CancellationToken cancellationToken = default);
++
++    /// <summary>Modifie un match dont j'ai lu la version ; <see cref="InvitationProblem.Conflict"/> si elle a changé.</summary>
++    Task<InvitationResult<TeamFixture>> UpdateFixtureAsync(
++        RosterTarget target, Guid fixtureId, FixtureEditRequest request, CancellationToken cancellationToken = default);
++
++    Task<InvitationResult<bool>> RemoveFixtureAsync(
++        RosterTarget target, Guid fixtureId, int expectedVersion, CancellationToken cancellationToken = default);
++
++    /// <summary>Je reprends le calendrier de mon appareil (propriétaire).</summary>
++    Task<InvitationResult<bool>> ReleaseFixturesAsync(Guid teamId, CancellationToken cancellationToken = default);
++
+     Task<InvitationResult<InvitationList>> ListAsync(
+         InvitationTarget target, Guid targetId, CancellationToken cancellationToken = default);
+ 
+diff --git a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+index cc42a37..8b6bf7c 100644
+--- a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
++++ b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+@@ -65,6 +65,33 @@ public sealed class InvitationClient : IInvitationService
+         return result.Succeeded ? InvitationResult<bool>.Success(true) : InvitationResult<bool>.Failure(result.Problem!.Value);
+     }
+ 
++    public Task<InvitationResult<FixtureView>> GetFixturesAsync(
++        RosterTarget target, CancellationToken cancellationToken = default) =>
++        SendAsync<FixtureView>(HttpMethod.Get, target.FixturesPath, null, signedIn: true, cancellationToken);
++
++    public Task<InvitationResult<TeamFixture>> AddFixtureAsync(
++        RosterTarget target, FixtureEditRequest request, CancellationToken cancellationToken = default) =>
++        SendAsync<TeamFixture>(HttpMethod.Post, target.FixturesPath, request, signedIn: true, cancellationToken);
++
++    public Task<InvitationResult<TeamFixture>> UpdateFixtureAsync(
++        RosterTarget target, Guid fixtureId, FixtureEditRequest request, CancellationToken cancellationToken = default) =>
++        SendAsync<TeamFixture>(HttpMethod.Put, $"{target.FixturesPath}/{fixtureId}", request, signedIn: true, cancellationToken);
++
++    public async Task<InvitationResult<bool>> RemoveFixtureAsync(
++        RosterTarget target, Guid fixtureId, int expectedVersion, CancellationToken cancellationToken = default)
++    {
++        var result = await SendAsync<object>(
++            HttpMethod.Delete, $"{target.FixturesPath}/{fixtureId}?expectedVersion={expectedVersion}", null, signedIn: true, cancellationToken);
++        return result.Succeeded ? InvitationResult<bool>.Success(true) : InvitationResult<bool>.Failure(result.Problem!.Value);
++    }
++
++    public async Task<InvitationResult<bool>> ReleaseFixturesAsync(Guid teamId, CancellationToken cancellationToken = default)
++    {
++        var result = await SendAsync<object>(
++            HttpMethod.Delete, RosterTarget.OfTeam(teamId).FixturesPath, null, signedIn: true, cancellationToken);
++        return result.Succeeded ? InvitationResult<bool>.Success(true) : InvitationResult<bool>.Failure(result.Problem!.Value);
++    }
++
+     public Task<InvitationResult<JournalList>> GetJournalAsync(
+         InvitationTarget target, Guid targetId, CancellationToken cancellationToken = default) =>
+         SendAsync<JournalList>(
+diff --git a/src/AlFariq.Domain/Invitations/FixtureContracts.cs b/src/AlFariq.Domain/Invitations/FixtureContracts.cs
+new file mode 100644
+index 0000000..575e6a0
+--- /dev/null
++++ b/src/AlFariq.Domain/Invitations/FixtureContracts.cs
+@@ -0,0 +1,40 @@
++namespace AlFariq.Domain;
++
++/// <summary>
++/// Un match du calendrier partagé d'une équipe (US-070, lot 3). Comme un joueur de l'effectif partagé, il a un
++/// identifiant et une version pour refuser une modification faite sur une ligne que quelqu'un d'autre a changée.
++/// </summary>
++public sealed record TeamFixture(
++    Guid Id,
++    DateTimeOffset StartsAt,
++    string? Location,
++    int PlayersPerSide,
++    int Version,
++    string? UpdatedByName,
++    DateTimeOffset UpdatedAt);
++
++/// <summary>Le calendrier partagé d'une équipe, tel que le voit quelqu'un qui peut le modifier.</summary>
++/// <param name="Managed">Vrai quand le calendrier est géré ici : republier l'équipe ne le remplace plus.</param>
++public sealed record FixtureView(bool Managed, IReadOnlyList<TeamFixture> Fixtures);
++
++/// <summary>Ajouter un match, ou modifier celui dont on a lu la version.</summary>
++/// <param name="ExpectedVersion">La version lue ; ignorée à l'ajout.</param>
++public sealed record FixtureEditRequest(
++    DateTimeOffset StartsAt, string? Location, int PlayersPerSide, int ExpectedVersion = 0);
++
++/// <summary>Les règles du calendrier partagé.</summary>
++public static class FixtureRules
++{
++    /// <summary>Pourquoi la demande est refusée ; null si elle est valable.</summary>
++    public static string? Validate(FixtureEditRequest? request)
++    {
++        if (request is null
++            || request.PlayersPerSide is < Match.MinPlayersPerSide or > Match.MaxPlayersPerSide
++            || request.Location is { } location && location.Trim().Length > Match.MaxLocationLength)
++        {
++            return "Match invalide.";
++        }
++
++        return null;
++    }
++}
+diff --git a/src/AlFariq.Domain/Invitations/JournalContracts.cs b/src/AlFariq.Domain/Invitations/JournalContracts.cs
+index 77a0c2d..1e3ee89 100644
+--- a/src/AlFariq.Domain/Invitations/JournalContracts.cs
++++ b/src/AlFariq.Domain/Invitations/JournalContracts.cs
+@@ -38,6 +38,18 @@ public enum JournalKind
+ 
+     /// <summary>Le propriétaire a repris l'effectif de son appareil : republier le remplace de nouveau.</summary>
+     RosterReleased,
++
++    /// <summary>Un match a été ajouté au calendrier partagé (<see cref="JournalEntry.Value"/> : son début, au format ISO).</summary>
++    FixtureAdded,
++
++    /// <summary>Un match du calendrier partagé a été modifié.</summary>
++    FixtureChanged,
++
++    /// <summary>Un match a été retiré du calendrier partagé.</summary>
++    FixtureRemoved,
++
++    /// <summary>Le propriétaire a repris le calendrier de son appareil.</summary>
++    FixturesReleased,
+ }
+ 
+ /// <summary>Une ligne du journal.</summary>
+diff --git a/src/AlFariq.Domain/Invitations/SharedTeamContracts.cs b/src/AlFariq.Domain/Invitations/SharedTeamContracts.cs
+index 8a961ba..9270a9c 100644
+--- a/src/AlFariq.Domain/Invitations/SharedTeamContracts.cs
++++ b/src/AlFariq.Domain/Invitations/SharedTeamContracts.cs
+@@ -31,13 +31,15 @@ public sealed record SnapshotPublished(DateTimeOffset PublishedAt);
+ /// <param name="MyRole">
+ /// Mon rôle, tel que le serveur le garde (US-069) : jamais lu dans l'instantané, que l'organisateur écrit librement.
+ /// </param>
++/// <param name="FixturesManaged">Le calendrier est géré sur le serveur (US-070) : <see cref="Team"/> en porte les matchs à venir.</param>
+ /// <param name="RosterManaged">L'effectif est géré sur le serveur (US-070) : <see cref="Team"/> le porte déjà.</param>
+ public sealed record SharedTeam(
+     Guid InvitationId,
+     TeamSnapshot Team,
+     DateTimeOffset PublishedAt,
+     TeamRole MyRole = TeamRole.Player,
+-    bool RosterManaged = false);
++    bool RosterManaged = false,
++    bool FixturesManaged = false);
+ 
+ /// <summary>Les règles d'un instantané d'équipe (US-067).</summary>
+ public static class SharedTeamRules
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index 3b09d2b..fe56eb0 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.44.0",
++      "date": "2026-12-21",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Le président, l'entraîneur et l'organisateur peuvent aussi modifier ensemble le calendrier d'une équipe partagée : ajouter un match à venir, changer sa date, son heure, son lieu ou son format, le retirer. Comme pour l'effectif, si deux personnes modifient le même match, la deuxième modification est refusée et le calendrier est relu. Le journal garde chaque modification, et le propriétaire peut reprendre le calendrier de son appareil.",
++            "en": "The president, the coach and the organizer can now also edit the calendar of a shared team together: add an upcoming match, change its date, time, place or format, or remove it. As with the squad, if two people edit the same match, the second change is refused and the calendar is reloaded. The change log keeps every edit, and the owner can take the calendar back from their device.",
++            "ar": "يمكن الآن للرئيس والمدرّب والمنظّم أيضاً تعديل جدول الفريق المشترك معاً: إضافة مباراة قادمة أو تغيير تاريخها أو وقتها أو مكانها أو صيغتها أو إزالتها. وكما في التشكيلة، إذا عدّل شخصان المباراة نفسها يُرفض التعديل الثاني ويُعاد قراءة الجدول. ويحتفظ السجل بكل تعديل، ويمكن للمالك استعادة الجدول من جهازه."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.43.0",
+       "date": "2026-12-21",
+diff --git a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+index 9c1df34..de344b2 100644
+--- a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+@@ -166,6 +166,27 @@ public interface IInvitationStore
+     /// <summary>Le propriétaire reprend l'effectif de son appareil : le serveur ne le gère plus. Faux s'il ne l'était pas.</summary>
+     Task<bool> ReleaseRosterAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken);
+ 
++    /// <summary>Le calendrier partagé de l'équipe ; null tant qu'il n'est pas géré sur le serveur (US-070, lot 3).</summary>
++    Task<IReadOnlyList<FixtureRow>?> ListFixturesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken);
++
++    /// <summary>Prend les matchs de la copie publiée et les gère sur le serveur ; sans effet s'ils le sont déjà. Sous verrou.</summary>
++    Task<IReadOnlyList<FixtureRow>> SeedFixturesAsync(
++        Guid ownerId, Guid teamId, IReadOnlyList<FixtureRow> rows, CancellationToken cancellationToken);
++
++    Task AddFixtureAsync(FixtureRow row, CancellationToken cancellationToken);
++
++    /// <summary>Modifie la ligne si sa version est celle que l'auteur a lue.</summary>
++    Task<FixtureWrite> UpdateFixtureAsync(
++        Guid ownerId, Guid teamId, Guid id, int expectedVersion, DateTimeOffset startsAt, string? location,
++        int playersPerSide, string? actorName, Guid actorId, DateTimeOffset now, CancellationToken cancellationToken);
++
++    /// <summary>Retire la ligne si sa version est celle que l'auteur a lue.</summary>
++    Task<FixtureWrite> DeleteFixtureAsync(
++        Guid ownerId, Guid teamId, Guid id, int expectedVersion, CancellationToken cancellationToken);
++
++    /// <summary>Le propriétaire reprend le calendrier de son appareil. Faux s'il n'était pas géré ici.</summary>
++    Task<bool> ReleaseFixturesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken);
++
+     /// <summary>Un lien de cet organisateur, par identifiant ; null s'il n'existe pas ou n'est pas à lui (US-070).</summary>
+     Task<InvitationRecord?> GetAsync(Guid ownerId, Guid id, CancellationToken cancellationToken);
+ 
+@@ -235,3 +256,22 @@ public enum RosterWriteOutcome
+ 
+ /// <summary>Le résultat d'une écriture ; <see cref="Row"/> est la ligne après l'écriture, ou la ligne courante en cas de conflit.</summary>
+ public sealed record RosterWrite(RosterWriteOutcome Outcome, RosterRow? Row);
++
++/// <summary>Une ligne du calendrier partagé (US-070, lot 3).</summary>
++public sealed record FixtureRow(
++    Guid Id,
++    Guid OwnerId,
++    Guid TeamId,
++    DateTimeOffset StartsAt,
++    string? Location,
++    int PlayersPerSide,
++    int Version,
++    Guid UpdatedBy,
++    string? UpdatedByName,
++    DateTimeOffset UpdatedAt)
++{
++    public TeamFixture ToFixture() => new(Id, StartsAt, Location, PlayersPerSide, Version, UpdatedByName, UpdatedAt);
++}
++
++/// <summary>Le sort d'une écriture sur le calendrier.</summary>
++public sealed record FixtureWrite(RosterWriteOutcome Outcome, FixtureRow? Row);
+diff --git a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+index 52dfb00..8bfd45b 100644
+--- a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+@@ -340,6 +340,225 @@ public sealed class PostgresInvitationStore : IInvitationStore
+             return released > 0;
+         });
+ 
++    private const string FixtureColumns =
++        "id, owner_id, team_id, starts_at, location, players_per_side, version, updated_by, updated_by_name, updated_at";
++
++    private static FixtureRow ReadFixture(DbDataReader reader) => new(
++        reader.GetGuid(0),
++        reader.GetGuid(1),
++        reader.GetGuid(2),
++        reader.GetFieldValue<DateTimeOffset>(3),
++        reader.IsDBNull(4) ? null : reader.GetString(4),
++        reader.GetInt32(5),
++        reader.GetInt32(6),
++        reader.GetGuid(7),
++        reader.IsDBNull(8) ? null : reader.GetString(8),
++        reader.GetFieldValue<DateTimeOffset>(9));
++
++    private static async Task<List<FixtureRow>> ReadFixtureRowsAsync(
++        DbConnection connection, DbTransaction? transaction, Guid ownerId, Guid teamId, CancellationToken cancellationToken)
++    {
++        await using var command = PostgresSyncStore.Command(
++            connection,
++            transaction,
++            $"SELECT {FixtureColumns} FROM alfariq.team_fixtures WHERE owner_id = @owner AND team_id = @team ORDER BY starts_at, id",
++            ("owner", ownerId),
++            ("team", teamId));
++        var rows = new List<FixtureRow>();
++        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++        while (await reader.ReadAsync(cancellationToken))
++        {
++            rows.Add(ReadFixture(reader));
++        }
++
++        return rows;
++    }
++
++    public Task<IReadOnlyList<FixtureRow>?> ListFixturesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken) =>
++        WithConnectionAsync<IReadOnlyList<FixtureRow>?>(async connection =>
++        {
++            await using (var state = PostgresSyncStore.Command(
++                connection,
++                null,
++                "SELECT 1 FROM alfariq.team_fixtures_state WHERE owner_id = @owner AND team_id = @team",
++                ("owner", ownerId),
++                ("team", teamId)))
++            {
++                if (await state.ExecuteScalarAsync(cancellationToken) is null)
++                {
++                    return null;
++                }
++            }
++
++            return await ReadFixtureRowsAsync(connection, null, ownerId, teamId, cancellationToken);
++        });
++
++    public Task<IReadOnlyList<FixtureRow>> SeedFixturesAsync(
++        Guid ownerId, Guid teamId, IReadOnlyList<FixtureRow> rows, CancellationToken cancellationToken) =>
++        WithConnectionAsync<IReadOnlyList<FixtureRow>>(async connection =>
++        {
++            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
++            await using (var gate = PostgresSyncStore.Command(
++                connection,
++                transaction,
++                "SELECT pg_advisory_xact_lock(hashtextextended(@key, 0))",
++                ("key", $"fixtures:{ownerId}:{teamId}")))
++            {
++                await gate.ExecuteNonQueryAsync(cancellationToken);
++            }
++
++            int started;
++            await using (var state = PostgresSyncStore.Command(
++                connection,
++                transaction,
++                "INSERT INTO alfariq.team_fixtures_state (owner_id, team_id, started_at) VALUES (@owner, @team, @now) " +
++                "ON CONFLICT DO NOTHING",
++                ("owner", ownerId),
++                ("team", teamId),
++                ("now", rows.Count > 0 ? rows[0].UpdatedAt : DateTimeOffset.UtcNow)))
++            {
++                started = await state.ExecuteNonQueryAsync(cancellationToken);
++            }
++
++            if (started > 0)
++            {
++                foreach (var row in rows)
++                {
++                    await InsertFixtureAsync(connection, transaction, row, cancellationToken);
++                }
++            }
++
++            var current = await ReadFixtureRowsAsync(connection, transaction, ownerId, teamId, cancellationToken);
++            await transaction.CommitAsync(cancellationToken);
++            return current;
++        });
++
++    private static async Task InsertFixtureAsync(
++        DbConnection connection, DbTransaction? transaction, FixtureRow row, CancellationToken cancellationToken)
++    {
++        await using var insert = PostgresSyncStore.Command(
++            connection,
++            transaction,
++            $"INSERT INTO alfariq.team_fixtures ({FixtureColumns}) VALUES (@id, @owner, @team, @starts, @location, @players, @version, @by, @byName, @at)",
++            ("id", row.Id),
++            ("owner", row.OwnerId),
++            ("team", row.TeamId),
++            ("starts", row.StartsAt),
++            ("location", row.Location),
++            ("players", row.PlayersPerSide),
++            ("version", row.Version),
++            ("by", row.UpdatedBy),
++            ("byName", row.UpdatedByName),
++            ("at", row.UpdatedAt));
++        await insert.ExecuteNonQueryAsync(cancellationToken);
++    }
++
++    public Task AddFixtureAsync(FixtureRow row, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await InsertFixtureAsync(connection, null, row, cancellationToken);
++            return 0;
++        });
++
++    public Task<FixtureWrite> UpdateFixtureAsync(
++        Guid ownerId, Guid teamId, Guid id, int expectedVersion, DateTimeOffset startsAt, string? location,
++        int playersPerSide, string? actorName, Guid actorId, DateTimeOffset now, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using (var update = PostgresSyncStore.Command(
++                connection,
++                null,
++                "UPDATE alfariq.team_fixtures SET starts_at = @starts, location = @location, players_per_side = @players, " +
++                "version = version + 1, updated_by = @by, updated_by_name = @byName, updated_at = @now " +
++                $"WHERE id = @id AND owner_id = @owner AND team_id = @team AND version = @expected RETURNING {FixtureColumns}",
++                ("starts", startsAt),
++                ("location", location),
++                ("players", playersPerSide),
++                ("by", actorId),
++                ("byName", actorName),
++                ("now", now),
++                ("id", id),
++                ("owner", ownerId),
++                ("team", teamId),
++                ("expected", expectedVersion)))
++            await using (var reader = await update.ExecuteReaderAsync(cancellationToken))
++            {
++                if (await reader.ReadAsync(cancellationToken))
++                {
++                    return new FixtureWrite(RosterWriteOutcome.Done, ReadFixture(reader));
++                }
++            }
++
++            return await CurrentFixtureAsync(connection, ownerId, teamId, id, cancellationToken);
++        });
++
++    public Task<FixtureWrite> DeleteFixtureAsync(
++        Guid ownerId, Guid teamId, Guid id, int expectedVersion, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using (var delete = PostgresSyncStore.Command(
++                connection,
++                null,
++                "DELETE FROM alfariq.team_fixtures WHERE id = @id AND owner_id = @owner AND team_id = @team AND version = @expected",
++                ("id", id),
++                ("owner", ownerId),
++                ("team", teamId),
++                ("expected", expectedVersion)))
++            {
++                if (await delete.ExecuteNonQueryAsync(cancellationToken) > 0)
++                {
++                    return new FixtureWrite(RosterWriteOutcome.Done, null);
++                }
++            }
++
++            return await CurrentFixtureAsync(connection, ownerId, teamId, id, cancellationToken);
++        });
++
++    private static async Task<FixtureWrite> CurrentFixtureAsync(
++        DbConnection connection, Guid ownerId, Guid teamId, Guid id, CancellationToken cancellationToken)
++    {
++        await using var command = PostgresSyncStore.Command(
++            connection,
++            null,
++            $"SELECT {FixtureColumns} FROM alfariq.team_fixtures WHERE id = @id AND owner_id = @owner AND team_id = @team",
++            ("id", id),
++            ("owner", ownerId),
++            ("team", teamId));
++        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++        return await reader.ReadAsync(cancellationToken)
++            ? new FixtureWrite(RosterWriteOutcome.Conflict, ReadFixture(reader))
++            : new FixtureWrite(RosterWriteOutcome.NotFound, null);
++    }
++
++    public Task<bool> ReleaseFixturesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
++            await using (var rows = PostgresSyncStore.Command(
++                connection,
++                transaction,
++                "DELETE FROM alfariq.team_fixtures WHERE owner_id = @owner AND team_id = @team",
++                ("owner", ownerId),
++                ("team", teamId)))
++            {
++                await rows.ExecuteNonQueryAsync(cancellationToken);
++            }
++
++            int released;
++            await using (var state = PostgresSyncStore.Command(
++                connection,
++                transaction,
++                "DELETE FROM alfariq.team_fixtures_state WHERE owner_id = @owner AND team_id = @team",
++                ("owner", ownerId),
++                ("team", teamId)))
++            {
++                released = await state.ExecuteNonQueryAsync(cancellationToken);
++            }
++
++            await transaction.CommitAsync(cancellationToken);
++            return released > 0;
++        });
++
+     public Task<InvitationRecord?> GetAsync(Guid ownerId, Guid id, CancellationToken cancellationToken) =>
+         WithConnectionAsync(async connection =>
+         {
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261227000000_TeamFixtures.Designer.cs b/src/AlFariq.Infrastructure/Migrations/20261227000000_TeamFixtures.Designer.cs
+new file mode 100644
+index 0000000..7c3eff7
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261227000000_TeamFixtures.Designer.cs
+@@ -0,0 +1,28 @@
++// <auto-generated />
++using AlFariq.Infrastructure;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Infrastructure;
++using Microsoft.EntityFrameworkCore.Migrations;
++using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++[DbContext(typeof(AlFariqDbContext))]
++[Migration("20261227000000_TeamFixtures")]
++partial class TeamFixtures
++{
++    /// <inheritdoc />
++    protected override void BuildTargetModel(ModelBuilder modelBuilder)
++    {
++#pragma warning disable 612, 618
++        modelBuilder
++            .HasDefaultSchema("alfariq")
++            .HasAnnotation("ProductVersion", "10.0.0")
++            .HasAnnotation("Relational:MaxIdentifierLength", 63);
++
++        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
++#pragma warning restore 612, 618
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261227000000_TeamFixtures.cs b/src/AlFariq.Infrastructure/Migrations/20261227000000_TeamFixtures.cs
+new file mode 100644
+index 0000000..ef25433
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261227000000_TeamFixtures.cs
+@@ -0,0 +1,62 @@
++using Microsoft.EntityFrameworkCore.Migrations;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++/// <summary>
++/// Le calendrier partagé d'une équipe, géré sur le serveur (US-070, lot 3) : une ligne par match avec une version, pour
++/// refuser une modification faite sur une ligne que quelqu'un d'autre a changée. <c>team_fixtures_state</c> dit si le
++/// calendrier est géré ici. Écrit par l'API seule ; RLS sans politique.
++/// </summary>
++public partial class TeamFixtures : Migration
++{
++    protected override void Up(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.Sql("""
++            CREATE TABLE alfariq.team_fixtures (
++                id uuid NOT NULL PRIMARY KEY,
++                owner_id uuid NOT NULL,
++                team_id uuid NOT NULL,
++                starts_at timestamptz NOT NULL,
++                location text NULL,
++                players_per_side integer NOT NULL,
++                version integer NOT NULL,
++                updated_by uuid NOT NULL,
++                updated_by_name text NULL,
++                updated_at timestamptz NOT NULL
++            )
++            """);
++        migrationBuilder.Sql("CREATE INDEX ix_team_fixtures_team ON alfariq.team_fixtures (owner_id, team_id, starts_at)");
++        migrationBuilder.Sql("""
++            CREATE TABLE alfariq.team_fixtures_state (
++                owner_id uuid NOT NULL,
++                team_id uuid NOT NULL,
++                started_at timestamptz NOT NULL,
++                CONSTRAINT pk_team_fixtures_state PRIMARY KEY (owner_id, team_id)
++            )
++            """);
++        foreach (var table in new[] { "team_fixtures", "team_fixtures_state" })
++        {
++            migrationBuilder.Sql($"ALTER TABLE alfariq.{table} ENABLE ROW LEVEL SECURITY");
++            migrationBuilder.Sql($$"""
++                DO $$
++                BEGIN
++                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
++                        REVOKE ALL ON alfariq.{{table}} FROM anon;
++                    END IF;
++                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
++                        REVOKE ALL ON alfariq.{{table}} FROM authenticated;
++                    END IF;
++                END
++                $$
++                """);
++        }
++    }
++
++    protected override void Down(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.Sql("DROP TABLE IF EXISTS alfariq.team_fixtures_state");
++        migrationBuilder.Sql("DROP TABLE IF EXISTS alfariq.team_fixtures");
++    }
++}
+diff --git a/src/AlFariq.UI/Components/ChangeJournal.razor b/src/AlFariq.UI/Components/ChangeJournal.razor
+index 9e21f74..1f9f711 100644
+--- a/src/AlFariq.UI/Components/ChangeJournal.razor
++++ b/src/AlFariq.UI/Components/ChangeJournal.razor
+@@ -102,9 +102,11 @@
+         var actor = me is not null && Guid.TryParse(me, out var mine) && mine == entry.ActorId
+             ? L["Journal_You"].Value
+             : !string.IsNullOrWhiteSpace(entry.ActorName) ? entry.ActorName : L["Journal_Organizer"].Value;
+-        var value = entry.Value is { Length: > 0 } text && Enum.TryParse<TeamRole>(text, out var role)
+-            ? L[TeamLabels.RoleKey(role)].Value
+-            : entry.Value ?? "";
++        var value = entry.Value is { Length: > 0 } text && DateTimeOffset.TryParse(text, null, System.Globalization.DateTimeStyles.RoundtripKind, out var start)
++            ? When(start)
++            : entry.Value is { Length: > 0 } label && Enum.TryParse<TeamRole>(label, out var role)
++                ? L[TeamLabels.RoleKey(role)].Value
++                : entry.Value ?? "";
+         return L[$"Journal_Kind_{entry.Kind}", actor, entry.SubjectName ?? "", value].Value;
+     }
+ 
+diff --git a/src/AlFariq.UI/Components/FixtureEditor.razor b/src/AlFariq.UI/Components/FixtureEditor.razor
+new file mode 100644
+index 0000000..5e3d74a
+--- /dev/null
++++ b/src/AlFariq.UI/Components/FixtureEditor.razor
+@@ -0,0 +1,248 @@
++@using AlFariq.Application.Invitations
++@inject IStringLocalizer<Strings> L
++@inject IInvitationService Invitations
++@inject TimeProvider Clock
++
++@* US-070 (lot 3) : le calendrier partagé, modifiable par le président, l'entraîneur et l'organisateur. Même règle que
++   l'effectif : chaque match porte une version, et une modification faite sur un match que quelqu'un d'autre a changé
++   est refusée puis relue. *@
++@if (Invitations.IsAvailable && Invitations.IsSignedIn)
++{
++    <div class="card">
++        <h2>@L["Fixture_Title"]</h2>
++        <p class="hint">@L["Fixture_Hint"]</p>
++        <div role="status">
++            @if (_error is not null)
++            {
++                <p class="field__error" role="alert">@L[_error]</p>
++            }
++            @if (_note is not null)
++            {
++                <p class="form-success">@L[_note]</p>
++            }
++        </div>
++
++        @if (_view is null)
++        {
++            <div class="actions">
++                <button type="button" class="button button--small" disabled="@_busy" @onclick="LoadAsync">@L["Fixture_Open"]</button>
++            </div>
++        }
++        else
++        {
++            @if (_view.Fixtures.Count == 0)
++            {
++                <p class="hint">@L["Fixture_Empty"]</p>
++            }
++
++            <ul class="player-list">
++                @foreach (var fixture in _view.Fixtures)
++                {
++                    var draft = _drafts[fixture.Id];
++                    <li @key="fixture.Id">
++                        <div class="field">
++                            <label for="fx-date-@_uid-@fixture.Id">@L["Fixture_Date"]</label>
++                            <input id="fx-date-@_uid-@fixture.Id" type="date" @bind="draft.Date" />
++                        </div>
++                        <div class="field">
++                            <label for="fx-time-@_uid-@fixture.Id">@L["Fixture_Time"]</label>
++                            <input id="fx-time-@_uid-@fixture.Id" type="time" @bind="draft.Time" />
++                        </div>
++                        <div class="field">
++                            <label for="fx-place-@_uid-@fixture.Id">@L["Fixture_Place"]</label>
++                            <input id="fx-place-@_uid-@fixture.Id" type="text" dir="auto" maxlength="@Match.MaxLocationLength" @bind="draft.Location" />
++                        </div>
++                        <div class="field">
++                            <label for="fx-size-@_uid-@fixture.Id">@L["Fixture_Format"]</label>
++                            <input id="fx-size-@_uid-@fixture.Id" type="number" inputmode="numeric" min="@Match.MinPlayersPerSide"
++                                   max="@Match.MaxPlayersPerSide" @bind="draft.PlayersPerSide" />
++                        </div>
++                        @if (!string.IsNullOrWhiteSpace(fixture.UpdatedByName))
++                        {
++                            <span class="hint">@L["Roster_UpdatedBy", fixture.UpdatedByName]</span>
++                        }
++                        <div class="actions">
++                            <button type="button" class="button button--small" disabled="@_busy"
++                                    @onclick="() => SaveAsync(fixture)">@L["Roster_Save"]</button>
++                            <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                                    @onclick="() => RemoveAsync(fixture)">@L["Roster_Remove"]</button>
++                        </div>
++                    </li>
++                }
++            </ul>
++
++            <form @onsubmit="AddAsync" @onsubmit:preventDefault>
++                <div class="field">
++                    <label for="fx-new-date-@_uid">@L["Fixture_Date"]</label>
++                    <input id="fx-new-date-@_uid" type="date" @bind="_new.Date" />
++                </div>
++                <div class="field">
++                    <label for="fx-new-time-@_uid">@L["Fixture_Time"]</label>
++                    <input id="fx-new-time-@_uid" type="time" @bind="_new.Time" />
++                </div>
++                <div class="field">
++                    <label for="fx-new-place-@_uid">@L["Fixture_Place"]</label>
++                    <input id="fx-new-place-@_uid" type="text" dir="auto" maxlength="@Match.MaxLocationLength" @bind="_new.Location" />
++                </div>
++                <div class="actions">
++                    <button type="submit" class="button button--small" disabled="@_busy">@L["Fixture_Add"]</button>
++                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                            @onclick="LoadAsync">@L["Journal_Refresh"]</button>
++                </div>
++            </form>
++        }
++
++        @if (Target.IsOwner)
++        {
++            <p class="hint">@L["Fixture_ReleaseHint"]</p>
++            <div class="actions">
++                <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                        @onclick="ReleaseAsync">@L["Fixture_Release"]</button>
++            </div>
++        }
++    </div>
++}
++
++@code {
++    private sealed class Draft
++    {
++        public DateOnly Date { get; set; }
++
++        public TimeOnly Time { get; set; }
++
++        public string? Location { get; set; }
++
++        public int PlayersPerSide { get; set; } = 5;
++    }
++
++    private readonly string _uid = Guid.NewGuid().ToString("N")[..6];
++    private readonly Dictionary<Guid, Draft> _drafts = [];
++    private Draft _new = new();
++    private FixtureView? _view;
++    private string? _error;
++    private string? _note;
++    private bool _busy;
++
++    [Parameter, EditorRequired]
++    public RosterTarget Target { get; set; }
++
++    private DateTimeOffset At(Draft draft) => MatchSchedule.At(draft.Date, draft.Time, Clock.LocalTimeZone);
++
++    private void Show(FixtureView view)
++    {
++        _view = view;
++        _drafts.Clear();
++        foreach (var fixture in view.Fixtures)
++        {
++            var local = MatchSchedule.ToLocal(fixture.StartsAt, Clock.LocalTimeZone);
++            _drafts[fixture.Id] = new Draft
++            {
++                Date = DateOnly.FromDateTime(local),
++                Time = TimeOnly.FromDateTime(local),
++                Location = fixture.Location,
++                PlayersPerSide = fixture.PlayersPerSide,
++            };
++        }
++
++        if (_new.Date == default)
++        {
++            var tomorrow = MatchSchedule.ToLocal(Clock.GetUtcNow().AddDays(1), Clock.LocalTimeZone);
++            _new = new Draft { Date = DateOnly.FromDateTime(tomorrow), Time = new TimeOnly(20, 0), PlayersPerSide = 5 };
++        }
++    }
++
++    private async Task LoadAsync()
++    {
++        _busy = true;
++        _error = null;
++        _note = null;
++        try
++        {
++            var result = await Invitations.GetFixturesAsync(Target);
++            if (result.Succeeded)
++            {
++                Show(result.Value!);
++            }
++            else
++            {
++                _error = InvitePanel.ProblemKey(result.Problem!.Value);
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    private Task AddAsync() => RunAsync(async () =>
++    {
++        var result = await Invitations.AddFixtureAsync(
++            Target, new FixtureEditRequest(At(_new), _new.Location, _new.PlayersPerSide));
++        return result.Succeeded ? null : result.Problem;
++    });
++
++    private Task SaveAsync(TeamFixture fixture) => RunAsync(async () =>
++    {
++        var draft = _drafts[fixture.Id];
++        var result = await Invitations.UpdateFixtureAsync(
++            Target, fixture.Id, new FixtureEditRequest(At(draft), draft.Location, draft.PlayersPerSide, fixture.Version));
++        return result.Succeeded ? null : result.Problem;
++    });
++
++    private Task RemoveAsync(TeamFixture fixture) => RunAsync(async () =>
++    {
++        var result = await Invitations.RemoveFixtureAsync(Target, fixture.Id, fixture.Version);
++        return result.Succeeded ? null : result.Problem;
++    });
++
++    private async Task ReleaseAsync()
++    {
++        _busy = true;
++        _error = null;
++        _note = null;
++        try
++        {
++            var result = await Invitations.ReleaseFixturesAsync(Target.Id);
++            if (result.Succeeded)
++            {
++                _view = null;
++                _note = "Fixture_Released";
++            }
++            else
++            {
++                _error = InvitePanel.ProblemKey(result.Problem!.Value);
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    // Après une écriture, on relit le calendrier : c'est ce qui rend un conflit visible.
++    private async Task RunAsync(Func<Task<InvitationProblem?>> write)
++    {
++        if (_busy)
++        {
++            return;
++        }
++
++        _busy = true;
++        _error = null;
++        _note = null;
++        try
++        {
++            var problem = await write();
++            _error = problem is { } failed ? InvitePanel.ProblemKey(failed) : null;
++            var fresh = await Invitations.GetFixturesAsync(Target);
++            if (fresh.Succeeded)
++            {
++                Show(fresh.Value!);
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++}
+diff --git a/src/AlFariq.UI/Pages/SharedTeamPage.razor b/src/AlFariq.UI/Pages/SharedTeamPage.razor
+index e9c1b74..f2ab4ec 100644
+--- a/src/AlFariq.UI/Pages/SharedTeamPage.razor
++++ b/src/AlFariq.UI/Pages/SharedTeamPage.razor
+@@ -108,6 +108,11 @@
+             <RosterEditor Target="RosterTarget.OfMembership(InvitationId)" />
+         }
+ 
++        @if (ServerTeamRules.CanEditRoster(shared.MyRole))
++        {
++            <FixtureEditor Target="RosterTarget.OfMembership(InvitationId)" />
++        }
++
+         <ChangeJournal InvitationId="InvitationId" />
+ 
+         <div class="card">
+diff --git a/src/AlFariq.UI/Pages/TeamDetails.razor b/src/AlFariq.UI/Pages/TeamDetails.razor
+index 1dc3809..662fbe1 100644
+--- a/src/AlFariq.UI/Pages/TeamDetails.razor
++++ b/src/AlFariq.UI/Pages/TeamDetails.razor
+@@ -211,6 +211,7 @@
+                          DefaultPlaces="@Math.Max(team.PlayersPerSide * 2, 10)"
+                          Snapshot="TeamSnapshotBuilder.Build(sheet, Clock.GetUtcNow())" />
+             <RosterEditor Target="RosterTarget.OfTeam(team.Id)" />
++            <FixtureEditor Target="RosterTarget.OfTeam(team.Id)" />
+             <ChangeJournal Target="InvitationTarget.Team" TargetId="team.Id" />
+         }
+ 
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index 1df341d..a33bf1e 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -931,6 +931,22 @@
+   <data name="Journal_Kind_RosterChanged" xml:space="preserve"><value>{0} عدّل {1} في التشكيلة.</value></data>
+   <data name="Journal_Kind_RosterRemoved" xml:space="preserve"><value>{0} أزال {1} من التشكيلة.</value></data>
+   <data name="Journal_Kind_RosterReleased" xml:space="preserve"><value>{0} استعاد التشكيلة من الجهاز.</value></data>
++  <data name="Fixture_Title" xml:space="preserve"><value>الجدول المشترك</value></data>
++  <data name="Fixture_Hint" xml:space="preserve"><value>يمكن للرئيس والمدرّب والمنظّم إضافة مباريات الفريق المشترك القادمة أو نقلها أو إزالتها. إذا عدّل شخصان المباراة نفسها يُرفض التعديل الثاني ويُعاد قراءة الجدول.</value></data>
++  <data name="Fixture_Open" xml:space="preserve"><value>تعديل الجدول المشترك</value></data>
++  <data name="Fixture_Empty" xml:space="preserve"><value>لا مباريات حتى الآن.</value></data>
++  <data name="Fixture_Date" xml:space="preserve"><value>التاريخ</value></data>
++  <data name="Fixture_Time" xml:space="preserve"><value>الوقت</value></data>
++  <data name="Fixture_Place" xml:space="preserve"><value>المكان</value></data>
++  <data name="Fixture_Format" xml:space="preserve"><value>لاعبون في كل فريق</value></data>
++  <data name="Fixture_Add" xml:space="preserve"><value>إضافة المباراة</value></data>
++  <data name="Fixture_Release" xml:space="preserve"><value>استعادة الجدول من هذا الجهاز</value></data>
++  <data name="Fixture_ReleaseHint" xml:space="preserve"><value>ما دام الجدول يُدار هنا فإن إعادة نشر الفريق لا تستبدله. استعادته تعيد التحكم إلى جهازك.</value></data>
++  <data name="Fixture_Released" xml:space="preserve"><value>أصبح الجدول من جديد جدول جهازك.</value></data>
++  <data name="Journal_Kind_FixtureAdded" xml:space="preserve"><value>{0} أضاف مباراة {2}.</value></data>
++  <data name="Journal_Kind_FixtureChanged" xml:space="preserve"><value>{0} عدّل مباراة {2}.</value></data>
++  <data name="Journal_Kind_FixtureRemoved" xml:space="preserve"><value>{0} أزال مباراة {2}.</value></data>
++  <data name="Journal_Kind_FixturesReleased" xml:space="preserve"><value>{0} استعاد الجدول من الجهاز.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index b2f16ff..b3d4e21 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -931,6 +931,22 @@
+   <data name="Journal_Kind_RosterChanged" xml:space="preserve"><value>{0} edited {1} in the squad.</value></data>
+   <data name="Journal_Kind_RosterRemoved" xml:space="preserve"><value>{0} removed {1} from the squad.</value></data>
+   <data name="Journal_Kind_RosterReleased" xml:space="preserve"><value>{0} took the squad back from the device.</value></data>
++  <data name="Fixture_Title" xml:space="preserve"><value>Shared calendar</value></data>
++  <data name="Fixture_Hint" xml:space="preserve"><value>The president, the coach and the organizer can add, move or remove the upcoming matches of the shared team. If two people edit the same match, the second change is refused and the calendar is reloaded.</value></data>
++  <data name="Fixture_Open" xml:space="preserve"><value>Edit the shared calendar</value></data>
++  <data name="Fixture_Empty" xml:space="preserve"><value>No match yet.</value></data>
++  <data name="Fixture_Date" xml:space="preserve"><value>Date</value></data>
++  <data name="Fixture_Time" xml:space="preserve"><value>Time</value></data>
++  <data name="Fixture_Place" xml:space="preserve"><value>Place</value></data>
++  <data name="Fixture_Format" xml:space="preserve"><value>Players per side</value></data>
++  <data name="Fixture_Add" xml:space="preserve"><value>Add the match</value></data>
++  <data name="Fixture_Release" xml:space="preserve"><value>Take the calendar back from this device</value></data>
++  <data name="Fixture_ReleaseHint" xml:space="preserve"><value>While the calendar is managed here, republishing the team does not replace it. Taking it back gives control to your device.</value></data>
++  <data name="Fixture_Released" xml:space="preserve"><value>The calendar is now your device's calendar again.</value></data>
++  <data name="Journal_Kind_FixtureAdded" xml:space="preserve"><value>{0} added the match on {2}.</value></data>
++  <data name="Journal_Kind_FixtureChanged" xml:space="preserve"><value>{0} edited the match on {2}.</value></data>
++  <data name="Journal_Kind_FixtureRemoved" xml:space="preserve"><value>{0} removed the match on {2}.</value></data>
++  <data name="Journal_Kind_FixturesReleased" xml:space="preserve"><value>{0} took the calendar back from the device.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index 99f4383..b87a2b1 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -951,6 +951,22 @@
+   <data name="Journal_Kind_RosterChanged" xml:space="preserve"><value>{0} a modifié {1} dans l'effectif.</value></data>
+   <data name="Journal_Kind_RosterRemoved" xml:space="preserve"><value>{0} a retiré {1} de l'effectif.</value></data>
+   <data name="Journal_Kind_RosterReleased" xml:space="preserve"><value>{0} a repris l'effectif de son appareil.</value></data>
++  <data name="Fixture_Title" xml:space="preserve"><value>Calendrier partagé</value></data>
++  <data name="Fixture_Hint" xml:space="preserve"><value>Le président, l'entraîneur et l'organisateur peuvent ajouter, déplacer ou retirer les matchs à venir de l'équipe partagée. Si deux personnes modifient le même match, la deuxième modification est refusée et le calendrier est relu.</value></data>
++  <data name="Fixture_Open" xml:space="preserve"><value>Modifier le calendrier partagé</value></data>
++  <data name="Fixture_Empty" xml:space="preserve"><value>Aucun match pour l'instant.</value></data>
++  <data name="Fixture_Date" xml:space="preserve"><value>Date</value></data>
++  <data name="Fixture_Time" xml:space="preserve"><value>Heure</value></data>
++  <data name="Fixture_Place" xml:space="preserve"><value>Lieu</value></data>
++  <data name="Fixture_Format" xml:space="preserve"><value>Joueurs par équipe</value></data>
++  <data name="Fixture_Add" xml:space="preserve"><value>Ajouter le match</value></data>
++  <data name="Fixture_Release" xml:space="preserve"><value>Reprendre le calendrier de l'appareil</value></data>
++  <data name="Fixture_ReleaseHint" xml:space="preserve"><value>Tant que le calendrier est géré ici, republier l'équipe ne le remplace pas. Le reprendre rend la main à ton appareil.</value></data>
++  <data name="Fixture_Released" xml:space="preserve"><value>Le calendrier est de nouveau celui de ton appareil.</value></data>
++  <data name="Journal_Kind_FixtureAdded" xml:space="preserve"><value>{0} a ajouté le match du {2}.</value></data>
++  <data name="Journal_Kind_FixtureChanged" xml:space="preserve"><value>{0} a modifié le match du {2}.</value></data>
++  <data name="Journal_Kind_FixtureRemoved" xml:space="preserve"><value>{0} a retiré le match du {2}.</value></data>
++  <data name="Journal_Kind_FixturesReleased" xml:space="preserve"><value>{0} a repris le calendrier de son appareil.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>
+diff --git a/tests/AlFariq.Api.Tests/FixtureServiceTests.cs b/tests/AlFariq.Api.Tests/FixtureServiceTests.cs
+new file mode 100644
+index 0000000..bbd3e27
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/FixtureServiceTests.cs
+@@ -0,0 +1,257 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>US-070 (lot 3) : le calendrier partagé, modifié à plusieurs, avec une version par match.</summary>
++public class FixtureServiceTests
++{
++    private const string LinkBase = "https://api.example.test";
++
++    private static readonly DateTimeOffset Start = new(2026, 12, 21, 10, 0, 0, TimeSpan.Zero);
++    private static readonly DateTimeOffset Friday = new(2026, 12, 25, 20, 0, 0, TimeSpan.FromHours(1));
++
++    private readonly InMemoryInvitationStore _store = new();
++    private readonly InvitationService _service;
++    private readonly Guid _owner = Guid.NewGuid();
++    private readonly Guid _teamId = Guid.NewGuid();
++    private DateTimeOffset _now = Start;
++
++    public FixtureServiceTests() => _service = new InvitationService(_store, new Clock(this));
++
++    private Task PublishAsync(params SharedMatch[] matches) => _service.PublishTeamAsync(
++        _owner, _teamId, new TeamSnapshot("Les Aigles", SportCatalog.FootballCode, "green", 5, [], matches), CancellationToken.None);
++
++    private async Task<(RosterScope Scope, Guid Invitation)> MemberAsync(string name, TeamRole role)
++    {
++        var created = await _service.CreateAsync(
++            _owner,
++            new CreateInvitationRequest(InvitationTarget.Team, _teamId, "Les Aigles", null, null, 20, 7),
++            LinkBase,
++            CancellationToken.None);
++        var token = created.Link[(created.Link.LastIndexOf('/') + 1)..];
++        var user = Guid.NewGuid();
++        var accepted = await _service.AcceptAsync(user, new AcceptInvitationRequest(token, name), CancellationToken.None);
++        if (role != TeamRole.Player)
++        {
++            await _service.SetMemberRoleAsync(_owner, _teamId, user, new SetRoleRequest(role), CancellationToken.None);
++        }
++
++        return (await _service.MemberRosterScopeAsync(user, accepted.Joined.InvitationId, CancellationToken.None), accepted.Joined.InvitationId);
++    }
++
++    private static async Task<string> CodeOfAsync(Func<Task> action) =>
++        (await action.Should().ThrowAsync<InvitationRequestException>()).Which.Code;
++
++    [Fact]
++    public async Task The_first_read_by_an_editor_takes_the_matches_of_the_published_copy()
++    {
++        // Arrange
++        await PublishAsync(new SharedMatch(Friday, "Stade Nord", 5));
++        var coach = await MemberAsync("Nadia", TeamRole.Coach);
++
++        // Act
++        var view = await _service.GetFixturesAsync(coach.Scope, CancellationToken.None);
++
++        // Assert
++        view.Managed.Should().BeTrue();
++        var fixture = view.Fixtures.Single();
++        fixture.Location.Should().Be("Stade Nord");
++        fixture.StartsAt.Should().Be(Friday);
++        fixture.Version.Should().Be(1);
++    }
++
++    [Fact]
++    public async Task A_player_cannot_edit_the_calendar()
++    {
++        // Arrange
++        await PublishAsync();
++        var player = await MemberAsync("Nadia", TeamRole.Player);
++
++        // Act
++        var code = await CodeOfAsync(() => _service.AddFixtureAsync(
++            player.Scope, new FixtureEditRequest(Friday, null, 5), CancellationToken.None));
++
++        // Assert
++        code.Should().Be("forbidden");
++    }
++
++    [Fact]
++    public async Task An_organizer_adds_a_match_and_the_journal_remembers_it()
++    {
++        // Arrange
++        await PublishAsync();
++        var organizer = await MemberAsync("Omar", TeamRole.Organizer);
++
++        // Act
++        var added = await _service.AddFixtureAsync(
++            organizer.Scope, new FixtureEditRequest(Friday, "  Stade Sud ", 7), CancellationToken.None);
++        var journal = await _service.JournalAsync(_owner, InvitationTarget.Team, _teamId, CancellationToken.None);
++
++        // Assert
++        added.Location.Should().Be("Stade Sud");
++        added.PlayersPerSide.Should().Be(7);
++        added.UpdatedByName.Should().Be("Omar");
++        journal.Entries.First().Kind.Should().Be(JournalKind.FixtureAdded);
++        journal.Entries.First().Value.Should().Be(Friday.ToString("O"));
++    }
++
++    [Fact]
++    public async Task Moving_a_match_with_the_version_that_was_read_raises_the_version()
++    {
++        // Arrange
++        await PublishAsync(new SharedMatch(Friday, "Stade Nord", 5));
++        var coach = await MemberAsync("Nadia", TeamRole.Coach);
++        var read = (await _service.GetFixturesAsync(coach.Scope, CancellationToken.None)).Fixtures.Single();
++
++        // Act
++        var moved = await _service.UpdateFixtureAsync(
++            coach.Scope, read.Id, new FixtureEditRequest(Friday.AddDays(1), null, 5, read.Version), CancellationToken.None);
++
++        // Assert
++        moved.Version.Should().Be(2);
++        moved.StartsAt.Should().Be(Friday.AddDays(1));
++        moved.Location.Should().BeNull();
++    }
++
++    [Fact]
++    public async Task The_second_editor_of_the_same_version_is_refused_and_nothing_is_overwritten()
++    {
++        // Arrange
++        await PublishAsync(new SharedMatch(Friday, "Stade Nord", 5));
++        var coach = await MemberAsync("Nadia", TeamRole.Coach);
++        var organizer = await MemberAsync("Omar", TeamRole.Organizer);
++        var read = (await _service.GetFixturesAsync(coach.Scope, CancellationToken.None)).Fixtures.Single();
++        await _service.UpdateFixtureAsync(
++            coach.Scope, read.Id, new FixtureEditRequest(Friday, "Stade Est", 5, read.Version), CancellationToken.None);
++
++        // Act
++        var code = await CodeOfAsync(() => _service.UpdateFixtureAsync(
++            organizer.Scope, read.Id, new FixtureEditRequest(Friday, "Stade Ouest", 5, read.Version), CancellationToken.None));
++        var current = (await _service.GetFixturesAsync(organizer.Scope, CancellationToken.None)).Fixtures.Single();
++
++        // Assert
++        code.Should().Be("conflict");
++        current.Location.Should().Be("Stade Est");
++        current.UpdatedByName.Should().Be("Nadia");
++    }
++
++    [Fact]
++    public async Task Removing_a_match_needs_the_current_version()
++    {
++        // Arrange
++        await PublishAsync(new SharedMatch(Friday, null, 5));
++        var coach = await MemberAsync("Nadia", TeamRole.Coach);
++        var read = (await _service.GetFixturesAsync(coach.Scope, CancellationToken.None)).Fixtures.Single();
++        await _service.UpdateFixtureAsync(
++            coach.Scope, read.Id, new FixtureEditRequest(Friday, "Stade", 5, read.Version), CancellationToken.None);
++
++        // Act
++        var stale = await CodeOfAsync(() => _service.RemoveFixtureAsync(coach.Scope, read.Id, read.Version, CancellationToken.None));
++        await _service.RemoveFixtureAsync(coach.Scope, read.Id, read.Version + 1, CancellationToken.None);
++        var view = await _service.GetFixturesAsync(coach.Scope, CancellationToken.None);
++
++        // Assert
++        stale.Should().Be("conflict");
++        view.Fixtures.Should().BeEmpty();
++    }
++
++    [Theory]
++    [InlineData(0)]
++    [InlineData(31)]
++    public async Task A_format_out_of_range_is_refused(int players)
++    {
++        // Arrange
++        await PublishAsync();
++        var owner = InvitationService.OwnerRosterScope(_owner, _teamId);
++
++        // Act
++        var code = await CodeOfAsync(() => _service.AddFixtureAsync(
++            owner, new FixtureEditRequest(Friday, null, players), CancellationToken.None));
++
++        // Assert
++        code.Should().Be("invalid");
++    }
++
++    [Fact]
++    public async Task The_calendar_is_limited_to_the_number_of_matches_a_copy_can_hold()
++    {
++        // Arrange
++        await PublishAsync();
++        var owner = InvitationService.OwnerRosterScope(_owner, _teamId);
++        for (var i = 0; i < SharedTeamRules.MaxMatches; i++)
++        {
++            await _service.AddFixtureAsync(owner, new FixtureEditRequest(Friday.AddDays(i), null, 5), CancellationToken.None);
++        }
++
++        // Act
++        var code = await CodeOfAsync(() => _service.AddFixtureAsync(
++            owner, new FixtureEditRequest(Friday.AddDays(100), null, 5), CancellationToken.None));
++
++        // Assert
++        code.Should().Be("invalid");
++    }
++
++    [Fact]
++    public async Task Members_see_the_upcoming_managed_matches_and_republishing_does_not_replace_them()
++    {
++        // Arrange
++        await PublishAsync(new SharedMatch(Friday, "Stade Nord", 5));
++        var coach = await MemberAsync("Nadia", TeamRole.Coach);
++        await _service.AddFixtureAsync(coach.Scope, new FixtureEditRequest(Friday.AddDays(7), "Stade Sud", 5), CancellationToken.None);
++        await _service.AddFixtureAsync(coach.Scope, new FixtureEditRequest(Start.AddDays(-30), "Passé", 5), CancellationToken.None);
++
++        // Act
++        await PublishAsync(new SharedMatch(Friday.AddDays(40), "Autre", 5));
++        var shared = await _service.SharedTeamAsync(coach.Scope.ActorId, coach.Invitation, CancellationToken.None);
++
++        // Assert
++        shared.FixturesManaged.Should().BeTrue();
++        shared.Team.Matches.Select(match => match.Location).Should().Equal("Stade Nord", "Stade Sud");
++    }
++
++    [Fact]
++    public async Task After_the_owner_takes_the_calendar_back_republishing_replaces_it_again()
++    {
++        // Arrange
++        await PublishAsync(new SharedMatch(Friday, "Stade Nord", 5));
++        var coach = await MemberAsync("Nadia", TeamRole.Coach);
++        await _service.GetFixturesAsync(coach.Scope, CancellationToken.None);
++        var released = await _service.ReleaseFixturesAsync(_owner, _teamId, CancellationToken.None);
++        var again = await _service.ReleaseFixturesAsync(_owner, _teamId, CancellationToken.None);
++
++        // Act
++        await PublishAsync(new SharedMatch(Friday.AddDays(40), "Autre", 5));
++        var shared = await _service.SharedTeamAsync(coach.Scope.ActorId, coach.Invitation, CancellationToken.None);
++
++        // Assert
++        released.Should().BeTrue();
++        again.Should().BeFalse();
++        shared.FixturesManaged.Should().BeFalse();
++        shared.Team.Matches.Single().Location.Should().Be("Autre");
++    }
++
++    [Fact]
++    public async Task Editing_the_calendar_leaves_the_squad_unmanaged()
++    {
++        // Arrange
++        await PublishAsync();
++        var coach = await MemberAsync("Nadia", TeamRole.Coach);
++
++        // Act
++        await _service.GetFixturesAsync(coach.Scope, CancellationToken.None);
++        var shared = await _service.SharedTeamAsync(coach.Scope.ActorId, coach.Invitation, CancellationToken.None);
++
++        // Assert
++        shared.FixturesManaged.Should().BeTrue();
++        shared.RosterManaged.Should().BeFalse();
++    }
++
++    private sealed class Clock : TimeProvider
++    {
++        private readonly FixtureServiceTests _tests;
++
++        public Clock(FixtureServiceTests tests) => _tests = tests;
++
++        public override DateTimeOffset GetUtcNow() => _tests._now = _tests._now.AddSeconds(1);
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+index ecb5357..1cbeb32 100644
+--- a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
++++ b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+@@ -500,4 +500,102 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+             return Task.FromResult(_rosters.Remove((ownerId, teamId)));
+         }
+     }
++
++    private readonly Dictionary<(Guid Owner, Guid Team), List<FixtureRow>> _fixtures = [];
++
++    public Task<IReadOnlyList<FixtureRow>?> ListFixturesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult<IReadOnlyList<FixtureRow>?>(
++                _fixtures.TryGetValue((ownerId, teamId), out var rows) ? rows.OrderBy(row => row.StartsAt).ToList() : null);
++        }
++    }
++
++    public Task<IReadOnlyList<FixtureRow>> SeedFixturesAsync(
++        Guid ownerId, Guid teamId, IReadOnlyList<FixtureRow> rows, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            if (!_fixtures.TryGetValue((ownerId, teamId), out var current))
++            {
++                current = [.. rows];
++                _fixtures[(ownerId, teamId)] = current;
++            }
++
++            return Task.FromResult<IReadOnlyList<FixtureRow>>(current.OrderBy(row => row.StartsAt).ToList());
++        }
++    }
++
++    public Task AddFixtureAsync(FixtureRow row, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            _fixtures[(row.OwnerId, row.TeamId)].Add(row);
++        }
++
++        return Task.CompletedTask;
++    }
++
++    public Task<FixtureWrite> UpdateFixtureAsync(
++        Guid ownerId, Guid teamId, Guid id, int expectedVersion, DateTimeOffset startsAt, string? location,
++        int playersPerSide, string? actorName, Guid actorId, DateTimeOffset now, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            var rows = _fixtures[(ownerId, teamId)];
++            var index = rows.FindIndex(row => row.Id == id);
++            if (index < 0)
++            {
++                return Task.FromResult(new FixtureWrite(RosterWriteOutcome.NotFound, null));
++            }
++
++            if (rows[index].Version != expectedVersion)
++            {
++                return Task.FromResult(new FixtureWrite(RosterWriteOutcome.Conflict, rows[index]));
++            }
++
++            rows[index] = rows[index] with
++            {
++                StartsAt = startsAt,
++                Location = location,
++                PlayersPerSide = playersPerSide,
++                Version = rows[index].Version + 1,
++                UpdatedBy = actorId,
++                UpdatedByName = actorName,
++                UpdatedAt = now,
++            };
++            return Task.FromResult(new FixtureWrite(RosterWriteOutcome.Done, rows[index]));
++        }
++    }
++
++    public Task<FixtureWrite> DeleteFixtureAsync(
++        Guid ownerId, Guid teamId, Guid id, int expectedVersion, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            var rows = _fixtures[(ownerId, teamId)];
++            var index = rows.FindIndex(row => row.Id == id);
++            if (index < 0)
++            {
++                return Task.FromResult(new FixtureWrite(RosterWriteOutcome.NotFound, null));
++            }
++
++            if (rows[index].Version != expectedVersion)
++            {
++                return Task.FromResult(new FixtureWrite(RosterWriteOutcome.Conflict, rows[index]));
++            }
++
++            rows.RemoveAt(index);
++            return Task.FromResult(new FixtureWrite(RosterWriteOutcome.Done, null));
++        }
++    }
++
++    public Task<bool> ReleaseFixturesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult(_fixtures.Remove((ownerId, teamId)));
++        }
++    }
+ }
+diff --git a/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs b/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
+index 6264a38..703ca75 100644
+--- a/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
++++ b/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
+@@ -300,4 +300,44 @@ public sealed class InvitationClientTests
+         _server.Requests.Should().ContainSingle().Subject.Uri.AbsoluteUri.Should().Be(
+             $"https://api.example.test/invitations/team/{teamId}/roster/{memberId}?expectedVersion=4");
+     }
++
++    [Fact]
++    public async Task Moving_a_match_of_a_joined_team_puts_the_version_and_reads_a_conflict()
++    {
++        // Arrange
++        var invitationId = _fixture.Create<Guid>();
++        var fixtureId = _fixture.Create<Guid>();
++        _server.Respond = _ => StubHttpHandler.Json(HttpStatusCode.Conflict, Problem(409, "conflict"));
++
++        // Act
++        var result = await Client().UpdateFixtureAsync(
++            RosterTarget.OfMembership(invitationId), fixtureId, new FixtureEditRequest(Now, "Stade", 5, 2));
++
++        // Assert
++        result.Problem.Should().Be(InvitationProblem.Conflict);
++        var sent = _server.Requests.Should().ContainSingle().Subject;
++        sent.Method.Should().Be(HttpMethod.Put);
++        sent.Uri.AbsoluteUri.Should().Be($"https://api.example.test/invitations/joined/{invitationId}/fixtures/{fixtureId}");
++    }
++
++    [Fact]
++    public async Task The_owner_reads_the_calendar_of_his_team_and_takes_it_back()
++    {
++        // Arrange
++        var teamId = _fixture.Create<Guid>();
++        _server.Respond = request => request.Method == HttpMethod.Get
++            ? StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(new FixtureView(true, []), Web))
++            : new HttpResponseMessage(HttpStatusCode.NoContent);
++        var client = Client();
++
++        // Act
++        var read = await client.GetFixturesAsync(RosterTarget.OfTeam(teamId));
++        var released = await client.ReleaseFixturesAsync(teamId);
++
++        // Assert
++        read.Value!.Managed.Should().BeTrue();
++        released.Succeeded.Should().BeTrue();
++        _server.Requests.Select(request => request.Uri.AbsoluteUri).Should().OnlyContain(
++            uri => uri == $"https://api.example.test/invitations/team/{teamId}/fixtures");
++    }
+ }

@@ -4,6 +4,9 @@ using AlFariq.Infrastructure;
 
 namespace AlFariq.Api;
 
+/// <summary>Qui agit sur l'effectif partagé, et avec quel rôle (US-070).</summary>
+public readonly record struct RosterScope(Guid OwnerId, Guid TeamId, TeamRole Role, Guid ActorId, string? ActorName);
+
 /// <summary>La demande est refusée ; le code dit pourquoi, pour que l'appli affiche le bon message.</summary>
 public sealed class InvitationRequestException : Exception
 {
@@ -57,7 +60,8 @@ public sealed class InvitationService
 
     /// <exception cref="InvitationRequestException">Demande invalide, ou trop de liens actifs.</exception>
     public async Task<CreatedInvitation> CreateAsync(
-        Guid ownerId, CreateInvitationRequest request, string linkBase, CancellationToken cancellationToken)
+        Guid ownerId, CreateInvitationRequest request, string linkBase, CancellationToken cancellationToken,
+        Guid? actorId = null)
     {
         // Le corps JSON peut valoir « null » : l'API le reçoit alors tel quel.
         if (request is null)
@@ -97,6 +101,16 @@ public sealed class InvitationService
             // Le décalage de l'organisateur : l'aperçu montre l'heure telle qu'il l'a saisie, pas l'UTC (US-071).
             request.StartsAt is { } starts ? (int)starts.Offset.TotalMinutes : null);
         await _store.AddAsync(record, cancellationToken);
+        await RecordAsync(
+            ownerId,
+            request.Target,
+            request.TargetId,
+            JournalKind.LinkCreated,
+            actorId ?? ownerId,
+            actorId is null ? null : await NameOfAsync(ownerId, request.Target, request.TargetId, actorId.Value, cancellationToken),
+            null,
+            request.Target == InvitationTarget.Team ? request.Role.ToString() : null,
+            cancellationToken);
         return new CreatedInvitation(ToInfo(record, now), $"{linkBase.TrimEnd('/')}/i/{token}");
     }
 
@@ -165,14 +179,27 @@ public sealed class InvitationService
         }
 
         var now = _clock.GetUtcNow();
+        var published = await _store.GetSnapshotAsync(ownerId, InvitationTarget.Team, teamId, cancellationToken) is not null;
         await _store.SaveSnapshotAsync(
             new SnapshotRecord(ownerId, InvitationTarget.Team, teamId, content, now), cancellationToken);
+        await RecordAsync(
+            ownerId, InvitationTarget.Team, teamId, published ? JournalKind.Updated : JournalKind.Published,
+            ownerId, null, null, null, cancellationToken);
         return new SnapshotPublished(now);
     }
 
     /// <summary>Arrête de partager l'équipe : les membres ne la voient plus. Faux si elle n'était pas publiée.</summary>
-    public Task<bool> StopSharingTeamAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken) =>
-        _store.DeleteSnapshotAsync(ownerId, InvitationTarget.Team, teamId, cancellationToken);
+    public async Task<bool> StopSharingTeamAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken)
+    {
+        var stopped = await _store.DeleteSnapshotAsync(ownerId, InvitationTarget.Team, teamId, cancellationToken);
+        if (stopped)
+        {
+            await RecordAsync(
+                ownerId, InvitationTarget.Team, teamId, JournalKind.StoppedSharing, ownerId, null, null, null, cancellationToken);
+        }
+
+        return stopped;
+    }
 
     /// <summary>L'équipe telle que l'organisateur l'a publiée, pour quelqu'un qui est entré par ce lien.</summary>
     /// <exception cref="InvitationRequestException">
@@ -212,7 +239,34 @@ public sealed class InvitationService
 
         var myRole = (await _store.ListRolesAsync(view.Invitation.OwnerId, view.Invitation.TargetId, cancellationToken))
             .GetValueOrDefault(userId, TeamRole.Player);
-        return new SharedTeam(invitationId, team, view.Snapshot.PublishedAt, myRole);
+
+        // US-070 : quand l'effectif est géré sur le serveur, c'est lui que voient les membres.
+        var roster = await _store.ListRosterAsync(view.Invitation.OwnerId, view.Invitation.TargetId, cancellationToken);
+        if (roster is not null)
+        {
+            team = team with
+            {
+                Members = roster.Select(row => new SharedMember(row.Name, row.Role, row.PositionCode)).ToList(),
+            };
+        }
+
+
+        // US-070, lot 3 : de même pour le calendrier, où l'on ne montre que les matchs à venir.
+        var fixtures = await _store.ListFixturesAsync(view.Invitation.OwnerId, view.Invitation.TargetId, cancellationToken);
+        if (fixtures is not null)
+        {
+            var now = _clock.GetUtcNow();
+            team = team with
+            {
+                Matches = fixtures
+                    .Where(row => row.StartsAt >= now)
+                    .Select(row => new SharedMatch(row.StartsAt, row.Location, row.PlayersPerSide))
+                    .ToList(),
+            };
+        }
+
+        return new SharedTeam(
+            invitationId, team, view.Snapshot.PublishedAt, myRole, roster is not null, fixtures is not null);
     }
 
     /// <summary>Publie la copie d'un match pour ses invités (US-068), ou la remplace.</summary>
@@ -235,6 +289,9 @@ public sealed class InvitationService
         var previous = ParseMatch(await _store.GetSnapshotAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken));
         await _store.SaveSnapshotAsync(
             new SnapshotRecord(ownerId, InvitationTarget.Match, matchId, content, now), cancellationToken);
+        await RecordAsync(
+            ownerId, InvitationTarget.Match, matchId, previous is null ? JournalKind.Published : JournalKind.Updated,
+            ownerId, null, null, null, cancellationToken);
 
         // US-031 : ceux qui ont rejoint le match sont prévenus quand il est annulé, ou quand sa date ou son lieu change.
         if (previous is not null)
@@ -252,8 +309,17 @@ public sealed class InvitationService
     }
 
     /// <summary>Arrête de partager le match. Faux s'il n'était pas publié.</summary>
-    public Task<bool> StopSharingMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken) =>
-        _store.DeleteSnapshotAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken);
+    public async Task<bool> StopSharingMatchAsync(Guid ownerId, Guid matchId, CancellationToken cancellationToken)
+    {
+        var stopped = await _store.DeleteSnapshotAsync(ownerId, InvitationTarget.Match, matchId, cancellationToken);
+        if (stopped)
+        {
+            await RecordAsync(
+                ownerId, InvitationTarget.Match, matchId, JournalKind.StoppedSharing, ownerId, null, null, null, cancellationToken);
+        }
+
+        return stopped;
+    }
 
     /// <summary>Le match tel que l'organisateur l'a publié, pour quelqu'un qui est entré par ce lien.</summary>
     /// <exception cref="InvitationRequestException"><c>not_found</c> ou <c>not_published</c>, comme pour l'équipe.</exception>
@@ -528,12 +594,388 @@ public sealed class InvitationService
     }
 
     /// <summary>Le membre se retire ; sa place est rendue au lien. Faux s'il n'était pas membre.</summary>
-    public Task<bool> LeaveAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken) =>
-        _store.LeaveAsync(userId, invitationId, cancellationToken);
+    public async Task<bool> LeaveAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken)
+    {
+        // Après le départ, la ligne n'est plus là : on retient où c'était et sous quel nom.
+        var view = await _store.MemberViewAsync(userId, invitationId, cancellationToken);
+        var name = view is null
+            ? null
+            : await NameOfAsync(view.Invitation.OwnerId, view.Invitation.Target, view.Invitation.TargetId, userId, cancellationToken);
+        var left = await _store.LeaveAsync(userId, invitationId, cancellationToken);
+        if (left && view is not null)
+        {
+            await RecordAsync(
+                view.Invitation.OwnerId, view.Invitation.Target, view.Invitation.TargetId,
+                JournalKind.MemberLeft, userId, name, null, null, cancellationToken);
+        }
+
+        return left;
+    }
 
     /// <summary>Révoque le lien ; faux s'il n'existe pas ou n'est pas à cette personne.</summary>
-    public Task<bool> RevokeAsync(Guid ownerId, Guid id, CancellationToken cancellationToken) =>
-        _store.RevokeAsync(ownerId, id, _clock.GetUtcNow(), cancellationToken);
+    public async Task<bool> RevokeAsync(Guid ownerId, Guid id, CancellationToken cancellationToken)
+    {
+        var link = await _store.GetAsync(ownerId, id, cancellationToken);
+        var revoked = await _store.RevokeAsync(ownerId, id, _clock.GetUtcNow(), cancellationToken);
+        if (revoked && link is not null && link.RevokedAt is null)
+        {
+            await RecordAsync(
+                ownerId, link.Target, link.TargetId, JournalKind.LinkRevoked, ownerId, null, null, null, cancellationToken);
+        }
+
+        return revoked;
+    }
+
+    /// <summary>Le propriétaire de l'équipe agit sur l'effectif : il en est le président (US-070).</summary>
+    public static RosterScope OwnerRosterScope(Guid ownerId, Guid teamId) =>
+        new(ownerId, teamId, TeamRole.President, ownerId, null);
+
+    /// <summary>Un membre agit sur l'effectif de l'équipe qu'il a rejointe ; son rôle est celui que le serveur garde.</summary>
+    /// <exception cref="InvitationRequestException"><c>not_found</c> si la personne n'est pas membre d'une équipe.</exception>
+    public async Task<RosterScope> MemberRosterScopeAsync(
+        Guid userId, Guid invitationId, CancellationToken cancellationToken)
+    {
+        var view = await _store.MemberViewAsync(userId, invitationId, cancellationToken);
+        if (view is null || view.Invitation.Target != InvitationTarget.Team)
+        {
+            throw new InvitationRequestException(404, "not_found", "Cette adhésion n'existe pas.");
+        }
+
+        var owner = view.Invitation.OwnerId;
+        var teamId = view.Invitation.TargetId;
+        var role = (await _store.ListRolesAsync(owner, teamId, cancellationToken)).GetValueOrDefault(userId, TeamRole.Player);
+        return new RosterScope(
+            owner, teamId, role, userId, await NameOfAsync(owner, InvitationTarget.Team, teamId, userId, cancellationToken));
+    }
+
+    /// <summary>
+    /// L'effectif partagé. La première lecture d'un éditeur reprend l'effectif de la copie publiée et le gère sur le
+    /// serveur ; republier l'équipe ne le remplace alors plus, jusqu'à ce que le propriétaire le reprenne.
+    /// </summary>
+    /// <exception cref="InvitationRequestException"><c>forbidden</c>, ou <c>not_published</c> si rien n'est publié.</exception>
+    /// <param name="peek">
+    /// Regarder sans rien changer (US-070, lot 4) : si l'effectif n'est pas géré sur le serveur, la réponse le dit
+    /// (<c>Managed</c> faux, aucune ligne) au lieu de le faire gérer. C'est ce que lit le propriétaire pour voir ce qui a changé.
+    /// </param>
+    public async Task<RosterView> GetRosterAsync(RosterScope scope, CancellationToken cancellationToken, bool peek = false)
+    {
+        if (peek)
+        {
+            var team = await EditableTeamAsync(scope, cancellationToken);
+            var current = await _store.ListRosterAsync(scope.OwnerId, scope.TeamId, cancellationToken);
+            return new RosterView(team.SportCode, current is not null, current?.Select(row => row.ToMember()).ToList() ?? []);
+        }
+
+        var (sport, rows) = await EnsureRosterAsync(scope, cancellationToken);
+        return new RosterView(sport, true, rows.Select(row => row.ToMember()).ToList());
+    }
+
+    /// <summary>Ajoute un joueur à l'effectif partagé.</summary>
+    /// <exception cref="InvitationRequestException"><c>invalid</c>, <c>forbidden</c>, <c>not_published</c>.</exception>
+    public async Task<RosterMember> AddRosterMemberAsync(
+        RosterScope scope, RosterEditRequest request, CancellationToken cancellationToken)
+    {
+        var (sport, rows) = await EnsureRosterAsync(scope, cancellationToken);
+        if (RosterRules.Validate(sport, request) is { } problem)
+        {
+            throw new InvitationRequestException(400, "invalid", problem);
+        }
+
+        if (rows.Count >= SharedTeamRules.MaxMembers)
+        {
+            throw new InvitationRequestException(400, "invalid", "Effectif trop grand.");
+        }
+
+        var row = new RosterRow(
+            Guid.CreateVersion7(), scope.OwnerId, scope.TeamId, request.Name.Trim(), TeamRole.Player,
+            request.PositionCode, 1, scope.ActorId, scope.ActorName, _clock.GetUtcNow());
+        await _store.AddRosterAsync(row, cancellationToken);
+        await RecordAsync(
+            scope.OwnerId, InvitationTarget.Team, scope.TeamId, JournalKind.RosterAdded,
+            scope.ActorId, scope.ActorName, row.Name, null, cancellationToken);
+        return row.ToMember();
+    }
+
+    /// <summary>
+    /// Modifie un joueur dont l'auteur a lu la version. Si quelqu'un l'a changé depuis, rien n'est écrit : la réponse est
+    /// <c>conflict</c> et l'auteur relit l'effectif.
+    /// </summary>
+    /// <exception cref="InvitationRequestException"><c>conflict</c> (409), <c>not_found</c>, <c>invalid</c>, <c>forbidden</c>.</exception>
+    public async Task<RosterMember> UpdateRosterMemberAsync(
+        RosterScope scope, Guid memberId, RosterEditRequest request, CancellationToken cancellationToken)
+    {
+        var (sport, _) = await EnsureRosterAsync(scope, cancellationToken);
+        if (RosterRules.Validate(sport, request) is { } problem)
+        {
+            throw new InvitationRequestException(400, "invalid", problem);
+        }
+
+        var write = await _store.UpdateRosterAsync(
+            scope.OwnerId, scope.TeamId, memberId, request.ExpectedVersion, request.Name.Trim(), request.PositionCode,
+            scope.ActorId, scope.ActorName, _clock.GetUtcNow(), cancellationToken);
+        ThrowIfRefused(write);
+        await RecordAsync(
+            scope.OwnerId, InvitationTarget.Team, scope.TeamId, JournalKind.RosterChanged,
+            scope.ActorId, scope.ActorName, write.Row!.Name, null, cancellationToken);
+        return write.Row.ToMember();
+    }
+
+    /// <summary>Retire un joueur dont l'auteur a lu la version ; même règle de conflit que la modification.</summary>
+    public async Task RemoveRosterMemberAsync(
+        RosterScope scope, Guid memberId, int expectedVersion, CancellationToken cancellationToken)
+    {
+        var (_, rows) = await EnsureRosterAsync(scope, cancellationToken);
+        var name = rows.FirstOrDefault(row => row.Id == memberId)?.Name;
+        ThrowIfRefused(await _store.DeleteRosterAsync(
+            scope.OwnerId, scope.TeamId, memberId, expectedVersion, cancellationToken));
+        await RecordAsync(
+            scope.OwnerId, InvitationTarget.Team, scope.TeamId, JournalKind.RosterRemoved,
+            scope.ActorId, scope.ActorName, name, null, cancellationToken);
+    }
+
+    /// <summary>
+    /// Le propriétaire reprend l'effectif de son appareil : le serveur ne le gère plus, republier le remplace de nouveau.
+    /// Faux s'il n'était pas géré ici.
+    /// </summary>
+    public async Task<bool> ReleaseRosterAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken)
+    {
+        var released = await _store.ReleaseRosterAsync(ownerId, teamId, cancellationToken);
+        if (released)
+        {
+            await RecordAsync(
+                ownerId, InvitationTarget.Team, teamId, JournalKind.RosterReleased, ownerId, null, null, null, cancellationToken);
+        }
+
+        return released;
+    }
+
+    private static void ThrowIfRefused(RosterWrite write) => ThrowIfRefused(write.Outcome);
+
+    private static void ThrowIfRefused(RosterWriteOutcome outcome)
+    {
+        switch (outcome)
+        {
+            case RosterWriteOutcome.Conflict:
+                throw new InvitationRequestException(
+                    409, "conflict", "Ce joueur a été modifié par quelqu'un d'autre depuis ta lecture.");
+            case RosterWriteOutcome.NotFound:
+                throw new InvitationRequestException(404, "not_found", "Ce joueur n'est plus dans l'effectif.");
+        }
+    }
+
+    private async Task<(string Sport, IReadOnlyList<RosterRow> Rows)> EnsureRosterAsync(
+        RosterScope scope, CancellationToken cancellationToken)
+    {
+        var team = await EditableTeamAsync(scope, cancellationToken);
+        var existing = await _store.ListRosterAsync(scope.OwnerId, scope.TeamId, cancellationToken);
+        if (existing is not null)
+        {
+            return (team.SportCode, existing);
+        }
+
+        var now = _clock.GetUtcNow();
+        var seeded = team.Members
+            .Select(member => new RosterRow(
+                Guid.CreateVersion7(), scope.OwnerId, scope.TeamId, member.Name, member.Role, member.PositionCode,
+                1, scope.OwnerId, null, now))
+            .ToList();
+        return (team.SportCode, await _store.SeedRosterAsync(scope.OwnerId, scope.TeamId, seeded, cancellationToken));
+    }
+
+    /// <summary>La copie publiée de l'équipe, pour quelqu'un qui a le droit de la modifier.</summary>
+    private async Task<TeamSnapshot> EditableTeamAsync(RosterScope scope, CancellationToken cancellationToken)
+    {
+        if (!RosterRules.CanEdit(scope.Role))
+        {
+            throw new InvitationRequestException(403, "forbidden", "Ton rôle dans l'équipe ne permet pas de modifier l'équipe partagée.");
+        }
+
+        var snapshot = await _store.GetSnapshotAsync(scope.OwnerId, InvitationTarget.Team, scope.TeamId, cancellationToken);
+        TeamSnapshot? team = null;
+        if (snapshot is not null)
+        {
+            try
+            {
+                team = JsonSerializer.Deserialize<TeamSnapshot>(snapshot.Content, Json);
+            }
+            catch (JsonException)
+            {
+                team = null;
+            }
+        }
+
+        if (team is null || SharedTeamRules.Validate(team) is not null)
+        {
+            throw new InvitationRequestException(404, "not_published", "L'organisateur n'a pas encore publié l'équipe.");
+        }
+
+        return team;
+    }
+
+    private async Task<IReadOnlyList<FixtureRow>> EnsureFixturesAsync(RosterScope scope, CancellationToken cancellationToken)
+    {
+        var team = await EditableTeamAsync(scope, cancellationToken);
+        var existing = await _store.ListFixturesAsync(scope.OwnerId, scope.TeamId, cancellationToken);
+        if (existing is not null)
+        {
+            return existing;
+        }
+
+        var now = _clock.GetUtcNow();
+        var seeded = team.Matches
+            .Select(match => new FixtureRow(
+                Guid.CreateVersion7(), scope.OwnerId, scope.TeamId, match.StartsAt, match.Location, match.PlayersPerSide,
+                1, scope.OwnerId, null, now))
+            .ToList();
+        return await _store.SeedFixturesAsync(scope.OwnerId, scope.TeamId, seeded, cancellationToken);
+    }
+
+    /// <summary>
+    /// Le calendrier partagé. La première lecture d'un éditeur reprend les matchs de la copie publiée et les gère sur le
+    /// serveur ; republier l'équipe ne les remplace alors plus, jusqu'à ce que le propriétaire les reprenne.
+    /// </summary>
+    /// <param name="peek">Regarder sans rien changer : si le calendrier n'est pas géré ici, la réponse le dit (voir l'effectif).</param>
+    public async Task<FixtureView> GetFixturesAsync(RosterScope scope, CancellationToken cancellationToken, bool peek = false)
+    {
+        if (peek)
+        {
+            await EditableTeamAsync(scope, cancellationToken);
+            var current = await _store.ListFixturesAsync(scope.OwnerId, scope.TeamId, cancellationToken);
+            return new FixtureView(current is not null, current?.Select(row => row.ToFixture()).ToList() ?? []);
+        }
+
+        return new(true, (await EnsureFixturesAsync(scope, cancellationToken)).Select(row => row.ToFixture()).ToList());
+    }
+
+    /// <summary>Ajoute un match au calendrier partagé.</summary>
+    /// <exception cref="InvitationRequestException"><c>invalid</c>, <c>forbidden</c>, <c>not_published</c>.</exception>
+    public async Task<TeamFixture> AddFixtureAsync(
+        RosterScope scope, FixtureEditRequest request, CancellationToken cancellationToken)
+    {
+        var rows = await EnsureFixturesAsync(scope, cancellationToken);
+        if (FixtureRules.Validate(request) is { } problem)
+        {
+            throw new InvitationRequestException(400, "invalid", problem);
+        }
+
+        if (rows.Count >= SharedTeamRules.MaxMatches)
+        {
+            throw new InvitationRequestException(400, "invalid", "Trop de matchs.");
+        }
+
+        var row = new FixtureRow(
+            Guid.CreateVersion7(), scope.OwnerId, scope.TeamId, request.StartsAt, CleanLocation(request.Location),
+            request.PlayersPerSide, 1, scope.ActorId, scope.ActorName, _clock.GetUtcNow());
+        await _store.AddFixtureAsync(row, cancellationToken);
+        await RecordAsync(
+            scope.OwnerId, InvitationTarget.Team, scope.TeamId, JournalKind.FixtureAdded,
+            scope.ActorId, scope.ActorName, null, row.StartsAt.ToString("O"), cancellationToken);
+        return row.ToFixture();
+    }
+
+    /// <summary>Modifie un match dont l'auteur a lu la version ; même règle de conflit que pour l'effectif.</summary>
+    /// <exception cref="InvitationRequestException"><c>conflict</c> (409), <c>not_found</c>, <c>invalid</c>, <c>forbidden</c>.</exception>
+    public async Task<TeamFixture> UpdateFixtureAsync(
+        RosterScope scope, Guid fixtureId, FixtureEditRequest request, CancellationToken cancellationToken)
+    {
+        await EnsureFixturesAsync(scope, cancellationToken);
+        if (FixtureRules.Validate(request) is { } problem)
+        {
+            throw new InvitationRequestException(400, "invalid", problem);
+        }
+
+        var write = await _store.UpdateFixtureAsync(
+            scope.OwnerId, scope.TeamId, fixtureId, request.ExpectedVersion, request.StartsAt, CleanLocation(request.Location),
+            request.PlayersPerSide, scope.ActorName, scope.ActorId, _clock.GetUtcNow(), cancellationToken);
+        ThrowIfRefused(write.Outcome);
+        await RecordAsync(
+            scope.OwnerId, InvitationTarget.Team, scope.TeamId, JournalKind.FixtureChanged,
+            scope.ActorId, scope.ActorName, null, write.Row!.StartsAt.ToString("O"), cancellationToken);
+        return write.Row.ToFixture();
+    }
+
+    /// <summary>Retire un match dont l'auteur a lu la version.</summary>
+    public async Task RemoveFixtureAsync(
+        RosterScope scope, Guid fixtureId, int expectedVersion, CancellationToken cancellationToken)
+    {
+        var rows = await EnsureFixturesAsync(scope, cancellationToken);
+        var startsAt = rows.FirstOrDefault(row => row.Id == fixtureId)?.StartsAt;
+        ThrowIfRefused((await _store.DeleteFixtureAsync(
+            scope.OwnerId, scope.TeamId, fixtureId, expectedVersion, cancellationToken)).Outcome);
+        await RecordAsync(
+            scope.OwnerId, InvitationTarget.Team, scope.TeamId, JournalKind.FixtureRemoved,
+            scope.ActorId, scope.ActorName, null, startsAt?.ToString("O"), cancellationToken);
+    }
+
+    /// <summary>Le propriétaire reprend le calendrier de son appareil. Faux s'il n'était pas géré ici.</summary>
+    public async Task<bool> ReleaseFixturesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken)
+    {
+        var released = await _store.ReleaseFixturesAsync(ownerId, teamId, cancellationToken);
+        if (released)
+        {
+            await RecordAsync(
+                ownerId, InvitationTarget.Team, teamId, JournalKind.FixturesReleased, ownerId, null, null, null, cancellationToken);
+        }
+
+        return released;
+    }
+
+    private static string? CleanLocation(string? location) => string.IsNullOrWhiteSpace(location) ? null : location.Trim();
+
+    /// <summary>Le journal d'une équipe ou d'un match, pour son propriétaire (US-070).</summary>
+    public async Task<JournalList> JournalAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
+        new(await _store.ListJournalAsync(ownerId, target, targetId, cancellationToken));
+
+    /// <summary>
+    /// Le journal vu par un membre : seulement s'il est entré par un lien de cette équipe ou de ce match, sans ce qui
+    /// ne regarde que le propriétaire (les liens).
+    /// </summary>
+    /// <exception cref="InvitationRequestException"><c>not_found</c> si la personne n'est pas membre.</exception>
+    public async Task<JournalList> JoinedJournalAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken)
+    {
+        var view = await _store.MemberViewAsync(userId, invitationId, cancellationToken)
+            ?? throw new InvitationRequestException(404, "not_found", "Cette adhésion n'existe pas.");
+        var entries = await _store.ListJournalAsync(
+            view.Invitation.OwnerId, view.Invitation.Target, view.Invitation.TargetId, cancellationToken);
+        return new(entries.Where(entry => JournalRules.VisibleToMembers(entry.Kind)).ToList());
+    }
+
+    /// <summary>
+    /// Écrit une ligne du journal. Le journal est un confort : s'il ne s'écrit pas, l'action qu'il raconte a réussi
+    /// quand même.
+    /// </summary>
+    private async Task RecordAsync(
+        Guid ownerId,
+        InvitationTarget target,
+        Guid targetId,
+        JournalKind kind,
+        Guid actorId,
+        string? actorName,
+        string? subjectName,
+        string? value,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _store.AddJournalAsync(
+                new JournalRecord(
+                    ownerId,
+                    target,
+                    targetId,
+                    new JournalEntry(Guid.CreateVersion7(), kind, actorId, actorName, subjectName, value, _clock.GetUtcNow())),
+                cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // Pas de ligne cette fois.
+        }
+    }
+
+    private async Task<string?> NameOfAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, Guid userId, CancellationToken cancellationToken) =>
+        (await _store.MembersAsync(ownerId, target, targetId, cancellationToken))
+            .FirstOrDefault(member => member.UserId == userId)?.DisplayName;
 
     /// <summary>Ce que montre le lien ; null si le jeton est inconnu (ou n'a pas la forme d'un jeton).</summary>
     public async Task<InvitationPreview?> PreviewAsync(string? token, CancellationToken cancellationToken)
@@ -582,6 +1024,16 @@ public sealed class InvitationService
                 var invitation = result.Invitation!;
                 if (result.Outcome == AcceptOutcome.Joined)
                 {
+                    await RecordAsync(
+                        invitation.OwnerId,
+                        invitation.Target,
+                        invitation.TargetId,
+                        JournalKind.MemberJoined,
+                        userId,
+                        InvitationRules.CleanDisplayName(request.DisplayName),
+                        null,
+                        null,
+                        cancellationToken);
                     await NotifyOrganizerAsync(
                         invitation.OwnerId,
                         invitation.Target,
@@ -671,6 +1123,16 @@ public sealed class InvitationService
         }
 
         await _store.SetRoleAsync(ownerId, teamId, memberId, request.Role, _clock.GetUtcNow(), cancellationToken);
+        await RecordAsync(
+            ownerId,
+            InvitationTarget.Team,
+            teamId,
+            JournalKind.RoleChanged,
+            ownerId,
+            null,
+            members.First(member => member.UserId == memberId).DisplayName,
+            request.Role.ToString(),
+            cancellationToken);
         return request.Role;
     }
 
@@ -717,7 +1179,8 @@ public sealed class InvitationService
                 request.MaxUses,
                 request.ValidityDays),
             linkBase,
-            cancellationToken);
+            cancellationToken,
+            actorId: userId);
     }
 
     private static InvitationStatus StatusOf(InvitationRecord record, DateTimeOffset now) =>

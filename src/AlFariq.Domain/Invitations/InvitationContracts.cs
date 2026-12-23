@@ -132,6 +132,9 @@ public static class ServerTeamRules
     /// <summary>Les rôles que le propriétaire peut donner : celui de président se transmet, il ne s'attribue pas.</summary>
     public static bool IsAssignable(TeamRole role) => role is TeamRole.Player or TeamRole.Organizer or TeamRole.Coach;
 
+    /// <summary>Peut modifier l'effectif partagé (US-070) : président, entraîneur ou organisateur.</summary>
+    public static bool CanEditRoster(TeamRole role) => RosterRules.CanEdit(role);
+
     /// <summary>Ce que peut faire un membre de cette équipe.</summary>
     public static TeamAccess AccessOf(TeamRole role) => new(HasPresident: true, role);
 }

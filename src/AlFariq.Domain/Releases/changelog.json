@@ -1,6 +1,62 @@
 {
   "entries": [
     {
+      "version": "0.45.0",
+      "date": "2026-12-22",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Le propriétaire d'une équipe partagée voit maintenant ce que les autres ont changé (joueurs ajoutés, renommés ou retirés, matchs ajoutés, déplacés ou retirés), en détail, et choisit ce qu'il importe dans son répertoire et ce qu'il ignore : rien ne change sans son accord. Sans réseau, les modifications de l'effectif et du calendrier sont gardées sur l'appareil et envoyées au retour du réseau ; si quelqu'un a modifié la même ligne entre-temps, elles sont signalées comme refusées.",
+            "en": "The owner of a shared team now sees in detail what others changed (players added, renamed or removed, matches added, moved or removed) and chooses what to import into their directory and what to ignore: nothing changes without their agreement. Without a network, squad and calendar edits are kept on the device and sent when the network is back; if someone changed the same row meanwhile, they are shown as refused.",
+            "ar": "يرى مالك الفريق المشترك الآن بالتفصيل ما غيّره الآخرون (لاعبون أُضيفوا أو أُعيدت تسميتهم أو أُزيلوا، ومباريات أُضيفت أو نُقلت أو أُزيلت) ويختار ما يستورده إلى دليله وما يتجاهله: لا يتغير شيء دون موافقته. وبدون شبكة تُحفظ تعديلات التشكيلة والجدول على الجهاز وتُرسل عند عودة الشبكة؛ وإذا غيّر شخص آخر السطر نفسه في الأثناء تظهر كمرفوضة."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.44.0",
+      "date": "2026-12-21",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Le président, l'entraîneur et l'organisateur peuvent aussi modifier ensemble le calendrier d'une équipe partagée : ajouter un match à venir, changer sa date, son heure, son lieu ou son format, le retirer. Comme pour l'effectif, si deux personnes modifient le même match, la deuxième modification est refusée et le calendrier est relu. Le journal garde chaque modification, et le propriétaire peut reprendre le calendrier de son appareil.",
+            "en": "The president, the coach and the organizer can now also edit the calendar of a shared team together: add an upcoming match, change its date, time, place or format, or remove it. As with the squad, if two people edit the same match, the second change is refused and the calendar is reloaded. The change log keeps every edit, and the owner can take the calendar back from their device.",
+            "ar": "يمكن الآن للرئيس والمدرّب والمنظّم أيضاً تعديل جدول الفريق المشترك معاً: إضافة مباراة قادمة أو تغيير تاريخها أو وقتها أو مكانها أو صيغتها أو إزالتها. وكما في التشكيلة، إذا عدّل شخصان المباراة نفسها يُرفض التعديل الثاني ويُعاد قراءة الجدول. ويحتفظ السجل بكل تعديل، ويمكن للمالك استعادة الجدول من جهازه."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.43.0",
+      "date": "2026-12-21",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Le président, l'entraîneur et l'organisateur peuvent maintenant modifier ensemble l'effectif d'une équipe partagée : ajouter un joueur, changer son nom ou son poste, le retirer. Si deux personnes modifient le même joueur, la deuxième modification est refusée et l'effectif est relu, avec le nom de celui qui l'a changé. Le journal garde chaque modification. Le propriétaire peut reprendre l'effectif de son appareil à tout moment.",
+            "en": "The president, the coach and the organizer can now edit the squad of a shared team together: add a player, change a name or a position, or remove a player. If two people edit the same player, the second change is refused and the squad is reloaded, showing who changed it. The change log keeps every edit. The owner can take the squad back from their device at any time.",
+            "ar": "يمكن الآن للرئيس والمدرّب والمنظّم تعديل تشكيلة الفريق المشترك معاً: إضافة لاعب أو تغيير اسمه أو مركزه أو إزالته. وإذا عدّل شخصان اللاعب نفسه يُرفض التعديل الثاني وتُعاد قراءة التشكيلة مع اسم من غيّره. ويحتفظ السجل بكل تعديل. ويمكن للمالك استعادة التشكيلة من جهازه في أي وقت."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.42.0",
+      "date": "2026-12-21",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Un journal des modifications apparaît pour chaque équipe partagée : le propriétaire et les membres y voient qui a publié ou mis à jour la copie, qui est entré ou parti, et qui a reçu quel rôle. Le propriétaire y voit aussi les liens créés et révoqués. C'est la première étape pour modifier une équipe à plusieurs.",
+            "en": "A change log now appears for every shared team: the owner and the members can see who published or updated the copy, who joined or left, and who was given which role. The owner also sees the links that were created and revoked. This is the first step towards editing a team together.",
+            "ar": "يظهر الآن سجل للتعديلات لكل فريق مشترك: يرى المالك والأعضاء من نشر النسخة أو حدّثها، ومن انضم أو غادر، ومن مُنح أي دور. ويرى المالك أيضاً الروابط التي أُنشئت وأُلغيت. هذه هي الخطوة الأولى نحو تعديل الفريق بشكل مشترك."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.41.0",
       "date": "2026-12-21",
       "changes": [

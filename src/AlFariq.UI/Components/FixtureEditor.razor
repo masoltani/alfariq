@@ -1,0 +1,289 @@
+@using AlFariq.Application.Invitations
+@using AlFariq.Application.Sharing
+@inject IStringLocalizer<Strings> L
+@inject IInvitationService Invitations
+@inject ISharedEditQueue Queue
+@inject TimeProvider Clock
+
+@* US-070 (lot 3) : le calendrier partagé, modifiable par le président, l'entraîneur et l'organisateur. Même règle que
+   l'effectif : chaque match porte une version, et une modification faite sur un match que quelqu'un d'autre a changé
+   est refusée puis relue. *@
+@if (Invitations.IsAvailable && Invitations.IsSignedIn)
+{
+    <div class="card">
+        <h2>@L["Fixture_Title"]</h2>
+        <p class="hint">@L["Fixture_Hint"]</p>
+        <div role="status">
+            @if (_error is not null)
+            {
+                <p class="field__error" role="alert">@L[_error]</p>
+            }
+            @if (_note is not null)
+            {
+                <p class="form-success">@L[_note]</p>
+            }
+        </div>
+
+        @if (_view is null)
+        {
+            <div class="actions">
+                <button type="button" class="button button--small" disabled="@_busy" @onclick="LoadAsync">@L["Fixture_Open"]</button>
+            </div>
+        }
+        else
+        {
+            @if (_view.Fixtures.Count == 0)
+            {
+                <p class="hint">@L["Fixture_Empty"]</p>
+            }
+
+            <ul class="player-list">
+                @foreach (var fixture in _view.Fixtures)
+                {
+                    var draft = _drafts[fixture.Id];
+                    <li @key="fixture.Id">
+                        <div class="field">
+                            <label for="fx-date-@_uid-@fixture.Id">@L["Fixture_Date"]</label>
+                            <input id="fx-date-@_uid-@fixture.Id" type="date" @bind="draft.Date" />
+                        </div>
+                        <div class="field">
+                            <label for="fx-time-@_uid-@fixture.Id">@L["Fixture_Time"]</label>
+                            <input id="fx-time-@_uid-@fixture.Id" type="time" @bind="draft.Time" />
+                        </div>
+                        <div class="field">
+                            <label for="fx-place-@_uid-@fixture.Id">@L["Fixture_Place"]</label>
+                            <input id="fx-place-@_uid-@fixture.Id" type="text" dir="auto" maxlength="@Match.MaxLocationLength" @bind="draft.Location" />
+                        </div>
+                        <div class="field">
+                            <label for="fx-size-@_uid-@fixture.Id">@L["Fixture_Format"]</label>
+                            <input id="fx-size-@_uid-@fixture.Id" type="number" inputmode="numeric" min="@Match.MinPlayersPerSide"
+                                   max="@Match.MaxPlayersPerSide" @bind="draft.PlayersPerSide" />
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(fixture.UpdatedByName))
+                        {
+                            <span class="hint">@L["Roster_UpdatedBy", fixture.UpdatedByName]</span>
+                        }
+                        <div class="actions">
+                            <button type="button" class="button button--small" disabled="@_busy"
+                                    @onclick="() => SaveAsync(fixture)">@L["Roster_Save"]</button>
+                            <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                                    @onclick="() => RemoveAsync(fixture)">@L["Roster_Remove"]</button>
+                        </div>
+                    </li>
+                }
+            </ul>
+
+            <form @onsubmit="AddAsync" @onsubmit:preventDefault>
+                <div class="field">
+                    <label for="fx-new-date-@_uid">@L["Fixture_Date"]</label>
+                    <input id="fx-new-date-@_uid" type="date" @bind="_new.Date" />
+                </div>
+                <div class="field">
+                    <label for="fx-new-time-@_uid">@L["Fixture_Time"]</label>
+                    <input id="fx-new-time-@_uid" type="time" @bind="_new.Time" />
+                </div>
+                <div class="field">
+                    <label for="fx-new-place-@_uid">@L["Fixture_Place"]</label>
+                    <input id="fx-new-place-@_uid" type="text" dir="auto" maxlength="@Match.MaxLocationLength" @bind="_new.Location" />
+                </div>
+                <div class="actions">
+                    <button type="submit" class="button button--small" disabled="@_busy">@L["Fixture_Add"]</button>
+                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                            @onclick="LoadAsync">@L["Journal_Refresh"]</button>
+                </div>
+            </form>
+        }
+
+        <PendingEdits Target="Target" Roster="false" OnSent="LoadAsync" />
+
+        @if (Target.IsOwner)
+        {
+            <p class="hint">@L["Fixture_ReleaseHint"]</p>
+            <div class="actions">
+                <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                        @onclick="ReleaseAsync">@L["Fixture_Release"]</button>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private sealed class Draft
+    {
+        public DateOnly Date { get; set; }
+
+        public TimeOnly Time { get; set; }
+
+        public string? Location { get; set; }
+
+        public int PlayersPerSide { get; set; } = 5;
+    }
+
+    private readonly string _uid = Guid.NewGuid().ToString("N")[..6];
+    private readonly Dictionary<Guid, Draft> _drafts = [];
+    private Draft _new = new();
+    private FixtureView? _view;
+    private string? _error;
+    private string? _note;
+    private bool _busy;
+
+    [Parameter, EditorRequired]
+    public RosterTarget Target { get; set; }
+
+    private DateTimeOffset At(Draft draft) => MatchSchedule.At(draft.Date, draft.Time, Clock.LocalTimeZone);
+
+    private void Show(FixtureView view)
+    {
+        _view = view;
+        _drafts.Clear();
+        foreach (var fixture in view.Fixtures)
+        {
+            var local = MatchSchedule.ToLocal(fixture.StartsAt, Clock.LocalTimeZone);
+            _drafts[fixture.Id] = new Draft
+            {
+                Date = DateOnly.FromDateTime(local),
+                Time = TimeOnly.FromDateTime(local),
+                Location = fixture.Location,
+                PlayersPerSide = fixture.PlayersPerSide,
+            };
+        }
+
+        if (_new.Date == default)
+        {
+            var tomorrow = MatchSchedule.ToLocal(Clock.GetUtcNow().AddDays(1), Clock.LocalTimeZone);
+            _new = new Draft { Date = DateOnly.FromDateTime(tomorrow), Time = new TimeOnly(20, 0), PlayersPerSide = 5 };
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _busy = true;
+        _error = null;
+        _note = null;
+        try
+        {
+            var result = await Invitations.GetFixturesAsync(Target);
+            if (result.Succeeded)
+            {
+                Show(result.Value!);
+            }
+            else
+            {
+                _error = InvitePanel.ProblemKey(result.Problem!.Value);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task AddAsync() => RunAsync(async () =>
+    {
+        var result = await Invitations.AddFixtureAsync(
+            Target, new FixtureEditRequest(At(_new), _new.Location, _new.PlayersPerSide));
+        if (result.Problem == InvitationProblem.Offline)
+        {
+            await QueueAsync(new QueuedEdit
+            {
+                Kind = QueuedEditKind.FixtureAdd, StartsAt = At(_new), Location = _new.Location, PlayersPerSide = _new.PlayersPerSide,
+            });
+            return null;
+        }
+
+        return result.Succeeded ? null : result.Problem;
+    });
+
+    private Task SaveAsync(TeamFixture fixture) => RunAsync(async () =>
+    {
+        var draft = _drafts[fixture.Id];
+        var result = await Invitations.UpdateFixtureAsync(
+            Target, fixture.Id, new FixtureEditRequest(At(draft), draft.Location, draft.PlayersPerSide, fixture.Version));
+        if (result.Problem == InvitationProblem.Offline)
+        {
+            await QueueAsync(new QueuedEdit
+            {
+                Kind = QueuedEditKind.FixtureUpdate, ItemId = fixture.Id, StartsAt = At(draft), Location = draft.Location,
+                PlayersPerSide = draft.PlayersPerSide, ExpectedVersion = fixture.Version,
+            });
+            return null;
+        }
+
+        return result.Succeeded ? null : result.Problem;
+    });
+
+    private Task RemoveAsync(TeamFixture fixture) => RunAsync(async () =>
+    {
+        var result = await Invitations.RemoveFixtureAsync(Target, fixture.Id, fixture.Version);
+        if (result.Problem == InvitationProblem.Offline)
+        {
+            await QueueAsync(new QueuedEdit
+            {
+                Kind = QueuedEditKind.FixtureRemove, ItemId = fixture.Id, StartsAt = fixture.StartsAt, ExpectedVersion = fixture.Version,
+            });
+            return null;
+        }
+
+        return result.Succeeded ? null : result.Problem;
+    });
+
+    private async Task ReleaseAsync()
+    {
+        _busy = true;
+        _error = null;
+        _note = null;
+        try
+        {
+            var result = await Invitations.ReleaseFixturesAsync(Target.Id);
+            if (result.Succeeded)
+            {
+                _view = null;
+                _note = "Fixture_Released";
+            }
+            else
+            {
+                _error = InvitePanel.ProblemKey(result.Problem!.Value);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // Sans réseau, la modification attend dans la file de l'appareil et part au retour du réseau.
+    private async Task QueueAsync(QueuedEdit edit)
+    {
+        edit.IsOwner = Target.IsOwner;
+        edit.TargetId = Target.Id;
+        await Queue.EnqueueAsync(edit);
+        _note = "Queue_Queued";
+    }
+
+    // Après une écriture, on relit le calendrier : c'est ce qui rend un conflit visible.
+    private async Task RunAsync(Func<Task<InvitationProblem?>> write)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        _note = null;
+        try
+        {
+            var problem = await write();
+            _error = problem is { } failed ? InvitePanel.ProblemKey(failed) : null;
+            var fresh = await Invitations.GetFixturesAsync(Target);
+            if (fresh.Succeeded)
+            {
+                Show(fresh.Value!);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

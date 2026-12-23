@@ -14,6 +14,57 @@ public static class InvitationEndpoints
 
         endpoints.MapPost("/invitations", CreateAsync).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
         endpoints.MapGet("/invitations", ListAsync).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+        // US-070, lot 2 : l'effectif partagé, par le propriétaire (équipe) ou par un membre autorisé (adhésion).
+        foreach (var prefix in new[] { "/invitations/team/{teamId:guid}/roster", "/invitations/joined/{invitationId:guid}/roster" })
+        {
+            endpoints.MapGet(prefix, GetRosterAsync)
+                .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+            endpoints.MapPost(prefix, (RosterEditRequest request, HttpContext http) => RosterAsync(http, async (service, scope) =>
+                Results.Ok(await service.AddRosterMemberAsync(scope, request, http.RequestAborted))))
+                .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+            endpoints.MapPut(prefix + "/{memberId:guid}", (Guid memberId, RosterEditRequest request, HttpContext http) =>
+                RosterAsync(http, async (service, scope) =>
+                    Results.Ok(await service.UpdateRosterMemberAsync(scope, memberId, request, http.RequestAborted))))
+                .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+            endpoints.MapDelete(prefix + "/{memberId:guid}", (Guid memberId, int expectedVersion, HttpContext http) =>
+                RosterAsync(http, async (service, scope) =>
+                {
+                    await service.RemoveRosterMemberAsync(scope, memberId, expectedVersion, http.RequestAborted);
+                    return Results.NoContent();
+                }))
+                .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+        }
+
+        foreach (var prefix in new[] { "/invitations/team/{teamId:guid}/fixtures", "/invitations/joined/{invitationId:guid}/fixtures" })
+        {
+            endpoints.MapGet(prefix, GetFixturesAsync)
+                .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+            endpoints.MapPost(prefix, (FixtureEditRequest request, HttpContext http) => RosterAsync(http, async (service, scope) =>
+                Results.Ok(await service.AddFixtureAsync(scope, request, http.RequestAborted))))
+                .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+            endpoints.MapPut(prefix + "/{fixtureId:guid}", (Guid fixtureId, FixtureEditRequest request, HttpContext http) =>
+                RosterAsync(http, async (service, scope) =>
+                    Results.Ok(await service.UpdateFixtureAsync(scope, fixtureId, request, http.RequestAborted))))
+                .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+            endpoints.MapDelete(prefix + "/{fixtureId:guid}", (Guid fixtureId, int expectedVersion, HttpContext http) =>
+                RosterAsync(http, async (service, scope) =>
+                {
+                    await service.RemoveFixtureAsync(scope, fixtureId, expectedVersion, http.RequestAborted);
+                    return Results.NoContent();
+                }))
+                .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+        }
+
+        endpoints.MapDelete("/invitations/team/{teamId:guid}/fixtures", ReleaseFixturesAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapDelete("/invitations/team/{teamId:guid}/roster", ReleaseRosterAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapGet("/invitations/journal", JournalAsync).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+        endpoints.MapGet("/invitations/joined/{invitationId:guid}/journal", JoinedJournalAsync)
+            .RequireAuthorization()
+            .RequireRateLimiting(RateLimitPolicy);
         endpoints.MapDelete("/invitations/{id:guid}", RevokeAsync)
             .RequireAuthorization()
             .RequireRateLimiting(RateLimitPolicy);
@@ -75,6 +126,55 @@ public static class InvitationEndpoints
         InvitationTarget target, Guid targetId, HttpContext http, CancellationToken cancellationToken) =>
         await RunAsync(http, async (service, userId) =>
             Results.Ok(await service.ListAsync(userId, target, targetId, cancellationToken)));
+
+    private static async Task<IResult> RosterAsync(
+        HttpContext http, Func<InvitationService, RosterScope, Task<IResult>> action) =>
+        await RunAsync(http, async (service, userId) =>
+        {
+            var values = http.Request.RouteValues;
+            var scope = values.TryGetValue("invitationId", out var invitation) && Guid.TryParse(invitation?.ToString(), out var invitationId)
+                ? await service.MemberRosterScopeAsync(userId, invitationId, http.RequestAborted)
+                : InvitationService.OwnerRosterScope(userId, Guid.Parse(values["teamId"]!.ToString()!));
+            var result = await action(service, scope);
+            http.Response.Headers.CacheControl = "no-store";
+            return result;
+        });
+
+    private static Task<IResult> GetRosterAsync(HttpContext http, CancellationToken cancellationToken, bool peek = false) =>
+        RosterAsync(http, async (service, scope) => Results.Ok(await service.GetRosterAsync(scope, cancellationToken, peek)));
+
+    private static Task<IResult> GetFixturesAsync(HttpContext http, CancellationToken cancellationToken, bool peek = false) =>
+        RosterAsync(http, async (service, scope) => Results.Ok(await service.GetFixturesAsync(scope, cancellationToken, peek)));
+
+    private static async Task<IResult> ReleaseFixturesAsync(Guid teamId, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            await service.ReleaseFixturesAsync(userId, teamId, cancellationToken)
+                ? Results.NoContent()
+                : Problem(404, "not_found", "Le calendrier n'est pas géré sur le serveur."));
+
+    private static async Task<IResult> ReleaseRosterAsync(Guid teamId, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+            await service.ReleaseRosterAsync(userId, teamId, cancellationToken)
+                ? Results.NoContent()
+                : Problem(404, "not_found", "L'effectif n'est pas géré sur le serveur."));
+
+    private static async Task<IResult> JournalAsync(
+        InvitationTarget target, Guid targetId, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+        {
+            var journal = await service.JournalAsync(userId, target, targetId, cancellationToken);
+            http.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(journal);
+        });
+
+    private static async Task<IResult> JoinedJournalAsync(
+        Guid invitationId, HttpContext http, CancellationToken cancellationToken) =>
+        await RunAsync(http, async (service, userId) =>
+        {
+            var journal = await service.JoinedJournalAsync(userId, invitationId, cancellationToken);
+            http.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(journal);
+        });
 
     private static async Task<IResult> RevokeAsync(Guid id, HttpContext http, CancellationToken cancellationToken) =>
         await RunAsync(http, async (service, userId) =>

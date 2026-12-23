@@ -1,0 +1,116 @@
+@using AlFariq.Application.Invitations
+@using AlFariq.Application.Sharing
+@implements IDisposable
+@inject IStringLocalizer<Strings> L
+@inject ISharedEditQueue Queue
+@inject TimeProvider Clock
+
+@* US-070 (lot 4) : les modifications faites sans réseau attendent ici, avec la version lue ; elles partent au retour du
+   réseau. Une modification que le serveur a refusée reste affichée, refusée, jusqu'à ce qu'on l'abandonne. *@
+@if (_edits.Count > 0)
+{
+    <h3>@L["Queue_Title"]</h3>
+    <ul class="player-list">
+        @foreach (var edit in _edits)
+        {
+            <li @key="edit.Id">
+                <span class="player-list__name">@L[$"Queue_Kind_{edit.Kind}", Label(edit)]</span>
+                <span class="player-list__details">
+                    @if (edit.Refused is { } problem)
+                    {
+                        <span class="badge">@L["Queue_Refused"]</span>
+                        <span>@L[InvitePanel.ProblemKey(problem)]</span>
+                    }
+                    else
+                    {
+                        <span class="badge">@L["Queue_Waiting"]</span>
+                    }
+                </span>
+                <div class="actions">
+                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                            @onclick="() => DiscardAsync(edit.Id)">@L["Queue_Discard"]</button>
+                </div>
+            </li>
+        }
+    </ul>
+    @if (_edits.Any(edit => edit.Refused is null))
+    {
+        <div class="actions">
+            <button type="button" class="button button--small" disabled="@_busy" @onclick="FlushAsync">@L["Queue_Send"]</button>
+        </div>
+    }
+}
+
+@code {
+    private IReadOnlyList<QueuedEdit> _edits = [];
+    private bool _busy;
+
+    [Parameter, EditorRequired]
+    public RosterTarget Target { get; set; }
+
+    /// <summary>Vrai pour l'effectif, faux pour le calendrier : chaque carte n'affiche que ses modifications.</summary>
+    [Parameter]
+    public bool Roster { get; set; } = true;
+
+    /// <summary>Après un envoi réussi, pour que la carte relise le serveur.</summary>
+    [Parameter]
+    public EventCallback OnSent { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Queue.Changed += OnChanged;
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync() =>
+        _edits = (await Queue.ListAsync(Target)).Where(edit => edit.IsRoster == Roster).ToList();
+
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        await ReloadAsync();
+        StateHasChanged();
+    });
+
+    private string Label(QueuedEdit edit)
+    {
+        if (edit.IsRoster)
+        {
+            return edit.Name ?? string.Empty;
+        }
+
+        return edit.StartsAt is { } at
+            ? MatchLabels.LongDate(MatchSchedule.ToLocal(at, Clock.LocalTimeZone))
+            : string.Empty;
+    }
+
+    private async Task FlushAsync()
+    {
+        _busy = true;
+        try
+        {
+            if (await Queue.FlushAsync() > 0)
+            {
+                await OnSent.InvokeAsync();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DiscardAsync(Guid id)
+    {
+        _busy = true;
+        try
+        {
+            await Queue.DiscardAsync(id);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    public void Dispose() => Queue.Changed -= OnChanged;
+}

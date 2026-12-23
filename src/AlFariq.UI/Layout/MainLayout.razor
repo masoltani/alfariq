@@ -7,6 +7,7 @@
 @inject AlFariq.Application.Auth.IAccountService Account
 @inject AlFariq.Application.Sync.ISyncService Sync
 @inject AlFariq.Application.Notifications.INotificationFeed Notifications
+@inject AlFariq.Application.Sharing.ISharedEditQueue EditQueue
 @inject NavigationManager Navigation
 
 <div class="app-shell">
@@ -52,6 +53,9 @@
         Navigation.LocationChanged += OnLocationChanged;
         await Notifications.RefreshUnreadAsync();
 
+        // US-070 (lot 4) : envoie les modifications d'équipe partagée faites sans réseau.
+        _ = EditQueue.FlushAsync();
+
         // US-002 : demande au navigateur de ne pas effacer les données locales (sans effet s'il ne le propose pas).
         await StoragePersistence.RequestAsync();
     }
@@ -76,6 +80,7 @@
         if (Connectivity.IsOnline)
         {
             _ = Notifications.RefreshUnreadAsync();
+            _ = EditQueue.FlushAsync();
             _ = Account.RefreshIfNeededAsync();
             _ = Sync.SyncNowAsync();
         }

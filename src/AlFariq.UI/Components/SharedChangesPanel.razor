@@ -1,0 +1,178 @@
+@using AlFariq.Application.Invitations
+@using AlFariq.Application.Sharing
+@inject IStringLocalizer<Strings> L
+@inject IInvitationService Invitations
+@inject SharedChangeService Changes
+@inject TimeProvider Clock
+
+@* US-070 (lot 4) : ce que les autres ont changé dans l'équipe partagée (effectif, calendrier). Le propriétaire coche ce
+   qu'il importe dans son répertoire et ignore le reste ; rien ne change sans son accord. *@
+@if (Invitations.IsAvailable && Invitations.IsSignedIn)
+{
+    <div class="card">
+        <h2>@L["SharedChange_Title"]</h2>
+        <p class="hint">@L["SharedChange_Hint"]</p>
+        <div role="status">
+            @if (_error is not null)
+            {
+                <p class="field__error" role="alert">@L[_error]</p>
+            }
+            @if (_note is not null)
+            {
+                <p class="form-success">@_note</p>
+            }
+        </div>
+
+        @if (_changes is { Count: 0 })
+        {
+            <p class="hint">@L["SharedChange_None"]</p>
+        }
+        else if (_changes is not null)
+        {
+            <ul class="player-list">
+                @foreach (var change in _changes)
+                {
+                    <li @key="change.Key">
+                        <label>
+                            <input type="checkbox" checked="@_selected.Contains(change.Key)"
+                                   @onchange="args => Toggle(change.Key, args.Value is true)" />
+                            @Describe(change)
+                        </label>
+                    </li>
+                }
+            </ul>
+            <div class="actions">
+                <button type="button" class="button button--small" disabled="@(_busy || _selected.Count == 0)"
+                        @onclick="ImportAsync">@L["SharedChange_Import", _selected.Count]</button>
+                <button type="button" class="button button--small button--ghost" disabled="@(_busy || _selected.Count == 0)"
+                        @onclick="IgnoreAsync">@L["SharedChange_Ignore", _selected.Count]</button>
+            </div>
+        }
+
+        <div class="actions">
+            <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                    @onclick="LoadAsync">@L["SharedChange_Check"]</button>
+        </div>
+    </div>
+}
+
+@code {
+    private IReadOnlyList<SharedChange>? _changes;
+    private readonly HashSet<string> _selected = [];
+    private string? _error;
+    private string? _note;
+    private bool _busy;
+
+    [Parameter, EditorRequired]
+    public Guid TeamId { get; set; }
+
+    /// <summary>Appelé après un import : la fiche de l'équipe relit ses données locales.</summary>
+    [Parameter]
+    public EventCallback OnImported { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Invitations.IsAvailable && Invitations.IsSignedIn)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            var result = await Changes.PendingAsync(TeamId);
+            if (result.Succeeded)
+            {
+                _changes = result.Value;
+                _selected.Clear();
+                foreach (var change in _changes!)
+                {
+                    _selected.Add(change.Key);
+                }
+            }
+            else if (result.Problem != InvitationProblem.Offline)
+            {
+                // Hors ligne : rien à montrer, sans bruit (le journal et les cartes ont la même règle).
+                _error = InvitePanel.ProblemKey(result.Problem!.Value);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Toggle(string key, bool on)
+    {
+        if (on)
+        {
+            _selected.Add(key);
+        }
+        else
+        {
+            _selected.Remove(key);
+        }
+    }
+
+    private async Task ImportAsync()
+    {
+        _busy = true;
+        _error = null;
+        _note = null;
+        try
+        {
+            var result = await Changes.ApplyAsync(TeamId, [.. _selected]);
+            _note = result.Failed.Count == 0
+                ? L["SharedChange_Imported", result.Applied].Value
+                : L["SharedChange_ImportedPartly", result.Applied, result.Failed.Count].Value;
+            await OnImported.InvokeAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task IgnoreAsync()
+    {
+        _busy = true;
+        _error = null;
+        _note = null;
+        try
+        {
+            await Changes.IgnoreAsync(TeamId, [.. _selected]);
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        await LoadAsync();
+    }
+
+    private string By(SharedChange change) =>
+        string.IsNullOrWhiteSpace(change.ByName) ? string.Empty : L["SharedChange_By", change.ByName].Value;
+
+    private string Summary(FixtureValues values)
+    {
+        var local = MatchSchedule.ToLocal(values.StartsAt, Clock.LocalTimeZone);
+        var place = string.IsNullOrWhiteSpace(values.Location) ? string.Empty : $" · {values.Location}";
+        return $"{MatchLabels.LongDate(local)} {MatchLabels.Time(local)}{place} · {L["Shared_Format", values.PlayersPerSide].Value}";
+    }
+
+    private string Describe(SharedChange change) => change.Kind switch
+    {
+        SharedChangeKind.PlayerAdded => L["SharedChange_PlayerAdded", change.Name ?? "", By(change)].Value,
+        SharedChangeKind.PlayerRenamed => L["SharedChange_PlayerRenamed", change.OldName ?? "", change.Name ?? "", By(change)].Value,
+        SharedChangeKind.PlayerRemoved => L["SharedChange_PlayerRemoved", change.Name ?? ""].Value,
+        SharedChangeKind.FixtureAdded => L["SharedChange_FixtureAdded", Summary(change.Fixture!), By(change)].Value,
+        SharedChangeKind.FixtureChanged => L["SharedChange_FixtureChanged", Summary(change.OldFixture!), Summary(change.Fixture!), By(change)].Value,
+        _ => L["SharedChange_FixtureRemoved", Summary(change.OldFixture!)].Value,
+    };
+}

@@ -121,6 +121,526 @@ public sealed class PostgresInvitationStore : IInvitationStore
             return roles;
         });
 
+    private const string RosterColumns =
+        "id, owner_id, team_id, name, role, position_code, version, updated_by, updated_by_name, updated_at";
+
+    private static RosterRow ReadRoster(DbDataReader reader) => new(
+        reader.GetGuid(0),
+        reader.GetGuid(1),
+        reader.GetGuid(2),
+        reader.GetString(3),
+        Enum.Parse<TeamRole>(reader.GetString(4)),
+        reader.IsDBNull(5) ? null : reader.GetString(5),
+        reader.GetInt32(6),
+        reader.GetGuid(7),
+        reader.IsDBNull(8) ? null : reader.GetString(8),
+        reader.GetFieldValue<DateTimeOffset>(9));
+
+    private static async Task<List<RosterRow>> ReadRosterRowsAsync(
+        DbConnection connection, DbTransaction? transaction, Guid ownerId, Guid teamId, CancellationToken cancellationToken)
+    {
+        await using var command = PostgresSyncStore.Command(
+            connection,
+            transaction,
+            $"SELECT {RosterColumns} FROM alfariq.team_roster WHERE owner_id = @owner AND team_id = @team ORDER BY updated_at, id",
+            ("owner", ownerId),
+            ("team", teamId));
+        var rows = new List<RosterRow>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            rows.Add(ReadRoster(reader));
+        }
+
+        return rows;
+    }
+
+    public Task<IReadOnlyList<RosterRow>?> ListRosterAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken) =>
+        WithConnectionAsync<IReadOnlyList<RosterRow>?>(async connection =>
+        {
+            await using (var state = PostgresSyncStore.Command(
+                connection,
+                null,
+                "SELECT 1 FROM alfariq.team_roster_state WHERE owner_id = @owner AND team_id = @team",
+                ("owner", ownerId),
+                ("team", teamId)))
+            {
+                if (await state.ExecuteScalarAsync(cancellationToken) is null)
+                {
+                    return null;
+                }
+            }
+
+            return await ReadRosterRowsAsync(connection, null, ownerId, teamId, cancellationToken);
+        });
+
+    public Task<IReadOnlyList<RosterRow>> SeedRosterAsync(
+        Guid ownerId, Guid teamId, IReadOnlyList<RosterRow> rows, CancellationToken cancellationToken) =>
+        WithConnectionAsync<IReadOnlyList<RosterRow>>(async connection =>
+        {
+            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+            await using (var gate = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                "SELECT pg_advisory_xact_lock(hashtextextended(@key, 0))",
+                ("key", $"roster:{ownerId}:{teamId}")))
+            {
+                await gate.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            int started;
+            await using (var state = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                "INSERT INTO alfariq.team_roster_state (owner_id, team_id, started_at) VALUES (@owner, @team, @now) " +
+                "ON CONFLICT DO NOTHING",
+                ("owner", ownerId),
+                ("team", teamId),
+                ("now", rows.Count > 0 ? rows[0].UpdatedAt : DateTimeOffset.UtcNow)))
+            {
+                started = await state.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            if (started > 0)
+            {
+                foreach (var row in rows)
+                {
+                    await InsertRosterAsync(connection, transaction, row, cancellationToken);
+                }
+            }
+
+            var current = await ReadRosterRowsAsync(connection, transaction, ownerId, teamId, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return current;
+        });
+
+    private static async Task InsertRosterAsync(
+        DbConnection connection, DbTransaction? transaction, RosterRow row, CancellationToken cancellationToken)
+    {
+        await using var insert = PostgresSyncStore.Command(
+            connection,
+            transaction,
+            $"INSERT INTO alfariq.team_roster ({RosterColumns}) VALUES (@id, @owner, @team, @name, @role, @position, @version, @by, @byName, @at)",
+            ("id", row.Id),
+            ("owner", row.OwnerId),
+            ("team", row.TeamId),
+            ("name", row.Name),
+            ("role", row.Role.ToString()),
+            ("position", row.PositionCode),
+            ("version", row.Version),
+            ("by", row.UpdatedBy),
+            ("byName", row.UpdatedByName),
+            ("at", row.UpdatedAt));
+        await insert.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public Task AddRosterAsync(RosterRow row, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await InsertRosterAsync(connection, null, row, cancellationToken);
+            return 0;
+        });
+
+    public Task<RosterWrite> UpdateRosterAsync(
+        Guid ownerId, Guid teamId, Guid id, int expectedVersion, string name, string? positionCode,
+        Guid actorId, string? actorName, DateTimeOffset now, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            // La version se vérifie dans la requête même : deux écritures simultanées ne passent pas toutes les deux.
+            await using (var update = PostgresSyncStore.Command(
+                connection,
+                null,
+                "UPDATE alfariq.team_roster SET name = @name, position_code = @position, version = version + 1, " +
+                "updated_by = @by, updated_by_name = @byName, updated_at = @now " +
+                $"WHERE id = @id AND owner_id = @owner AND team_id = @team AND version = @expected RETURNING {RosterColumns}",
+                ("name", name),
+                ("position", positionCode),
+                ("by", actorId),
+                ("byName", actorName),
+                ("now", now),
+                ("id", id),
+                ("owner", ownerId),
+                ("team", teamId),
+                ("expected", expectedVersion)))
+            await using (var reader = await update.ExecuteReaderAsync(cancellationToken))
+            {
+                if (await reader.ReadAsync(cancellationToken))
+                {
+                    return new RosterWrite(RosterWriteOutcome.Done, ReadRoster(reader));
+                }
+            }
+
+            return await CurrentRosterAsync(connection, ownerId, teamId, id, cancellationToken);
+        });
+
+    public Task<RosterWrite> DeleteRosterAsync(
+        Guid ownerId, Guid teamId, Guid id, int expectedVersion, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using (var delete = PostgresSyncStore.Command(
+                connection,
+                null,
+                "DELETE FROM alfariq.team_roster WHERE id = @id AND owner_id = @owner AND team_id = @team AND version = @expected",
+                ("id", id),
+                ("owner", ownerId),
+                ("team", teamId),
+                ("expected", expectedVersion)))
+            {
+                if (await delete.ExecuteNonQueryAsync(cancellationToken) > 0)
+                {
+                    return new RosterWrite(RosterWriteOutcome.Done, null);
+                }
+            }
+
+            return await CurrentRosterAsync(connection, ownerId, teamId, id, cancellationToken);
+        });
+
+    private static async Task<RosterWrite> CurrentRosterAsync(
+        DbConnection connection, Guid ownerId, Guid teamId, Guid id, CancellationToken cancellationToken)
+    {
+        await using var command = PostgresSyncStore.Command(
+            connection,
+            null,
+            $"SELECT {RosterColumns} FROM alfariq.team_roster WHERE id = @id AND owner_id = @owner AND team_id = @team",
+            ("id", id),
+            ("owner", ownerId),
+            ("team", teamId));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new RosterWrite(RosterWriteOutcome.Conflict, ReadRoster(reader))
+            : new RosterWrite(RosterWriteOutcome.NotFound, null);
+    }
+
+    public Task<bool> ReleaseRosterAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+            await using (var rows = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                "DELETE FROM alfariq.team_roster WHERE owner_id = @owner AND team_id = @team",
+                ("owner", ownerId),
+                ("team", teamId)))
+            {
+                await rows.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            int released;
+            await using (var state = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                "DELETE FROM alfariq.team_roster_state WHERE owner_id = @owner AND team_id = @team",
+                ("owner", ownerId),
+                ("team", teamId)))
+            {
+                released = await state.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return released > 0;
+        });
+
+    private const string FixtureColumns =
+        "id, owner_id, team_id, starts_at, location, players_per_side, version, updated_by, updated_by_name, updated_at";
+
+    private static FixtureRow ReadFixture(DbDataReader reader) => new(
+        reader.GetGuid(0),
+        reader.GetGuid(1),
+        reader.GetGuid(2),
+        reader.GetFieldValue<DateTimeOffset>(3),
+        reader.IsDBNull(4) ? null : reader.GetString(4),
+        reader.GetInt32(5),
+        reader.GetInt32(6),
+        reader.GetGuid(7),
+        reader.IsDBNull(8) ? null : reader.GetString(8),
+        reader.GetFieldValue<DateTimeOffset>(9));
+
+    private static async Task<List<FixtureRow>> ReadFixtureRowsAsync(
+        DbConnection connection, DbTransaction? transaction, Guid ownerId, Guid teamId, CancellationToken cancellationToken)
+    {
+        await using var command = PostgresSyncStore.Command(
+            connection,
+            transaction,
+            $"SELECT {FixtureColumns} FROM alfariq.team_fixtures WHERE owner_id = @owner AND team_id = @team ORDER BY starts_at, id",
+            ("owner", ownerId),
+            ("team", teamId));
+        var rows = new List<FixtureRow>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            rows.Add(ReadFixture(reader));
+        }
+
+        return rows;
+    }
+
+    public Task<IReadOnlyList<FixtureRow>?> ListFixturesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken) =>
+        WithConnectionAsync<IReadOnlyList<FixtureRow>?>(async connection =>
+        {
+            await using (var state = PostgresSyncStore.Command(
+                connection,
+                null,
+                "SELECT 1 FROM alfariq.team_fixtures_state WHERE owner_id = @owner AND team_id = @team",
+                ("owner", ownerId),
+                ("team", teamId)))
+            {
+                if (await state.ExecuteScalarAsync(cancellationToken) is null)
+                {
+                    return null;
+                }
+            }
+
+            return await ReadFixtureRowsAsync(connection, null, ownerId, teamId, cancellationToken);
+        });
+
+    public Task<IReadOnlyList<FixtureRow>> SeedFixturesAsync(
+        Guid ownerId, Guid teamId, IReadOnlyList<FixtureRow> rows, CancellationToken cancellationToken) =>
+        WithConnectionAsync<IReadOnlyList<FixtureRow>>(async connection =>
+        {
+            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+            await using (var gate = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                "SELECT pg_advisory_xact_lock(hashtextextended(@key, 0))",
+                ("key", $"fixtures:{ownerId}:{teamId}")))
+            {
+                await gate.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            int started;
+            await using (var state = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                "INSERT INTO alfariq.team_fixtures_state (owner_id, team_id, started_at) VALUES (@owner, @team, @now) " +
+                "ON CONFLICT DO NOTHING",
+                ("owner", ownerId),
+                ("team", teamId),
+                ("now", rows.Count > 0 ? rows[0].UpdatedAt : DateTimeOffset.UtcNow)))
+            {
+                started = await state.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            if (started > 0)
+            {
+                foreach (var row in rows)
+                {
+                    await InsertFixtureAsync(connection, transaction, row, cancellationToken);
+                }
+            }
+
+            var current = await ReadFixtureRowsAsync(connection, transaction, ownerId, teamId, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return current;
+        });
+
+    private static async Task InsertFixtureAsync(
+        DbConnection connection, DbTransaction? transaction, FixtureRow row, CancellationToken cancellationToken)
+    {
+        await using var insert = PostgresSyncStore.Command(
+            connection,
+            transaction,
+            $"INSERT INTO alfariq.team_fixtures ({FixtureColumns}) VALUES (@id, @owner, @team, @starts, @location, @players, @version, @by, @byName, @at)",
+            ("id", row.Id),
+            ("owner", row.OwnerId),
+            ("team", row.TeamId),
+            ("starts", row.StartsAt),
+            ("location", row.Location),
+            ("players", row.PlayersPerSide),
+            ("version", row.Version),
+            ("by", row.UpdatedBy),
+            ("byName", row.UpdatedByName),
+            ("at", row.UpdatedAt));
+        await insert.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public Task AddFixtureAsync(FixtureRow row, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await InsertFixtureAsync(connection, null, row, cancellationToken);
+            return 0;
+        });
+
+    public Task<FixtureWrite> UpdateFixtureAsync(
+        Guid ownerId, Guid teamId, Guid id, int expectedVersion, DateTimeOffset startsAt, string? location,
+        int playersPerSide, string? actorName, Guid actorId, DateTimeOffset now, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using (var update = PostgresSyncStore.Command(
+                connection,
+                null,
+                "UPDATE alfariq.team_fixtures SET starts_at = @starts, location = @location, players_per_side = @players, " +
+                "version = version + 1, updated_by = @by, updated_by_name = @byName, updated_at = @now " +
+                $"WHERE id = @id AND owner_id = @owner AND team_id = @team AND version = @expected RETURNING {FixtureColumns}",
+                ("starts", startsAt),
+                ("location", location),
+                ("players", playersPerSide),
+                ("by", actorId),
+                ("byName", actorName),
+                ("now", now),
+                ("id", id),
+                ("owner", ownerId),
+                ("team", teamId),
+                ("expected", expectedVersion)))
+            await using (var reader = await update.ExecuteReaderAsync(cancellationToken))
+            {
+                if (await reader.ReadAsync(cancellationToken))
+                {
+                    return new FixtureWrite(RosterWriteOutcome.Done, ReadFixture(reader));
+                }
+            }
+
+            return await CurrentFixtureAsync(connection, ownerId, teamId, id, cancellationToken);
+        });
+
+    public Task<FixtureWrite> DeleteFixtureAsync(
+        Guid ownerId, Guid teamId, Guid id, int expectedVersion, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using (var delete = PostgresSyncStore.Command(
+                connection,
+                null,
+                "DELETE FROM alfariq.team_fixtures WHERE id = @id AND owner_id = @owner AND team_id = @team AND version = @expected",
+                ("id", id),
+                ("owner", ownerId),
+                ("team", teamId),
+                ("expected", expectedVersion)))
+            {
+                if (await delete.ExecuteNonQueryAsync(cancellationToken) > 0)
+                {
+                    return new FixtureWrite(RosterWriteOutcome.Done, null);
+                }
+            }
+
+            return await CurrentFixtureAsync(connection, ownerId, teamId, id, cancellationToken);
+        });
+
+    private static async Task<FixtureWrite> CurrentFixtureAsync(
+        DbConnection connection, Guid ownerId, Guid teamId, Guid id, CancellationToken cancellationToken)
+    {
+        await using var command = PostgresSyncStore.Command(
+            connection,
+            null,
+            $"SELECT {FixtureColumns} FROM alfariq.team_fixtures WHERE id = @id AND owner_id = @owner AND team_id = @team",
+            ("id", id),
+            ("owner", ownerId),
+            ("team", teamId));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new FixtureWrite(RosterWriteOutcome.Conflict, ReadFixture(reader))
+            : new FixtureWrite(RosterWriteOutcome.NotFound, null);
+    }
+
+    public Task<bool> ReleaseFixturesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+            await using (var rows = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                "DELETE FROM alfariq.team_fixtures WHERE owner_id = @owner AND team_id = @team",
+                ("owner", ownerId),
+                ("team", teamId)))
+            {
+                await rows.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            int released;
+            await using (var state = PostgresSyncStore.Command(
+                connection,
+                transaction,
+                "DELETE FROM alfariq.team_fixtures_state WHERE owner_id = @owner AND team_id = @team",
+                ("owner", ownerId),
+                ("team", teamId)))
+            {
+                released = await state.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return released > 0;
+        });
+
+    public Task<InvitationRecord?> GetAsync(Guid ownerId, Guid id, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                $"SELECT {Columns} FROM alfariq.invitations WHERE id = @id AND owner_id = @owner",
+                ("id", id),
+                ("owner", ownerId));
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            return await reader.ReadAsync(cancellationToken) ? Read(reader) : null;
+        });
+
+    public Task AddJournalAsync(JournalRecord entry, CancellationToken cancellationToken) =>
+        WithConnectionAsync(async connection =>
+        {
+            var line = entry.Entry;
+            await using (var insert = PostgresSyncStore.Command(
+                connection,
+                null,
+                "INSERT INTO alfariq.team_journal (id, owner_id, target, target_id, kind, actor_id, actor_name, subject_name, value, at) " +
+                "VALUES (@id, @owner, @target, @targetId, @kind, @actor, @actorName, @subject, @value, @at)",
+                ("id", line.Id),
+                ("owner", entry.OwnerId),
+                ("target", entry.Target.ToString()),
+                ("targetId", entry.TargetId),
+                ("kind", line.Kind.ToString()),
+                ("actor", line.ActorId),
+                ("actorName", line.ActorName),
+                ("subject", line.SubjectName),
+                ("value", line.Value),
+                ("at", line.At)))
+            {
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            // Le journal a une taille bornée : trop vieux ou au-delà des dernières lignes, on retire.
+            await using var trim = PostgresSyncStore.Command(
+                connection,
+                null,
+                "DELETE FROM alfariq.team_journal WHERE owner_id = @owner AND target = @target AND target_id = @targetId " +
+                "AND (at < @before OR id NOT IN (SELECT id FROM alfariq.team_journal " +
+                "WHERE owner_id = @owner AND target = @target AND target_id = @targetId ORDER BY at DESC, id DESC LIMIT @max))",
+                ("owner", entry.OwnerId),
+                ("target", entry.Target.ToString()),
+                ("targetId", entry.TargetId),
+                ("before", line.At.AddDays(-JournalRules.RetentionDays)),
+                ("max", JournalRules.MaxEntries));
+            await trim.ExecuteNonQueryAsync(cancellationToken);
+            return 0;
+        });
+
+    public Task<IReadOnlyList<JournalEntry>> ListJournalAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
+        WithConnectionAsync<IReadOnlyList<JournalEntry>>(async connection =>
+        {
+            await using var command = PostgresSyncStore.Command(
+                connection,
+                null,
+                "SELECT id, kind, actor_id, actor_name, subject_name, value, at FROM alfariq.team_journal " +
+                "WHERE owner_id = @owner AND target = @target AND target_id = @targetId ORDER BY at DESC, id DESC LIMIT @max",
+                ("owner", ownerId),
+                ("target", target.ToString()),
+                ("targetId", targetId),
+                ("max", JournalRules.MaxEntries));
+            var list = new List<JournalEntry>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                list.Add(new JournalEntry(
+                    reader.GetGuid(0),
+                    Enum.Parse<JournalKind>(reader.GetString(1)),
+                    reader.GetGuid(2),
+                    reader.IsDBNull(3) ? null : reader.GetString(3),
+                    reader.IsDBNull(4) ? null : reader.GetString(4),
+                    reader.IsDBNull(5) ? null : reader.GetString(5),
+                    reader.GetFieldValue<DateTimeOffset>(6)));
+            }
+
+            return list;
+        });
+
     public Task SetRoleAsync(
         Guid ownerId, Guid teamId, Guid userId, TeamRole role, DateTimeOffset now, CancellationToken cancellationToken) =>
         WithConnectionAsync(async connection =>

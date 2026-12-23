@@ -1,0 +1,1838 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index ae67bf5..4a5b472 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.42.0</Version>
++    <Version>0.43.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/backend.md b/docs/backend.md
+index 1a31b1e..b86372b 100644
+--- a/docs/backend.md
++++ b/docs/backend.md
+@@ -41,6 +41,7 @@ Ne jamais modifier une migration déjà appliquée dans un environnement.
+ - **Synchronisation (US-022)** : `POST /sync`, protégé par le jeton Supabase. Variables de l'API : `Supabase__Url` (obligatoire pour la synchronisation) et, pour un ancien projet à clé partagée, `Supabase__JwtSecret`. Voir `docs/sync.md`.
+ - **Invitations (US-026)** : `POST /invitations`, `GET /invitations`, `DELETE /invitations/{id}`, `POST /invitations/accept`, `GET /invitations/joined`, `POST /invitations/preview` et la page d'aperçu publique `GET /i/{jeton}`. Variables de l'API : `Invitations__PublicUrl` (adresse publique de l'API, celle que porte le lien partagé ; sinon l'adresse de la requête) et `Invitations__AppUrl` (adresse de la PWA, vers laquelle mène la page d'aperçu, par exemple `https://masoltani.github.io/alfariq`). Les jetons sont stockés hachés, ne sont jamais journalisés (ne pas ajouter de journal du chemin de `/i/…`) et les points d'entrée ont une limite de débit (30 par minute). La migration `Invitations` doit être appliquée avant le déploiement.
+ - **Partage de l'équipe (US-067)** : `PUT` et `DELETE /invitations/shared/team/{équipe}`, `GET /invitations/joined/{adhésion}/team` et `DELETE /invitations/joined/{adhésion}`. Table `shared_snapshots` (migration `SharedSnapshots`, à appliquer avant le déploiement) : une copie JSON de 64 Ko au plus par organisateur et par équipe, lue seulement par ceux qui sont entrés par un lien de cette équipe. **US-068** : même table pour un match (`PUT` et `DELETE /invitations/shared/match/{match}`, `GET /invitations/joined/{adhésion}/match`), sans migration de plus.
++- **Effectif partagé (US-070, lot 2)** : `GET`/`POST`/`PUT`/`DELETE` sous `/invitations/team/{équipe}/roster` (propriétaire) et `/invitations/joined/{adhésion}/roster` (président, entraîneur, organisateur) ; `DELETE /invitations/team/{équipe}/roster` reprend l'effectif. Tables `team_roster` et `team_roster_state` (migration `TeamRoster`, à appliquer avant le déploiement). Version par ligne vérifiée dans le `UPDATE`/`DELETE` : conflit = 409 `conflict`.
+ - **Journal (US-070, lot 1)** : `GET /invitations/journal` (propriétaire) et `GET /invitations/joined/{adhésion}/journal` (membre, sans les lignes de liens). Table `team_journal` (migration `TeamJournal`, à appliquer avant le déploiement), 200 lignes et 90 jours au plus par équipe ou match, écriture au mieux.
+ - **Finitions des liens (US-071)** : colonnes `role` et `starts_offset_minutes` sur `invitations` (migration `InvitationFinishing`, à appliquer avant le déploiement) ; purge des liens inutilisés expirés ou révoqués depuis plus de 7 jours à la lecture de la liste ; le rôle du lien ne monte jamais celui d'un membre vers le bas.
+ - **Rôles d'équipe (US-069)** : `PUT /invitations/team/{équipe}/members/{compte}/role` (propriétaire) et `POST /invitations/joined/{adhésion}/links` (président, entraîneur, organisateur). Table `team_roles` (migration `TeamRoles`, à appliquer avant le déploiement). Le rôle n'est jamais lu dans l'instantané publié.
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 85a211a..4f8cae8 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -679,10 +679,12 @@ Critères d'acceptation :
+ - Les conflits de modification sont résolus de façon prévisible et visible.
+ - Le mode hors ligne reste utilisable et se synchronise à la reconnexion.
+ 
+-**Découpage (US-070)** : lot 1 = **journal des modifications** (fait) ; lot 2 = édition de l'effectif par le président et l'entraîneur, côté serveur, avec version par ligne et conflit signalé ; lot 3 = matchs ; lot 4 = hors ligne et reprise à la reconnexion. Le journal vient d'abord pour que les lots suivants y écrivent leurs modifications.
++**Découpage (US-070)** : lot 1 = **journal des modifications** (fait) ; lot 2 = **édition de l'effectif** par le président, l'entraîneur et l'organisateur, côté serveur, avec version par ligne et conflit refusé (fait) ; lot 3 = matchs ; lot 4 = hors ligne et reprise à la reconnexion. Le journal vient d'abord pour que les lots suivants y écrivent leurs modifications.
+ 
+ **Note (US-070, lot 1)** : table `team_journal` (migration `TeamJournal`, à appliquer avant le déploiement ; propriétaire, cible Team ou Match, auteur, nom de l'auteur, personne concernée, valeur, date). Lignes écrites par `InvitationService` : copie publiée ou mise à jour, partage arrêté, membre entré ou retiré, rôle changé, lien créé ou révoqué (un lien créé par un membre porte son nom, une deuxième révocation n'écrit rien). Le propriétaire lit le journal (`GET /invitations/journal?target=&targetId=`), un membre aussi (`GET /invitations/joined/{adhésion}/journal`) mais **sans les lignes de liens**, qui ne regardent que le propriétaire ; un non-membre reçoit « introuvable ». Taille bornée à l'écriture : 200 lignes et 90 jours par équipe ou match. **Le journal est un confort** : s'il ne s'écrit pas, l'action racontée a réussi quand même. L'appli : carte « Journal des modifications » sous le panneau d'invitation (équipe du propriétaire) et sur la page de l'équipe rejointe ; l'auteur s'affiche « Toi » pour soi, son nom pour un membre, « L'organisateur » pour le propriétaire. **Limites** : pas de journal pour les matchs côté membre (page du match invité), pas de copie hors ligne (il se lit avec le réseau) ; les modifications de l'effectif elles-mêmes arrivent au lot 2 ; la date d'une ligne est celle du serveur.
+ 
++**Note (US-070, lot 2)** : décisions de l'utilisateur : un conflit **refuse** la modification (409 `conflict`, rien n'est écrit, l'appli relit l'effectif et montre la ligne de l'autre avec « Modifié par ») ; les droits sont **président (le propriétaire), entraîneur et organisateur** (`RosterRules.CanEdit`, rôle gardé par le serveur, US-069) ; le joueur lit seulement. Tables `team_roster` (une ligne par joueur : identifiant, nom, poste, rôle d'affichage, **version**, auteur de la dernière modification) et `team_roster_state` (migration `TeamRoster`, à appliquer avant le déploiement). **La première lecture d'un éditeur** reprend l'effectif de la copie publiée et le fait gérer par le serveur (sous verrou : une seule création). Dès lors, les membres voient cet effectif (`SharedTeam.RosterManaged`) et **republier l'équipe ne le remplace plus** ; le propriétaire peut « reprendre l'effectif de l'appareil » (`DELETE /invitations/team/{équipe}/roster`), après quoi republier le remplace de nouveau. La version se vérifie dans la requête SQL même (`WHERE version = @attendue`) : deux écritures simultanées ne passent pas toutes les deux. Points d'entrée, pour le propriétaire (`/invitations/team/{équipe}/roster`) et pour un membre (`/invitations/joined/{adhésion}/roster`) : `GET` (lire), `POST` (ajouter), `PUT /{joueur}` (modifier : nom, poste, version lue), `DELETE /{joueur}?expectedVersion=` (retirer). Le journal reçoit ajout, modification, retrait et reprise. L'appli : carte « Effectif partagé » (`RosterEditor`) sur la page de l'équipe rejointe pour un éditeur, et sous le panneau d'invitation pour le propriétaire. **Limites** : l'effectif modifié sur le serveur **ne redescend pas** dans le répertoire de l'appareil du propriétaire (lot 4) ; le niveau, les notes et les liens avec le répertoire n'existent pas côté serveur, donc un joueur ajouté n'est qu'un nom et un poste ; pas de fusion champ par champ (un champ changé par un autre refuse toute la ligne) ; la liste ne se met pas à jour en direct (relecture après chaque écriture ou sur demande) ; les matchs restent en lecture seule (lot 3) ; un joueur ajouté a le rôle d'affichage « joueur ».
++
+ ### US-071 — Finitions des invitations
+ En tant qu'organisateur, je veux des liens d'invitation plus complets afin de mieux les gérer.
+ Priorité : C — Taille : S — Dépend de : US-026
+diff --git a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+index c9a3e16..9f0bdfd 100644
+--- a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
++++ b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+@@ -14,6 +14,30 @@ public static class InvitationEndpoints
+ 
+         endpoints.MapPost("/invitations", CreateAsync).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+         endpoints.MapGet("/invitations", ListAsync).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
++        // US-070, lot 2 : l'effectif partagé, par le propriétaire (équipe) ou par un membre autorisé (adhésion).
++        foreach (var prefix in new[] { "/invitations/team/{teamId:guid}/roster", "/invitations/joined/{invitationId:guid}/roster" })
++        {
++            endpoints.MapGet(prefix, GetRosterAsync)
++                .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
++            endpoints.MapPost(prefix, (RosterEditRequest request, HttpContext http) => RosterAsync(http, async (service, scope) =>
++                Results.Ok(await service.AddRosterMemberAsync(scope, request, http.RequestAborted))))
++                .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
++            endpoints.MapPut(prefix + "/{memberId:guid}", (Guid memberId, RosterEditRequest request, HttpContext http) =>
++                RosterAsync(http, async (service, scope) =>
++                    Results.Ok(await service.UpdateRosterMemberAsync(scope, memberId, request, http.RequestAborted))))
++                .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
++            endpoints.MapDelete(prefix + "/{memberId:guid}", (Guid memberId, int expectedVersion, HttpContext http) =>
++                RosterAsync(http, async (service, scope) =>
++                {
++                    await service.RemoveRosterMemberAsync(scope, memberId, expectedVersion, http.RequestAborted);
++                    return Results.NoContent();
++                }))
++                .RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
++        }
++
++        endpoints.MapDelete("/invitations/team/{teamId:guid}/roster", ReleaseRosterAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(RateLimitPolicy);
+         endpoints.MapGet("/invitations/journal", JournalAsync).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+         endpoints.MapGet("/invitations/joined/{invitationId:guid}/journal", JoinedJournalAsync)
+             .RequireAuthorization()
+@@ -80,6 +104,28 @@ public static class InvitationEndpoints
+         await RunAsync(http, async (service, userId) =>
+             Results.Ok(await service.ListAsync(userId, target, targetId, cancellationToken)));
+ 
++    private static async Task<IResult> RosterAsync(
++        HttpContext http, Func<InvitationService, RosterScope, Task<IResult>> action) =>
++        await RunAsync(http, async (service, userId) =>
++        {
++            var values = http.Request.RouteValues;
++            var scope = values.TryGetValue("invitationId", out var invitation) && Guid.TryParse(invitation?.ToString(), out var invitationId)
++                ? await service.MemberRosterScopeAsync(userId, invitationId, http.RequestAborted)
++                : InvitationService.OwnerRosterScope(userId, Guid.Parse(values["teamId"]!.ToString()!));
++            var result = await action(service, scope);
++            http.Response.Headers.CacheControl = "no-store";
++            return result;
++        });
++
++    private static Task<IResult> GetRosterAsync(HttpContext http, CancellationToken cancellationToken) =>
++        RosterAsync(http, async (service, scope) => Results.Ok(await service.GetRosterAsync(scope, cancellationToken)));
++
++    private static async Task<IResult> ReleaseRosterAsync(Guid teamId, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++            await service.ReleaseRosterAsync(userId, teamId, cancellationToken)
++                ? Results.NoContent()
++                : Problem(404, "not_found", "L'effectif n'est pas géré sur le serveur."));
++
+     private static async Task<IResult> JournalAsync(
+         InvitationTarget target, Guid targetId, HttpContext http, CancellationToken cancellationToken) =>
+         await RunAsync(http, async (service, userId) =>
+diff --git a/src/AlFariq.Api/Invitations/InvitationService.cs b/src/AlFariq.Api/Invitations/InvitationService.cs
+index e50accc..63e5a68 100644
+--- a/src/AlFariq.Api/Invitations/InvitationService.cs
++++ b/src/AlFariq.Api/Invitations/InvitationService.cs
+@@ -4,6 +4,9 @@ using AlFariq.Infrastructure;
+ 
+ namespace AlFariq.Api;
+ 
++/// <summary>Qui agit sur l'effectif partagé, et avec quel rôle (US-070).</summary>
++public readonly record struct RosterScope(Guid OwnerId, Guid TeamId, TeamRole Role, Guid ActorId, string? ActorName);
++
+ /// <summary>La demande est refusée ; le code dit pourquoi, pour que l'appli affiche le bon message.</summary>
+ public sealed class InvitationRequestException : Exception
+ {
+@@ -236,7 +239,18 @@ public sealed class InvitationService
+ 
+         var myRole = (await _store.ListRolesAsync(view.Invitation.OwnerId, view.Invitation.TargetId, cancellationToken))
+             .GetValueOrDefault(userId, TeamRole.Player);
+-        return new SharedTeam(invitationId, team, view.Snapshot.PublishedAt, myRole);
++
++        // US-070 : quand l'effectif est géré sur le serveur, c'est lui que voient les membres.
++        var roster = await _store.ListRosterAsync(view.Invitation.OwnerId, view.Invitation.TargetId, cancellationToken);
++        if (roster is not null)
++        {
++            team = team with
++            {
++                Members = roster.Select(row => new SharedMember(row.Name, row.Role, row.PositionCode)).ToList(),
++            };
++        }
++
++        return new SharedTeam(invitationId, team, view.Snapshot.PublishedAt, myRole, roster is not null);
+     }
+ 
+     /// <summary>Publie la copie d'un match pour ses invités (US-068), ou la remplace.</summary>
+@@ -596,6 +610,172 @@ public sealed class InvitationService
+         return revoked;
+     }
+ 
++    /// <summary>Le propriétaire de l'équipe agit sur l'effectif : il en est le président (US-070).</summary>
++    public static RosterScope OwnerRosterScope(Guid ownerId, Guid teamId) =>
++        new(ownerId, teamId, TeamRole.President, ownerId, null);
++
++    /// <summary>Un membre agit sur l'effectif de l'équipe qu'il a rejointe ; son rôle est celui que le serveur garde.</summary>
++    /// <exception cref="InvitationRequestException"><c>not_found</c> si la personne n'est pas membre d'une équipe.</exception>
++    public async Task<RosterScope> MemberRosterScopeAsync(
++        Guid userId, Guid invitationId, CancellationToken cancellationToken)
++    {
++        var view = await _store.MemberViewAsync(userId, invitationId, cancellationToken);
++        if (view is null || view.Invitation.Target != InvitationTarget.Team)
++        {
++            throw new InvitationRequestException(404, "not_found", "Cette adhésion n'existe pas.");
++        }
++
++        var owner = view.Invitation.OwnerId;
++        var teamId = view.Invitation.TargetId;
++        var role = (await _store.ListRolesAsync(owner, teamId, cancellationToken)).GetValueOrDefault(userId, TeamRole.Player);
++        return new RosterScope(
++            owner, teamId, role, userId, await NameOfAsync(owner, InvitationTarget.Team, teamId, userId, cancellationToken));
++    }
++
++    /// <summary>
++    /// L'effectif partagé. La première lecture d'un éditeur reprend l'effectif de la copie publiée et le gère sur le
++    /// serveur ; republier l'équipe ne le remplace alors plus, jusqu'à ce que le propriétaire le reprenne.
++    /// </summary>
++    /// <exception cref="InvitationRequestException"><c>forbidden</c>, ou <c>not_published</c> si rien n'est publié.</exception>
++    public async Task<RosterView> GetRosterAsync(RosterScope scope, CancellationToken cancellationToken)
++    {
++        var (sport, rows) = await EnsureRosterAsync(scope, cancellationToken);
++        return new RosterView(sport, true, rows.Select(row => row.ToMember()).ToList());
++    }
++
++    /// <summary>Ajoute un joueur à l'effectif partagé.</summary>
++    /// <exception cref="InvitationRequestException"><c>invalid</c>, <c>forbidden</c>, <c>not_published</c>.</exception>
++    public async Task<RosterMember> AddRosterMemberAsync(
++        RosterScope scope, RosterEditRequest request, CancellationToken cancellationToken)
++    {
++        var (sport, rows) = await EnsureRosterAsync(scope, cancellationToken);
++        if (RosterRules.Validate(sport, request) is { } problem)
++        {
++            throw new InvitationRequestException(400, "invalid", problem);
++        }
++
++        if (rows.Count >= SharedTeamRules.MaxMembers)
++        {
++            throw new InvitationRequestException(400, "invalid", "Effectif trop grand.");
++        }
++
++        var row = new RosterRow(
++            Guid.CreateVersion7(), scope.OwnerId, scope.TeamId, request.Name.Trim(), TeamRole.Player,
++            request.PositionCode, 1, scope.ActorId, scope.ActorName, _clock.GetUtcNow());
++        await _store.AddRosterAsync(row, cancellationToken);
++        await RecordAsync(
++            scope.OwnerId, InvitationTarget.Team, scope.TeamId, JournalKind.RosterAdded,
++            scope.ActorId, scope.ActorName, row.Name, null, cancellationToken);
++        return row.ToMember();
++    }
++
++    /// <summary>
++    /// Modifie un joueur dont l'auteur a lu la version. Si quelqu'un l'a changé depuis, rien n'est écrit : la réponse est
++    /// <c>conflict</c> et l'auteur relit l'effectif.
++    /// </summary>
++    /// <exception cref="InvitationRequestException"><c>conflict</c> (409), <c>not_found</c>, <c>invalid</c>, <c>forbidden</c>.</exception>
++    public async Task<RosterMember> UpdateRosterMemberAsync(
++        RosterScope scope, Guid memberId, RosterEditRequest request, CancellationToken cancellationToken)
++    {
++        var (sport, _) = await EnsureRosterAsync(scope, cancellationToken);
++        if (RosterRules.Validate(sport, request) is { } problem)
++        {
++            throw new InvitationRequestException(400, "invalid", problem);
++        }
++
++        var write = await _store.UpdateRosterAsync(
++            scope.OwnerId, scope.TeamId, memberId, request.ExpectedVersion, request.Name.Trim(), request.PositionCode,
++            scope.ActorId, scope.ActorName, _clock.GetUtcNow(), cancellationToken);
++        ThrowIfRefused(write);
++        await RecordAsync(
++            scope.OwnerId, InvitationTarget.Team, scope.TeamId, JournalKind.RosterChanged,
++            scope.ActorId, scope.ActorName, write.Row!.Name, null, cancellationToken);
++        return write.Row.ToMember();
++    }
++
++    /// <summary>Retire un joueur dont l'auteur a lu la version ; même règle de conflit que la modification.</summary>
++    public async Task RemoveRosterMemberAsync(
++        RosterScope scope, Guid memberId, int expectedVersion, CancellationToken cancellationToken)
++    {
++        var (_, rows) = await EnsureRosterAsync(scope, cancellationToken);
++        var name = rows.FirstOrDefault(row => row.Id == memberId)?.Name;
++        ThrowIfRefused(await _store.DeleteRosterAsync(
++            scope.OwnerId, scope.TeamId, memberId, expectedVersion, cancellationToken));
++        await RecordAsync(
++            scope.OwnerId, InvitationTarget.Team, scope.TeamId, JournalKind.RosterRemoved,
++            scope.ActorId, scope.ActorName, name, null, cancellationToken);
++    }
++
++    /// <summary>
++    /// Le propriétaire reprend l'effectif de son appareil : le serveur ne le gère plus, republier le remplace de nouveau.
++    /// Faux s'il n'était pas géré ici.
++    /// </summary>
++    public async Task<bool> ReleaseRosterAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken)
++    {
++        var released = await _store.ReleaseRosterAsync(ownerId, teamId, cancellationToken);
++        if (released)
++        {
++            await RecordAsync(
++                ownerId, InvitationTarget.Team, teamId, JournalKind.RosterReleased, ownerId, null, null, null, cancellationToken);
++        }
++
++        return released;
++    }
++
++    private static void ThrowIfRefused(RosterWrite write)
++    {
++        switch (write.Outcome)
++        {
++            case RosterWriteOutcome.Conflict:
++                throw new InvitationRequestException(
++                    409, "conflict", "Ce joueur a été modifié par quelqu'un d'autre depuis ta lecture.");
++            case RosterWriteOutcome.NotFound:
++                throw new InvitationRequestException(404, "not_found", "Ce joueur n'est plus dans l'effectif.");
++        }
++    }
++
++    private async Task<(string Sport, IReadOnlyList<RosterRow> Rows)> EnsureRosterAsync(
++        RosterScope scope, CancellationToken cancellationToken)
++    {
++        if (!RosterRules.CanEdit(scope.Role))
++        {
++            throw new InvitationRequestException(403, "forbidden", "Ton rôle dans l'équipe ne permet pas de modifier l'effectif.");
++        }
++
++        var snapshot = await _store.GetSnapshotAsync(scope.OwnerId, InvitationTarget.Team, scope.TeamId, cancellationToken);
++        TeamSnapshot? team = null;
++        if (snapshot is not null)
++        {
++            try
++            {
++                team = JsonSerializer.Deserialize<TeamSnapshot>(snapshot.Content, Json);
++            }
++            catch (JsonException)
++            {
++                team = null;
++            }
++        }
++
++        if (team is null || SharedTeamRules.Validate(team) is not null)
++        {
++            throw new InvitationRequestException(404, "not_published", "L'organisateur n'a pas encore publié l'équipe.");
++        }
++
++        var existing = await _store.ListRosterAsync(scope.OwnerId, scope.TeamId, cancellationToken);
++        if (existing is not null)
++        {
++            return (team.SportCode, existing);
++        }
++
++        var now = _clock.GetUtcNow();
++        var seeded = team.Members
++            .Select(member => new RosterRow(
++                Guid.CreateVersion7(), scope.OwnerId, scope.TeamId, member.Name, member.Role, member.PositionCode,
++                1, scope.OwnerId, null, now))
++            .ToList();
++        return (team.SportCode, await _store.SeedRosterAsync(scope.OwnerId, scope.TeamId, seeded, cancellationToken));
++    }
++
+     /// <summary>Le journal d'une équipe ou d'un match, pour son propriétaire (US-070).</summary>
+     public async Task<JournalList> JournalAsync(
+         Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken) =>
+diff --git a/src/AlFariq.Application/Invitations/IInvitationService.cs b/src/AlFariq.Application/Invitations/IInvitationService.cs
+index 19f8d16..bb152d1 100644
+--- a/src/AlFariq.Application/Invitations/IInvitationService.cs
++++ b/src/AlFariq.Application/Invitations/IInvitationService.cs
+@@ -42,9 +42,26 @@ public enum InvitationProblem
+     /// <summary>Mon rôle dans l'équipe ne permet pas cette action (US-069).</summary>
+     Forbidden,
+ 
++    /// <summary>Quelqu'un d'autre a modifié cette ligne depuis ma lecture ; rien n'a été écrit (US-070).</summary>
++    Conflict,
++
+     Server,
+ }
+ 
++/// <summary>
++/// L'effectif partagé que je modifie (US-070) : celui de mon équipe (propriétaire) ou celui de l'équipe que j'ai
++/// rejointe (par mon adhésion).
++/// </summary>
++public readonly record struct RosterTarget(Guid Id, bool IsOwner)
++{
++    public static RosterTarget OfTeam(Guid teamId) => new(teamId, true);
++
++    public static RosterTarget OfMembership(Guid invitationId) => new(invitationId, false);
++
++    /// <summary>Le chemin de l'API, sans barre finale.</summary>
++    public string Path => IsOwner ? $"invitations/team/{Id}/roster" : $"invitations/joined/{Id}/roster";
++}
++
+ /// <summary>Le résultat d'un appel : la valeur, ou le problème.</summary>
+ public sealed record InvitationResult<T>(T? Value, InvitationProblem? Problem)
+ {
+@@ -78,6 +95,22 @@ public interface IInvitationService
+     Task<InvitationResult<JournalList>> GetJoinedJournalAsync(
+         Guid invitationId, CancellationToken cancellationToken = default);
+ 
++    /// <summary>L'effectif partagé ; la première lecture d'un éditeur le fait gérer par le serveur (US-070).</summary>
++    Task<InvitationResult<RosterView>> GetRosterAsync(RosterTarget target, CancellationToken cancellationToken = default);
++
++    Task<InvitationResult<RosterMember>> AddRosterMemberAsync(
++        RosterTarget target, RosterEditRequest request, CancellationToken cancellationToken = default);
++
++    /// <summary>Modifie un joueur dont j'ai lu la version ; <see cref="InvitationProblem.Conflict"/> si elle a changé.</summary>
++    Task<InvitationResult<RosterMember>> UpdateRosterMemberAsync(
++        RosterTarget target, Guid memberId, RosterEditRequest request, CancellationToken cancellationToken = default);
++
++    Task<InvitationResult<bool>> RemoveRosterMemberAsync(
++        RosterTarget target, Guid memberId, int expectedVersion, CancellationToken cancellationToken = default);
++
++    /// <summary>Je reprends l'effectif de mon appareil : republier le remplace de nouveau (propriétaire).</summary>
++    Task<InvitationResult<bool>> ReleaseRosterAsync(Guid teamId, CancellationToken cancellationToken = default);
++
+     Task<InvitationResult<InvitationList>> ListAsync(
+         InvitationTarget target, Guid targetId, CancellationToken cancellationToken = default);
+ 
+diff --git a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+index 37fe7ee..cc42a37 100644
+--- a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
++++ b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+@@ -38,6 +38,33 @@ public sealed class InvitationClient : IInvitationService
+         SendAsync<InvitationList>(
+             HttpMethod.Get, $"invitations?target={target}&targetId={targetId}", null, signedIn: true, cancellationToken);
+ 
++    public Task<InvitationResult<RosterView>> GetRosterAsync(
++        RosterTarget target, CancellationToken cancellationToken = default) =>
++        SendAsync<RosterView>(HttpMethod.Get, target.Path, null, signedIn: true, cancellationToken);
++
++    public Task<InvitationResult<RosterMember>> AddRosterMemberAsync(
++        RosterTarget target, RosterEditRequest request, CancellationToken cancellationToken = default) =>
++        SendAsync<RosterMember>(HttpMethod.Post, target.Path, request, signedIn: true, cancellationToken);
++
++    public Task<InvitationResult<RosterMember>> UpdateRosterMemberAsync(
++        RosterTarget target, Guid memberId, RosterEditRequest request, CancellationToken cancellationToken = default) =>
++        SendAsync<RosterMember>(HttpMethod.Put, $"{target.Path}/{memberId}", request, signedIn: true, cancellationToken);
++
++    public async Task<InvitationResult<bool>> RemoveRosterMemberAsync(
++        RosterTarget target, Guid memberId, int expectedVersion, CancellationToken cancellationToken = default)
++    {
++        var result = await SendAsync<object>(
++            HttpMethod.Delete, $"{target.Path}/{memberId}?expectedVersion={expectedVersion}", null, signedIn: true, cancellationToken);
++        return result.Succeeded ? InvitationResult<bool>.Success(true) : InvitationResult<bool>.Failure(result.Problem!.Value);
++    }
++
++    public async Task<InvitationResult<bool>> ReleaseRosterAsync(Guid teamId, CancellationToken cancellationToken = default)
++    {
++        var result = await SendAsync<object>(
++            HttpMethod.Delete, RosterTarget.OfTeam(teamId).Path, null, signedIn: true, cancellationToken);
++        return result.Succeeded ? InvitationResult<bool>.Success(true) : InvitationResult<bool>.Failure(result.Problem!.Value);
++    }
++
+     public Task<InvitationResult<JournalList>> GetJournalAsync(
+         InvitationTarget target, Guid targetId, CancellationToken cancellationToken = default) =>
+         SendAsync<JournalList>(
+@@ -277,6 +304,7 @@ public sealed class InvitationClient : IInvitationService
+             "locked" => InvitationProblem.Locked,
+             "closed" => InvitationProblem.Closed,
+             "forbidden" => InvitationProblem.Forbidden,
++            "conflict" => InvitationProblem.Conflict,
+             _ => response.StatusCode switch
+             {
+                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => InvitationProblem.Unauthorized,
+diff --git a/src/AlFariq.Domain/Invitations/InvitationContracts.cs b/src/AlFariq.Domain/Invitations/InvitationContracts.cs
+index 7fda4ed..b8a0984 100644
+--- a/src/AlFariq.Domain/Invitations/InvitationContracts.cs
++++ b/src/AlFariq.Domain/Invitations/InvitationContracts.cs
+@@ -132,6 +132,9 @@ public static class ServerTeamRules
+     /// <summary>Les rôles que le propriétaire peut donner : celui de président se transmet, il ne s'attribue pas.</summary>
+     public static bool IsAssignable(TeamRole role) => role is TeamRole.Player or TeamRole.Organizer or TeamRole.Coach;
+ 
++    /// <summary>Peut modifier l'effectif partagé (US-070) : président, entraîneur ou organisateur.</summary>
++    public static bool CanEditRoster(TeamRole role) => RosterRules.CanEdit(role);
++
+     /// <summary>Ce que peut faire un membre de cette équipe.</summary>
+     public static TeamAccess AccessOf(TeamRole role) => new(HasPresident: true, role);
+ }
+diff --git a/src/AlFariq.Domain/Invitations/JournalContracts.cs b/src/AlFariq.Domain/Invitations/JournalContracts.cs
+index a899b99..77a0c2d 100644
+--- a/src/AlFariq.Domain/Invitations/JournalContracts.cs
++++ b/src/AlFariq.Domain/Invitations/JournalContracts.cs
+@@ -26,6 +26,18 @@ public enum JournalKind
+ 
+     /// <summary>Un lien d'invitation a été révoqué.</summary>
+     LinkRevoked,
++
++    /// <summary>Un joueur a été ajouté à l'effectif partagé (<see cref="JournalEntry.SubjectName"/>).</summary>
++    RosterAdded,
++
++    /// <summary>Un joueur de l'effectif partagé a été modifié (nom ou poste).</summary>
++    RosterChanged,
++
++    /// <summary>Un joueur a été retiré de l'effectif partagé.</summary>
++    RosterRemoved,
++
++    /// <summary>Le propriétaire a repris l'effectif de son appareil : republier le remplace de nouveau.</summary>
++    RosterReleased,
+ }
+ 
+ /// <summary>Une ligne du journal.</summary>
+diff --git a/src/AlFariq.Domain/Invitations/RosterContracts.cs b/src/AlFariq.Domain/Invitations/RosterContracts.cs
+new file mode 100644
+index 0000000..bddf079
+--- /dev/null
++++ b/src/AlFariq.Domain/Invitations/RosterContracts.cs
+@@ -0,0 +1,49 @@
++namespace AlFariq.Domain;
++
++/// <summary>
++/// Un joueur de l'effectif partagé (US-070, lot 2). Contrairement à la copie publiée, il a un identifiant et une
++/// version : c'est ce qui permet de refuser une modification faite sur une ligne que quelqu'un d'autre a changée.
++/// </summary>
++/// <param name="Version">Compteur de la ligne ; chaque modification l'augmente de un.</param>
++/// <param name="UpdatedByName">Le nom de celui qui l'a modifiée en dernier ; vide pour le propriétaire.</param>
++public sealed record RosterMember(
++    Guid Id,
++    string Name,
++    TeamRole Role,
++    string? PositionCode,
++    int Version,
++    string? UpdatedByName,
++    DateTimeOffset UpdatedAt);
++
++/// <summary>L'effectif partagé d'une équipe, tel que le voit quelqu'un qui peut le modifier.</summary>
++/// <param name="SportCode">Le sport de l'équipe : il fixe les postes proposés.</param>
++/// <param name="Managed">Vrai quand l'effectif est géré ici : republier l'équipe ne le remplace plus.</param>
++public sealed record RosterView(string SportCode, bool Managed, IReadOnlyList<RosterMember> Members);
++
++/// <summary>Ajouter un joueur, ou modifier celui dont on a lu la version.</summary>
++/// <param name="ExpectedVersion">La version lue ; ignorée à l'ajout.</param>
++public sealed record RosterEditRequest(string Name, string? PositionCode, int ExpectedVersion = 0);
++
++/// <summary>Les règles de l'effectif partagé.</summary>
++public static class RosterRules
++{
++    /// <summary>Qui peut modifier l'effectif : le président (le propriétaire), l'entraîneur et l'organisateur.</summary>
++    public static bool CanEdit(TeamRole role) => role is TeamRole.President or TeamRole.Coach or TeamRole.Organizer;
++
++    /// <summary>Pourquoi la demande est refusée ; null si elle est valable.</summary>
++    public static string? Validate(string sportCode, RosterEditRequest? request)
++    {
++        if (request is null || string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > Player.MaxNameLength)
++        {
++            return "Le nom du joueur est vide ou trop long.";
++        }
++
++        if (request.PositionCode is not null
++            && (SportCatalog.Find(sportCode) is not { } sport || !sport.HasPosition(request.PositionCode)))
++        {
++            return "Poste inconnu.";
++        }
++
++        return null;
++    }
++}
+diff --git a/src/AlFariq.Domain/Invitations/SharedTeamContracts.cs b/src/AlFariq.Domain/Invitations/SharedTeamContracts.cs
+index 65d8f7d..8a961ba 100644
+--- a/src/AlFariq.Domain/Invitations/SharedTeamContracts.cs
++++ b/src/AlFariq.Domain/Invitations/SharedTeamContracts.cs
+@@ -31,8 +31,13 @@ public sealed record SnapshotPublished(DateTimeOffset PublishedAt);
+ /// <param name="MyRole">
+ /// Mon rôle, tel que le serveur le garde (US-069) : jamais lu dans l'instantané, que l'organisateur écrit librement.
+ /// </param>
++/// <param name="RosterManaged">L'effectif est géré sur le serveur (US-070) : <see cref="Team"/> le porte déjà.</param>
+ public sealed record SharedTeam(
+-    Guid InvitationId, TeamSnapshot Team, DateTimeOffset PublishedAt, TeamRole MyRole = TeamRole.Player);
++    Guid InvitationId,
++    TeamSnapshot Team,
++    DateTimeOffset PublishedAt,
++    TeamRole MyRole = TeamRole.Player,
++    bool RosterManaged = false);
+ 
+ /// <summary>Les règles d'un instantané d'équipe (US-067).</summary>
+ public static class SharedTeamRules
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index ae1e42d..3b09d2b 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.43.0",
++      "date": "2026-12-21",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Le président, l'entraîneur et l'organisateur peuvent maintenant modifier ensemble l'effectif d'une équipe partagée : ajouter un joueur, changer son nom ou son poste, le retirer. Si deux personnes modifient le même joueur, la deuxième modification est refusée et l'effectif est relu, avec le nom de celui qui l'a changé. Le journal garde chaque modification. Le propriétaire peut reprendre l'effectif de son appareil à tout moment.",
++            "en": "The president, the coach and the organizer can now edit the squad of a shared team together: add a player, change a name or a position, or remove a player. If two people edit the same player, the second change is refused and the squad is reloaded, showing who changed it. The change log keeps every edit. The owner can take the squad back from their device at any time.",
++            "ar": "يمكن الآن للرئيس والمدرّب والمنظّم تعديل تشكيلة الفريق المشترك معاً: إضافة لاعب أو تغيير اسمه أو مركزه أو إزالته. وإذا عدّل شخصان اللاعب نفسه يُرفض التعديل الثاني وتُعاد قراءة التشكيلة مع اسم من غيّره. ويحتفظ السجل بكل تعديل. ويمكن للمالك استعادة التشكيلة من جهازه في أي وقت."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.42.0",
+       "date": "2026-12-21",
+diff --git a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+index beea40e..9c1df34 100644
+--- a/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/IInvitationStore.cs
+@@ -142,6 +142,30 @@ public interface IInvitationStore
+     /// <summary>Mes rôles dans les équipes que j'ai rejointes, par propriétaire et équipe (US-069).</summary>
+     Task<IReadOnlyDictionary<(Guid OwnerId, Guid TeamId), TeamRole>> RolesOfAsync(Guid userId, CancellationToken cancellationToken);
+ 
++    /// <summary>L'effectif partagé de l'équipe ; null tant qu'il n'est pas géré sur le serveur (US-070).</summary>
++    Task<IReadOnlyList<RosterRow>?> ListRosterAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken);
++
++    /// <summary>
++    /// Prend l'effectif de la copie publiée et le gère sur le serveur ; sans effet s'il l'est déjà. Rend l'effectif
++    /// courant. Sous verrou : deux éditeurs qui ouvrent ensemble ne le créent qu'une fois.
++    /// </summary>
++    Task<IReadOnlyList<RosterRow>> SeedRosterAsync(
++        Guid ownerId, Guid teamId, IReadOnlyList<RosterRow> rows, CancellationToken cancellationToken);
++
++    Task AddRosterAsync(RosterRow row, CancellationToken cancellationToken);
++
++    /// <summary>Modifie la ligne si sa version est celle que l'auteur a lue.</summary>
++    Task<RosterWrite> UpdateRosterAsync(
++        Guid ownerId, Guid teamId, Guid id, int expectedVersion, string name, string? positionCode,
++        Guid actorId, string? actorName, DateTimeOffset now, CancellationToken cancellationToken);
++
++    /// <summary>Retire la ligne si sa version est celle que l'auteur a lue.</summary>
++    Task<RosterWrite> DeleteRosterAsync(
++        Guid ownerId, Guid teamId, Guid id, int expectedVersion, CancellationToken cancellationToken);
++
++    /// <summary>Le propriétaire reprend l'effectif de son appareil : le serveur ne le gère plus. Faux s'il ne l'était pas.</summary>
++    Task<bool> ReleaseRosterAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken);
++
+     /// <summary>Un lien de cet organisateur, par identifiant ; null s'il n'existe pas ou n'est pas à lui (US-070).</summary>
+     Task<InvitationRecord?> GetAsync(Guid ownerId, Guid id, CancellationToken cancellationToken);
+ 
+@@ -184,3 +208,30 @@ public sealed record JournalRecord(
+     InvitationTarget Target,
+     Guid TargetId,
+     JournalEntry Entry);
++
++/// <summary>Une ligne de l'effectif partagé (US-070, lot 2).</summary>
++public sealed record RosterRow(
++    Guid Id,
++    Guid OwnerId,
++    Guid TeamId,
++    string Name,
++    TeamRole Role,
++    string? PositionCode,
++    int Version,
++    Guid UpdatedBy,
++    string? UpdatedByName,
++    DateTimeOffset UpdatedAt)
++{
++    public RosterMember ToMember() => new(Id, Name, Role, PositionCode, Version, UpdatedByName, UpdatedAt);
++}
++
++/// <summary>Le sort d'une écriture sur l'effectif : faite, refusée parce que la ligne a changé, ou ligne disparue.</summary>
++public enum RosterWriteOutcome
++{
++    Done,
++    Conflict,
++    NotFound,
++}
++
++/// <summary>Le résultat d'une écriture ; <see cref="Row"/> est la ligne après l'écriture, ou la ligne courante en cas de conflit.</summary>
++public sealed record RosterWrite(RosterWriteOutcome Outcome, RosterRow? Row);
+diff --git a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+index 769ceea..52dfb00 100644
+--- a/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
++++ b/src/AlFariq.Infrastructure/Invitations/PostgresInvitationStore.cs
+@@ -121,6 +121,225 @@ public sealed class PostgresInvitationStore : IInvitationStore
+             return roles;
+         });
+ 
++    private const string RosterColumns =
++        "id, owner_id, team_id, name, role, position_code, version, updated_by, updated_by_name, updated_at";
++
++    private static RosterRow ReadRoster(DbDataReader reader) => new(
++        reader.GetGuid(0),
++        reader.GetGuid(1),
++        reader.GetGuid(2),
++        reader.GetString(3),
++        Enum.Parse<TeamRole>(reader.GetString(4)),
++        reader.IsDBNull(5) ? null : reader.GetString(5),
++        reader.GetInt32(6),
++        reader.GetGuid(7),
++        reader.IsDBNull(8) ? null : reader.GetString(8),
++        reader.GetFieldValue<DateTimeOffset>(9));
++
++    private static async Task<List<RosterRow>> ReadRosterRowsAsync(
++        DbConnection connection, DbTransaction? transaction, Guid ownerId, Guid teamId, CancellationToken cancellationToken)
++    {
++        await using var command = PostgresSyncStore.Command(
++            connection,
++            transaction,
++            $"SELECT {RosterColumns} FROM alfariq.team_roster WHERE owner_id = @owner AND team_id = @team ORDER BY updated_at, id",
++            ("owner", ownerId),
++            ("team", teamId));
++        var rows = new List<RosterRow>();
++        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++        while (await reader.ReadAsync(cancellationToken))
++        {
++            rows.Add(ReadRoster(reader));
++        }
++
++        return rows;
++    }
++
++    public Task<IReadOnlyList<RosterRow>?> ListRosterAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken) =>
++        WithConnectionAsync<IReadOnlyList<RosterRow>?>(async connection =>
++        {
++            await using (var state = PostgresSyncStore.Command(
++                connection,
++                null,
++                "SELECT 1 FROM alfariq.team_roster_state WHERE owner_id = @owner AND team_id = @team",
++                ("owner", ownerId),
++                ("team", teamId)))
++            {
++                if (await state.ExecuteScalarAsync(cancellationToken) is null)
++                {
++                    return null;
++                }
++            }
++
++            return await ReadRosterRowsAsync(connection, null, ownerId, teamId, cancellationToken);
++        });
++
++    public Task<IReadOnlyList<RosterRow>> SeedRosterAsync(
++        Guid ownerId, Guid teamId, IReadOnlyList<RosterRow> rows, CancellationToken cancellationToken) =>
++        WithConnectionAsync<IReadOnlyList<RosterRow>>(async connection =>
++        {
++            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
++            await using (var gate = PostgresSyncStore.Command(
++                connection,
++                transaction,
++                "SELECT pg_advisory_xact_lock(hashtextextended(@key, 0))",
++                ("key", $"roster:{ownerId}:{teamId}")))
++            {
++                await gate.ExecuteNonQueryAsync(cancellationToken);
++            }
++
++            int started;
++            await using (var state = PostgresSyncStore.Command(
++                connection,
++                transaction,
++                "INSERT INTO alfariq.team_roster_state (owner_id, team_id, started_at) VALUES (@owner, @team, @now) " +
++                "ON CONFLICT DO NOTHING",
++                ("owner", ownerId),
++                ("team", teamId),
++                ("now", rows.Count > 0 ? rows[0].UpdatedAt : DateTimeOffset.UtcNow)))
++            {
++                started = await state.ExecuteNonQueryAsync(cancellationToken);
++            }
++
++            if (started > 0)
++            {
++                foreach (var row in rows)
++                {
++                    await InsertRosterAsync(connection, transaction, row, cancellationToken);
++                }
++            }
++
++            var current = await ReadRosterRowsAsync(connection, transaction, ownerId, teamId, cancellationToken);
++            await transaction.CommitAsync(cancellationToken);
++            return current;
++        });
++
++    private static async Task InsertRosterAsync(
++        DbConnection connection, DbTransaction? transaction, RosterRow row, CancellationToken cancellationToken)
++    {
++        await using var insert = PostgresSyncStore.Command(
++            connection,
++            transaction,
++            $"INSERT INTO alfariq.team_roster ({RosterColumns}) VALUES (@id, @owner, @team, @name, @role, @position, @version, @by, @byName, @at)",
++            ("id", row.Id),
++            ("owner", row.OwnerId),
++            ("team", row.TeamId),
++            ("name", row.Name),
++            ("role", row.Role.ToString()),
++            ("position", row.PositionCode),
++            ("version", row.Version),
++            ("by", row.UpdatedBy),
++            ("byName", row.UpdatedByName),
++            ("at", row.UpdatedAt));
++        await insert.ExecuteNonQueryAsync(cancellationToken);
++    }
++
++    public Task AddRosterAsync(RosterRow row, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await InsertRosterAsync(connection, null, row, cancellationToken);
++            return 0;
++        });
++
++    public Task<RosterWrite> UpdateRosterAsync(
++        Guid ownerId, Guid teamId, Guid id, int expectedVersion, string name, string? positionCode,
++        Guid actorId, string? actorName, DateTimeOffset now, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            // La version se vérifie dans la requête même : deux écritures simultanées ne passent pas toutes les deux.
++            await using (var update = PostgresSyncStore.Command(
++                connection,
++                null,
++                "UPDATE alfariq.team_roster SET name = @name, position_code = @position, version = version + 1, " +
++                "updated_by = @by, updated_by_name = @byName, updated_at = @now " +
++                $"WHERE id = @id AND owner_id = @owner AND team_id = @team AND version = @expected RETURNING {RosterColumns}",
++                ("name", name),
++                ("position", positionCode),
++                ("by", actorId),
++                ("byName", actorName),
++                ("now", now),
++                ("id", id),
++                ("owner", ownerId),
++                ("team", teamId),
++                ("expected", expectedVersion)))
++            await using (var reader = await update.ExecuteReaderAsync(cancellationToken))
++            {
++                if (await reader.ReadAsync(cancellationToken))
++                {
++                    return new RosterWrite(RosterWriteOutcome.Done, ReadRoster(reader));
++                }
++            }
++
++            return await CurrentRosterAsync(connection, ownerId, teamId, id, cancellationToken);
++        });
++
++    public Task<RosterWrite> DeleteRosterAsync(
++        Guid ownerId, Guid teamId, Guid id, int expectedVersion, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using (var delete = PostgresSyncStore.Command(
++                connection,
++                null,
++                "DELETE FROM alfariq.team_roster WHERE id = @id AND owner_id = @owner AND team_id = @team AND version = @expected",
++                ("id", id),
++                ("owner", ownerId),
++                ("team", teamId),
++                ("expected", expectedVersion)))
++            {
++                if (await delete.ExecuteNonQueryAsync(cancellationToken) > 0)
++                {
++                    return new RosterWrite(RosterWriteOutcome.Done, null);
++                }
++            }
++
++            return await CurrentRosterAsync(connection, ownerId, teamId, id, cancellationToken);
++        });
++
++    private static async Task<RosterWrite> CurrentRosterAsync(
++        DbConnection connection, Guid ownerId, Guid teamId, Guid id, CancellationToken cancellationToken)
++    {
++        await using var command = PostgresSyncStore.Command(
++            connection,
++            null,
++            $"SELECT {RosterColumns} FROM alfariq.team_roster WHERE id = @id AND owner_id = @owner AND team_id = @team",
++            ("id", id),
++            ("owner", ownerId),
++            ("team", teamId));
++        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++        return await reader.ReadAsync(cancellationToken)
++            ? new RosterWrite(RosterWriteOutcome.Conflict, ReadRoster(reader))
++            : new RosterWrite(RosterWriteOutcome.NotFound, null);
++    }
++
++    public Task<bool> ReleaseRosterAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
++            await using (var rows = PostgresSyncStore.Command(
++                connection,
++                transaction,
++                "DELETE FROM alfariq.team_roster WHERE owner_id = @owner AND team_id = @team",
++                ("owner", ownerId),
++                ("team", teamId)))
++            {
++                await rows.ExecuteNonQueryAsync(cancellationToken);
++            }
++
++            int released;
++            await using (var state = PostgresSyncStore.Command(
++                connection,
++                transaction,
++                "DELETE FROM alfariq.team_roster_state WHERE owner_id = @owner AND team_id = @team",
++                ("owner", ownerId),
++                ("team", teamId)))
++            {
++                released = await state.ExecuteNonQueryAsync(cancellationToken);
++            }
++
++            await transaction.CommitAsync(cancellationToken);
++            return released > 0;
++        });
++
+     public Task<InvitationRecord?> GetAsync(Guid ownerId, Guid id, CancellationToken cancellationToken) =>
+         WithConnectionAsync(async connection =>
+         {
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261226000000_TeamRoster.Designer.cs b/src/AlFariq.Infrastructure/Migrations/20261226000000_TeamRoster.Designer.cs
+new file mode 100644
+index 0000000..a04399f
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261226000000_TeamRoster.Designer.cs
+@@ -0,0 +1,28 @@
++// <auto-generated />
++using AlFariq.Infrastructure;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Infrastructure;
++using Microsoft.EntityFrameworkCore.Migrations;
++using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++[DbContext(typeof(AlFariqDbContext))]
++[Migration("20261226000000_TeamRoster")]
++partial class TeamRoster
++{
++    /// <inheritdoc />
++    protected override void BuildTargetModel(ModelBuilder modelBuilder)
++    {
++#pragma warning disable 612, 618
++        modelBuilder
++            .HasDefaultSchema("alfariq")
++            .HasAnnotation("ProductVersion", "10.0.0")
++            .HasAnnotation("Relational:MaxIdentifierLength", 63);
++
++        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
++#pragma warning restore 612, 618
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/Migrations/20261226000000_TeamRoster.cs b/src/AlFariq.Infrastructure/Migrations/20261226000000_TeamRoster.cs
+new file mode 100644
+index 0000000..d8fa29a
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Migrations/20261226000000_TeamRoster.cs
+@@ -0,0 +1,63 @@
++using Microsoft.EntityFrameworkCore.Migrations;
++
++#nullable disable
++
++namespace AlFariq.Infrastructure.Migrations;
++
++/// <summary>
++/// L'effectif partagé d'une équipe, géré sur le serveur (US-070, lot 2) : une ligne par joueur avec une version, pour
++/// refuser une modification faite sur une ligne que quelqu'un d'autre a changée. <c>team_roster_state</c> dit si
++/// l'effectif est géré ici (une équipe sans joueur peut l'être). Écrit par l'API seule ; RLS sans politique.
++/// </summary>
++public partial class TeamRoster : Migration
++{
++    protected override void Up(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.Sql("""
++            CREATE TABLE alfariq.team_roster (
++                id uuid NOT NULL PRIMARY KEY,
++                owner_id uuid NOT NULL,
++                team_id uuid NOT NULL,
++                name text NOT NULL,
++                role text NOT NULL,
++                position_code text NULL,
++                version integer NOT NULL,
++                updated_by uuid NOT NULL,
++                updated_by_name text NULL,
++                updated_at timestamptz NOT NULL,
++                CONSTRAINT ck_team_roster_role CHECK (role IN ('Player', 'Organizer', 'Coach', 'President'))
++            )
++            """);
++        migrationBuilder.Sql("CREATE INDEX ix_team_roster_team ON alfariq.team_roster (owner_id, team_id)");
++        migrationBuilder.Sql("""
++            CREATE TABLE alfariq.team_roster_state (
++                owner_id uuid NOT NULL,
++                team_id uuid NOT NULL,
++                started_at timestamptz NOT NULL,
++                CONSTRAINT pk_team_roster_state PRIMARY KEY (owner_id, team_id)
++            )
++            """);
++        foreach (var table in new[] { "team_roster", "team_roster_state" })
++        {
++            migrationBuilder.Sql($"ALTER TABLE alfariq.{table} ENABLE ROW LEVEL SECURITY");
++            migrationBuilder.Sql($$"""
++                DO $$
++                BEGIN
++                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
++                        REVOKE ALL ON alfariq.{{table}} FROM anon;
++                    END IF;
++                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
++                        REVOKE ALL ON alfariq.{{table}} FROM authenticated;
++                    END IF;
++                END
++                $$
++                """);
++        }
++    }
++
++    protected override void Down(MigrationBuilder migrationBuilder)
++    {
++        migrationBuilder.Sql("DROP TABLE IF EXISTS alfariq.team_roster_state");
++        migrationBuilder.Sql("DROP TABLE IF EXISTS alfariq.team_roster");
++    }
++}
+diff --git a/src/AlFariq.UI/Components/RosterEditor.razor b/src/AlFariq.UI/Components/RosterEditor.razor
+new file mode 100644
+index 0000000..713c026
+--- /dev/null
++++ b/src/AlFariq.UI/Components/RosterEditor.razor
+@@ -0,0 +1,223 @@
++@using AlFariq.Application.Invitations
++@inject IStringLocalizer<Strings> L
++@inject IInvitationService Invitations
++
++@* US-070 (lot 2) : l'effectif partagé, modifiable par le président, l'entraîneur et l'organisateur. Chaque ligne porte
++   une version : si quelqu'un l'a changée entre-temps, la modification est refusée et l'effectif est relu. *@
++@if (Invitations.IsAvailable && Invitations.IsSignedIn)
++{
++    <div class="card">
++        <h2>@L["Roster_Title"]</h2>
++        <p class="hint">@L["Roster_Hint"]</p>
++        <div role="status">
++            @if (_error is not null)
++            {
++                <p class="field__error" role="alert">@L[_error]</p>
++            }
++            @if (_note is not null)
++            {
++                <p class="form-success">@L[_note]</p>
++            }
++        </div>
++
++        @if (_view is null)
++        {
++            <div class="actions">
++                <button type="button" class="button button--small" disabled="@_busy" @onclick="LoadAsync">@L["Roster_Open"]</button>
++            </div>
++        }
++        else
++        {
++            <ul class="player-list">
++                @foreach (var member in _view.Members)
++                {
++                    var draft = _drafts[member.Id];
++                    <li @key="member.Id">
++                        <div class="field">
++                            <label for="roster-name-@_uid-@member.Id">@L["Roster_Name"]</label>
++                            <input id="roster-name-@_uid-@member.Id" type="text" dir="auto" maxlength="@Player.MaxNameLength"
++                                   value="@draft.Name" @onchange="args => draft.Name = args.Value?.ToString() ?? string.Empty" />
++                        </div>
++                        <div class="field">
++                            <label for="roster-pos-@_uid-@member.Id">@L["Roster_Position"]</label>
++                            <select id="roster-pos-@_uid-@member.Id"
++                                    @onchange="args => draft.Position = string.IsNullOrEmpty(args.Value?.ToString()) ? null : args.Value!.ToString()">
++                                <option value="" selected="@(draft.Position is null)">@L["Roster_NoPosition"]</option>
++                                @foreach (var positionCode in Positions)
++                                {
++                                    <option value="@positionCode" selected="@(draft.Position == positionCode)">@L[SportLabels.PositionKey(positionCode)]</option>
++                                }
++                            </select>
++                        </div>
++                        @if (!string.IsNullOrWhiteSpace(member.UpdatedByName))
++                        {
++                            <span class="hint">@L["Roster_UpdatedBy", member.UpdatedByName]</span>
++                        }
++                        <div class="actions">
++                            <button type="button" class="button button--small" disabled="@_busy"
++                                    @onclick="() => SaveAsync(member)">@L["Roster_Save"]</button>
++                            <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                                    @onclick="() => RemoveAsync(member)">@L["Roster_Remove"]</button>
++                        </div>
++                    </li>
++                }
++            </ul>
++            <form @onsubmit="AddAsync" @onsubmit:preventDefault>
++                <div class="field">
++                    <label for="roster-new-@_uid">@L["Roster_NewName"]</label>
++                    <input id="roster-new-@_uid" type="text" dir="auto" maxlength="@Player.MaxNameLength" @bind="_newName" />
++                </div>
++                <div class="actions">
++                    <button type="submit" class="button button--small" disabled="@_busy">@L["Roster_Add"]</button>
++                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                            @onclick="LoadAsync">@L["Journal_Refresh"]</button>
++                </div>
++            </form>
++        }
++
++        @if (Target.IsOwner)
++        {
++            <p class="hint">@L["Roster_ReleaseHint"]</p>
++            <div class="actions">
++                <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                        @onclick="ReleaseAsync">@L["Roster_Release"]</button>
++            </div>
++        }
++    </div>
++}
++
++@code {
++    private sealed class Draft
++    {
++        public string Name { get; set; } = string.Empty;
++
++        public string? Position { get; set; }
++    }
++
++    private readonly string _uid = Guid.NewGuid().ToString("N")[..6];
++    private readonly Dictionary<Guid, Draft> _drafts = [];
++    private RosterView? _view;
++    private string _newName = string.Empty;
++    private string? _error;
++    private string? _note;
++    private bool _busy;
++
++    [Parameter, EditorRequired]
++    public RosterTarget Target { get; set; }
++
++    private IReadOnlyList<string> Positions => SportCatalog.Find(_view?.SportCode)?.PositionCodes ?? [];
++
++    private void Show(RosterView view)
++    {
++        _view = view;
++        _drafts.Clear();
++        foreach (var member in view.Members)
++        {
++            _drafts[member.Id] = new Draft { Name = member.Name, Position = member.PositionCode };
++        }
++    }
++
++    private async Task LoadAsync()
++    {
++        _busy = true;
++        _error = null;
++        _note = null;
++        try
++        {
++            var result = await Invitations.GetRosterAsync(Target);
++            if (result.Succeeded)
++            {
++                Show(result.Value!);
++            }
++            else
++            {
++                _error = InvitePanel.ProblemKey(result.Problem!.Value);
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    private Task AddAsync() => RunAsync(async () =>
++    {
++        if (string.IsNullOrWhiteSpace(_newName))
++        {
++            return null;
++        }
++
++        var result = await Invitations.AddRosterMemberAsync(Target, new RosterEditRequest(_newName.Trim(), null));
++        if (result.Succeeded)
++        {
++            _newName = string.Empty;
++        }
++
++        return result.Succeeded ? null : result.Problem;
++    });
++
++    private Task SaveAsync(RosterMember member) => RunAsync(async () =>
++    {
++        var draft = _drafts[member.Id];
++        var result = await Invitations.UpdateRosterMemberAsync(
++            Target, member.Id, new RosterEditRequest(draft.Name, draft.Position, member.Version));
++        return result.Succeeded ? null : result.Problem;
++    });
++
++    private Task RemoveAsync(RosterMember member) => RunAsync(async () =>
++    {
++        var result = await Invitations.RemoveRosterMemberAsync(Target, member.Id, member.Version);
++        return result.Succeeded ? null : result.Problem;
++    });
++
++    private async Task ReleaseAsync()
++    {
++        _busy = true;
++        _error = null;
++        _note = null;
++        try
++        {
++            var result = await Invitations.ReleaseRosterAsync(Target.Id);
++            if (result.Succeeded)
++            {
++                _view = null;
++                _note = "Roster_Released";
++            }
++            else
++            {
++                _error = InvitePanel.ProblemKey(result.Problem!.Value);
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    // Après une écriture, on relit l'effectif : c'est ce qui rend un conflit visible (la ligne de l'autre apparaît).
++    private async Task RunAsync(Func<Task<InvitationProblem?>> write)
++    {
++        if (_busy)
++        {
++            return;
++        }
++
++        _busy = true;
++        _error = null;
++        _note = null;
++        try
++        {
++            var problem = await write();
++            _error = problem is { } failed ? InvitePanel.ProblemKey(failed) : null;
++            var fresh = await Invitations.GetRosterAsync(Target);
++            if (fresh.Succeeded)
++            {
++                Show(fresh.Value!);
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++}
+diff --git a/src/AlFariq.UI/Pages/SharedTeamPage.razor b/src/AlFariq.UI/Pages/SharedTeamPage.razor
+index 018a9eb..e9c1b74 100644
+--- a/src/AlFariq.UI/Pages/SharedTeamPage.razor
++++ b/src/AlFariq.UI/Pages/SharedTeamPage.razor
+@@ -103,6 +103,11 @@
+             <MemberInvite InvitationId="InvitationId" />
+         }
+ 
++        @if (ServerTeamRules.CanEditRoster(shared.MyRole))
++        {
++            <RosterEditor Target="RosterTarget.OfMembership(InvitationId)" />
++        }
++
+         <ChangeJournal InvitationId="InvitationId" />
+ 
+         <div class="card">
+diff --git a/src/AlFariq.UI/Pages/TeamDetails.razor b/src/AlFariq.UI/Pages/TeamDetails.razor
+index 193104a..1dc3809 100644
+--- a/src/AlFariq.UI/Pages/TeamDetails.razor
++++ b/src/AlFariq.UI/Pages/TeamDetails.razor
+@@ -1,5 +1,6 @@
+ @page "/equipes/{Id:guid}"
+ @using AlFariq.Application
++@using AlFariq.Application.Invitations
+ @inject IStringLocalizer<Strings> L
+ @inject TeamService Service
+ @inject PlayerService Directory
+@@ -209,6 +210,7 @@
+             <InvitePanel Target="InvitationTarget.Team" TargetId="team.Id" Title="@team.Name"
+                          DefaultPlaces="@Math.Max(team.PlayersPerSide * 2, 10)"
+                          Snapshot="TeamSnapshotBuilder.Build(sheet, Clock.GetUtcNow())" />
++            <RosterEditor Target="RosterTarget.OfTeam(team.Id)" />
+             <ChangeJournal Target="InvitationTarget.Team" TargetId="team.Id" />
+         }
+ 
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index 499c31a..1df341d 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -912,6 +912,25 @@
+   <data name="Journal_Kind_RoleChanged" xml:space="preserve"><value>{0} منح {1} دور «{2}».</value></data>
+   <data name="Journal_Kind_LinkCreated" xml:space="preserve"><value>{0} أنشأ رابط دعوة.</value></data>
+   <data name="Journal_Kind_LinkRevoked" xml:space="preserve"><value>{0} ألغى رابط دعوة.</value></data>
++  <data name="Roster_Title" xml:space="preserve"><value>التشكيلة المشتركة</value></data>
++  <data name="Roster_Hint" xml:space="preserve"><value>يمكن للرئيس والمدرّب والمنظّم تعديل تشكيلة الفريق المشترك. إذا عدّل شخصان اللاعب نفسه يُرفض التعديل الثاني وتُعاد قراءة التشكيلة.</value></data>
++  <data name="Roster_Open" xml:space="preserve"><value>تعديل التشكيلة المشتركة</value></data>
++  <data name="Roster_Name" xml:space="preserve"><value>اسم اللاعب</value></data>
++  <data name="Roster_Position" xml:space="preserve"><value>المركز</value></data>
++  <data name="Roster_NoPosition" xml:space="preserve"><value>بلا مركز</value></data>
++  <data name="Roster_UpdatedBy" xml:space="preserve"><value>عدّله {0}</value></data>
++  <data name="Roster_Save" xml:space="preserve"><value>حفظ</value></data>
++  <data name="Roster_Remove" xml:space="preserve"><value>إزالة</value></data>
++  <data name="Roster_NewName" xml:space="preserve"><value>لاعب جديد</value></data>
++  <data name="Roster_Add" xml:space="preserve"><value>إضافة</value></data>
++  <data name="Roster_Release" xml:space="preserve"><value>استعادة التشكيلة من هذا الجهاز</value></data>
++  <data name="Roster_ReleaseHint" xml:space="preserve"><value>ما دامت التشكيلة تُدار هنا فإن إعادة نشر الفريق لا تستبدلها. استعادتها تعيد التحكم إلى جهازك.</value></data>
++  <data name="Roster_Released" xml:space="preserve"><value>أصبحت التشكيلة من جديد تشكيلة جهازك.</value></data>
++  <data name="Invite_Problem_Conflict" xml:space="preserve"><value>عدّل شخص آخر هذا اللاعب قبلك: لم يُكتب شيء وأُعيدت قراءة التشكيلة.</value></data>
++  <data name="Journal_Kind_RosterAdded" xml:space="preserve"><value>{0} أضاف {1} إلى التشكيلة.</value></data>
++  <data name="Journal_Kind_RosterChanged" xml:space="preserve"><value>{0} عدّل {1} في التشكيلة.</value></data>
++  <data name="Journal_Kind_RosterRemoved" xml:space="preserve"><value>{0} أزال {1} من التشكيلة.</value></data>
++  <data name="Journal_Kind_RosterReleased" xml:space="preserve"><value>{0} استعاد التشكيلة من الجهاز.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index b9224fb..b2f16ff 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -912,6 +912,25 @@
+   <data name="Journal_Kind_RoleChanged" xml:space="preserve"><value>{0} gave {1} the role “{2}”.</value></data>
+   <data name="Journal_Kind_LinkCreated" xml:space="preserve"><value>{0} created an invitation link.</value></data>
+   <data name="Journal_Kind_LinkRevoked" xml:space="preserve"><value>{0} revoked an invitation link.</value></data>
++  <data name="Roster_Title" xml:space="preserve"><value>Shared squad</value></data>
++  <data name="Roster_Hint" xml:space="preserve"><value>The president, the coach and the organizer can edit the squad of the shared team. If two people edit the same player, the second change is refused and the squad is reloaded.</value></data>
++  <data name="Roster_Open" xml:space="preserve"><value>Edit the shared squad</value></data>
++  <data name="Roster_Name" xml:space="preserve"><value>Player name</value></data>
++  <data name="Roster_Position" xml:space="preserve"><value>Position</value></data>
++  <data name="Roster_NoPosition" xml:space="preserve"><value>No position</value></data>
++  <data name="Roster_UpdatedBy" xml:space="preserve"><value>Edited by {0}</value></data>
++  <data name="Roster_Save" xml:space="preserve"><value>Save</value></data>
++  <data name="Roster_Remove" xml:space="preserve"><value>Remove</value></data>
++  <data name="Roster_NewName" xml:space="preserve"><value>New player</value></data>
++  <data name="Roster_Add" xml:space="preserve"><value>Add</value></data>
++  <data name="Roster_Release" xml:space="preserve"><value>Take the squad back from this device</value></data>
++  <data name="Roster_ReleaseHint" xml:space="preserve"><value>While the squad is managed here, republishing the team does not replace it. Taking it back gives control to your device.</value></data>
++  <data name="Roster_Released" xml:space="preserve"><value>The squad is now your device's squad again.</value></data>
++  <data name="Invite_Problem_Conflict" xml:space="preserve"><value>Someone changed this player before you: nothing was written, the squad was reloaded.</value></data>
++  <data name="Journal_Kind_RosterAdded" xml:space="preserve"><value>{0} added {1} to the squad.</value></data>
++  <data name="Journal_Kind_RosterChanged" xml:space="preserve"><value>{0} edited {1} in the squad.</value></data>
++  <data name="Journal_Kind_RosterRemoved" xml:space="preserve"><value>{0} removed {1} from the squad.</value></data>
++  <data name="Journal_Kind_RosterReleased" xml:space="preserve"><value>{0} took the squad back from the device.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index b2a3b13..99f4383 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -932,6 +932,25 @@
+   <data name="Journal_Kind_RoleChanged" xml:space="preserve"><value>{0} a donné le rôle « {2} » à {1}.</value></data>
+   <data name="Journal_Kind_LinkCreated" xml:space="preserve"><value>{0} a créé un lien d'invitation.</value></data>
+   <data name="Journal_Kind_LinkRevoked" xml:space="preserve"><value>{0} a révoqué un lien d'invitation.</value></data>
++  <data name="Roster_Title" xml:space="preserve"><value>Effectif partagé</value></data>
++  <data name="Roster_Hint" xml:space="preserve"><value>Le président, l'entraîneur et l'organisateur peuvent modifier l'effectif de l'équipe partagée. Si deux personnes modifient le même joueur, la deuxième modification est refusée et l'effectif est relu.</value></data>
++  <data name="Roster_Open" xml:space="preserve"><value>Modifier l'effectif partagé</value></data>
++  <data name="Roster_Name" xml:space="preserve"><value>Nom du joueur</value></data>
++  <data name="Roster_Position" xml:space="preserve"><value>Poste</value></data>
++  <data name="Roster_NoPosition" xml:space="preserve"><value>Aucun poste</value></data>
++  <data name="Roster_UpdatedBy" xml:space="preserve"><value>Modifié par {0}</value></data>
++  <data name="Roster_Save" xml:space="preserve"><value>Enregistrer</value></data>
++  <data name="Roster_Remove" xml:space="preserve"><value>Retirer</value></data>
++  <data name="Roster_NewName" xml:space="preserve"><value>Nouveau joueur</value></data>
++  <data name="Roster_Add" xml:space="preserve"><value>Ajouter</value></data>
++  <data name="Roster_Release" xml:space="preserve"><value>Reprendre l'effectif de l'appareil</value></data>
++  <data name="Roster_ReleaseHint" xml:space="preserve"><value>Tant que l'effectif est géré ici, republier l'équipe ne le remplace pas. Le reprendre rend la main à ton appareil.</value></data>
++  <data name="Roster_Released" xml:space="preserve"><value>L'effectif est de nouveau celui de ton appareil.</value></data>
++  <data name="Invite_Problem_Conflict" xml:space="preserve"><value>Quelqu'un a modifié ce joueur avant toi : rien n'a été écrit, l'effectif est relu.</value></data>
++  <data name="Journal_Kind_RosterAdded" xml:space="preserve"><value>{0} a ajouté {1} à l'effectif.</value></data>
++  <data name="Journal_Kind_RosterChanged" xml:space="preserve"><value>{0} a modifié {1} dans l'effectif.</value></data>
++  <data name="Journal_Kind_RosterRemoved" xml:space="preserve"><value>{0} a retiré {1} de l'effectif.</value></data>
++  <data name="Journal_Kind_RosterReleased" xml:space="preserve"><value>{0} a repris l'effectif de son appareil.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>
+diff --git a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+index 6df91e9..ecb5357 100644
+--- a/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
++++ b/tests/AlFariq.Api.Tests/InMemoryInvitationStore.cs
+@@ -403,4 +403,101 @@ public sealed class InMemoryInvitationStore : IInvitationStore
+                 .ToList());
+         }
+     }
++
++    private readonly Dictionary<(Guid Owner, Guid Team), List<RosterRow>> _rosters = [];
++
++    public Task<IReadOnlyList<RosterRow>?> ListRosterAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult<IReadOnlyList<RosterRow>?>(
++                _rosters.TryGetValue((ownerId, teamId), out var rows) ? rows.ToList() : null);
++        }
++    }
++
++    public Task<IReadOnlyList<RosterRow>> SeedRosterAsync(
++        Guid ownerId, Guid teamId, IReadOnlyList<RosterRow> rows, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            if (!_rosters.TryGetValue((ownerId, teamId), out var current))
++            {
++                current = [.. rows];
++                _rosters[(ownerId, teamId)] = current;
++            }
++
++            return Task.FromResult<IReadOnlyList<RosterRow>>(current.ToList());
++        }
++    }
++
++    public Task AddRosterAsync(RosterRow row, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            _rosters[(row.OwnerId, row.TeamId)].Add(row);
++        }
++
++        return Task.CompletedTask;
++    }
++
++    public Task<RosterWrite> UpdateRosterAsync(
++        Guid ownerId, Guid teamId, Guid id, int expectedVersion, string name, string? positionCode,
++        Guid actorId, string? actorName, DateTimeOffset now, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            var rows = _rosters[(ownerId, teamId)];
++            var index = rows.FindIndex(row => row.Id == id);
++            if (index < 0)
++            {
++                return Task.FromResult(new RosterWrite(RosterWriteOutcome.NotFound, null));
++            }
++
++            if (rows[index].Version != expectedVersion)
++            {
++                return Task.FromResult(new RosterWrite(RosterWriteOutcome.Conflict, rows[index]));
++            }
++
++            rows[index] = rows[index] with
++            {
++                Name = name,
++                PositionCode = positionCode,
++                Version = rows[index].Version + 1,
++                UpdatedBy = actorId,
++                UpdatedByName = actorName,
++                UpdatedAt = now,
++            };
++            return Task.FromResult(new RosterWrite(RosterWriteOutcome.Done, rows[index]));
++        }
++    }
++
++    public Task<RosterWrite> DeleteRosterAsync(
++        Guid ownerId, Guid teamId, Guid id, int expectedVersion, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            var rows = _rosters[(ownerId, teamId)];
++            var index = rows.FindIndex(row => row.Id == id);
++            if (index < 0)
++            {
++                return Task.FromResult(new RosterWrite(RosterWriteOutcome.NotFound, null));
++            }
++
++            if (rows[index].Version != expectedVersion)
++            {
++                return Task.FromResult(new RosterWrite(RosterWriteOutcome.Conflict, rows[index]));
++            }
++
++            rows.RemoveAt(index);
++            return Task.FromResult(new RosterWrite(RosterWriteOutcome.Done, null));
++        }
++    }
++
++    public Task<bool> ReleaseRosterAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken)
++    {
++        lock (_gate)
++        {
++            return Task.FromResult(_rosters.Remove((ownerId, teamId)));
++        }
++    }
+ }
+diff --git a/tests/AlFariq.Api.Tests/RosterServiceTests.cs b/tests/AlFariq.Api.Tests/RosterServiceTests.cs
+new file mode 100644
+index 0000000..8a2f170
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/RosterServiceTests.cs
+@@ -0,0 +1,288 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>US-070 (lot 2) : l'effectif partagé, modifié à plusieurs, avec une version par joueur.</summary>
++public class RosterServiceTests
++{
++    private const string LinkBase = "https://api.example.test";
++
++    private static readonly DateTimeOffset Start = new(2026, 12, 21, 10, 0, 0, TimeSpan.Zero);
++    private static readonly string Goalkeeper = SportCatalog.Find(SportCatalog.FootballCode)!.PositionCodes[0];
++
++    private readonly InMemoryInvitationStore _store = new();
++    private readonly InvitationService _service;
++    private readonly Guid _owner = Guid.NewGuid();
++    private readonly Guid _teamId = Guid.NewGuid();
++    private DateTimeOffset _now = Start;
++
++    public RosterServiceTests() => _service = new InvitationService(_store, new Clock(this));
++
++    private static TeamSnapshot Team(params SharedMember[] members) => new(
++        "Les Aigles", SportCatalog.FootballCode, "green", 5, members, []);
++
++    private Task PublishAsync(params SharedMember[] members) =>
++        _service.PublishTeamAsync(_owner, _teamId, Team(members), CancellationToken.None);
++
++    private async Task<RosterScope> MemberAsync(string name, TeamRole role)
++    {
++        var created = await _service.CreateAsync(
++            _owner,
++            new CreateInvitationRequest(InvitationTarget.Team, _teamId, "Les Aigles", null, null, 20, 7),
++            LinkBase,
++            CancellationToken.None);
++        var token = created.Link[(created.Link.LastIndexOf('/') + 1)..];
++        var user = Guid.NewGuid();
++        var accepted = await _service.AcceptAsync(user, new AcceptInvitationRequest(token, name), CancellationToken.None);
++        if (role != TeamRole.Player)
++        {
++            await _service.SetMemberRoleAsync(_owner, _teamId, user, new SetRoleRequest(role), CancellationToken.None);
++        }
++
++        return await _service.MemberRosterScopeAsync(user, accepted.Joined.InvitationId, CancellationToken.None);
++    }
++
++    private RosterScope Owner() => InvitationService.OwnerRosterScope(_owner, _teamId);
++
++    private static async Task<string> CodeOfAsync(Func<Task> action) =>
++        (await action.Should().ThrowAsync<InvitationRequestException>()).Which.Code;
++
++    [Fact]
++    public async Task The_first_read_by_an_editor_takes_the_squad_of_the_published_copy()
++    {
++        // Arrange
++        await PublishAsync(new SharedMember("Karim", TeamRole.Player, Goalkeeper), new SharedMember("Sami", TeamRole.Coach, null));
++        var coach = await MemberAsync("Nadia", TeamRole.Coach);
++
++        // Act
++        var view = await _service.GetRosterAsync(coach, CancellationToken.None);
++
++        // Assert
++        view.Managed.Should().BeTrue();
++        view.SportCode.Should().Be(SportCatalog.FootballCode);
++        view.Members.Select(member => member.Name).Should().Equal("Karim", "Sami");
++        view.Members.Should().OnlyContain(member => member.Version == 1);
++    }
++
++    [Fact]
++    public async Task A_player_cannot_open_or_edit_the_squad()
++    {
++        // Arrange
++        await PublishAsync(new SharedMember("Karim", TeamRole.Player, null));
++        var player = await MemberAsync("Nadia", TeamRole.Player);
++
++        // Act
++        var read = await CodeOfAsync(() => _service.GetRosterAsync(player, CancellationToken.None));
++        var add = await CodeOfAsync(() => _service.AddRosterMemberAsync(player, new RosterEditRequest("Yanis", null), CancellationToken.None));
++
++        // Assert
++        read.Should().Be("forbidden");
++        add.Should().Be("forbidden");
++    }
++
++    [Fact]
++    public async Task Nothing_can_be_edited_before_the_team_is_published()
++    {
++        // Arrange
++        var owner = Owner();
++
++        // Act
++        var code = await CodeOfAsync(() => _service.GetRosterAsync(owner, CancellationToken.None));
++
++        // Assert
++        code.Should().Be("not_published");
++    }
++
++    [Fact]
++    public async Task Someone_who_is_not_a_member_has_no_scope()
++    {
++        // Arrange
++        await PublishAsync();
++
++        // Act
++        var code = await CodeOfAsync(() => _service.MemberRosterScopeAsync(Guid.NewGuid(), Guid.NewGuid(), CancellationToken.None));
++
++        // Assert
++        code.Should().Be("not_found");
++    }
++
++    [Fact]
++    public async Task An_organizer_adds_a_player_and_the_journal_remembers_who()
++    {
++        // Arrange
++        await PublishAsync();
++        var organizer = await MemberAsync("Nadia", TeamRole.Organizer);
++
++        // Act
++        var added = await _service.AddRosterMemberAsync(organizer, new RosterEditRequest("  Yanis ", Goalkeeper), CancellationToken.None);
++        var journal = await _service.JournalAsync(_owner, InvitationTarget.Team, _teamId, CancellationToken.None);
++
++        // Assert
++        added.Name.Should().Be("Yanis");
++        added.Version.Should().Be(1);
++        added.UpdatedByName.Should().Be("Nadia");
++        journal.Entries.First().Kind.Should().Be(JournalKind.RosterAdded);
++        journal.Entries.First().SubjectName.Should().Be("Yanis");
++        journal.Entries.First().ActorName.Should().Be("Nadia");
++    }
++
++    [Fact]
++    public async Task An_edit_with_the_version_that_was_read_is_written_and_raises_the_version()
++    {
++        // Arrange
++        await PublishAsync(new SharedMember("Karim", TeamRole.Player, null));
++        var coach = await MemberAsync("Nadia", TeamRole.Coach);
++        var karim = (await _service.GetRosterAsync(coach, CancellationToken.None)).Members.Single();
++
++        // Act
++        var updated = await _service.UpdateRosterMemberAsync(
++            coach, karim.Id, new RosterEditRequest("Karim B.", Goalkeeper, karim.Version), CancellationToken.None);
++
++        // Assert
++        updated.Version.Should().Be(2);
++        updated.Name.Should().Be("Karim B.");
++        updated.PositionCode.Should().Be(Goalkeeper);
++        updated.UpdatedByName.Should().Be("Nadia");
++    }
++
++    [Fact]
++    public async Task The_second_editor_of_the_same_version_is_refused_and_nothing_is_overwritten()
++    {
++        // Arrange
++        await PublishAsync(new SharedMember("Karim", TeamRole.Player, null));
++        var coach = await MemberAsync("Nadia", TeamRole.Coach);
++        var organizer = await MemberAsync("Omar", TeamRole.Organizer);
++        var read = (await _service.GetRosterAsync(coach, CancellationToken.None)).Members.Single();
++        await _service.UpdateRosterMemberAsync(
++            coach, read.Id, new RosterEditRequest("Karim par Nadia", null, read.Version), CancellationToken.None);
++
++        // Act
++        var code = await CodeOfAsync(() => _service.UpdateRosterMemberAsync(
++            organizer, read.Id, new RosterEditRequest("Karim par Omar", null, read.Version), CancellationToken.None));
++        var current = (await _service.GetRosterAsync(organizer, CancellationToken.None)).Members.Single();
++
++        // Assert
++        code.Should().Be("conflict");
++        current.Name.Should().Be("Karim par Nadia");
++        current.Version.Should().Be(2);
++        current.UpdatedByName.Should().Be("Nadia");
++    }
++
++    [Fact]
++    public async Task Removing_a_player_needs_the_current_version_too()
++    {
++        // Arrange
++        await PublishAsync(new SharedMember("Karim", TeamRole.Player, null));
++        var coach = await MemberAsync("Nadia", TeamRole.Coach);
++        var karim = (await _service.GetRosterAsync(coach, CancellationToken.None)).Members.Single();
++        await _service.UpdateRosterMemberAsync(
++            coach, karim.Id, new RosterEditRequest("Karim B.", null, karim.Version), CancellationToken.None);
++
++        // Act
++        var stale = await CodeOfAsync(() => _service.RemoveRosterMemberAsync(coach, karim.Id, karim.Version, CancellationToken.None));
++        await _service.RemoveRosterMemberAsync(coach, karim.Id, karim.Version + 1, CancellationToken.None);
++        var view = await _service.GetRosterAsync(coach, CancellationToken.None);
++
++        // Assert
++        stale.Should().Be("conflict");
++        view.Members.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task Editing_a_player_who_was_removed_says_he_is_gone()
++    {
++        // Arrange
++        await PublishAsync(new SharedMember("Karim", TeamRole.Player, null));
++        var coach = await MemberAsync("Nadia", TeamRole.Coach);
++        var karim = (await _service.GetRosterAsync(coach, CancellationToken.None)).Members.Single();
++        await _service.RemoveRosterMemberAsync(coach, karim.Id, karim.Version, CancellationToken.None);
++
++        // Act
++        var code = await CodeOfAsync(() => _service.UpdateRosterMemberAsync(
++            coach, karim.Id, new RosterEditRequest("Karim", null, karim.Version), CancellationToken.None));
++
++        // Assert
++        code.Should().Be("not_found");
++    }
++
++    [Theory]
++    [InlineData("", null)]
++    [InlineData("   ", null)]
++    [InlineData("Karim", "inconnu.poste")]
++    public async Task An_invalid_name_or_position_is_refused(string name, string? position)
++    {
++        // Arrange
++        await PublishAsync();
++        var owner = Owner();
++
++        // Act
++        var code = await CodeOfAsync(() => _service.AddRosterMemberAsync(owner, new RosterEditRequest(name, position), CancellationToken.None));
++
++        // Assert
++        code.Should().Be("invalid");
++    }
++
++    [Fact]
++    public async Task Members_see_the_managed_squad_and_republishing_does_not_replace_it()
++    {
++        // Arrange
++        await PublishAsync(new SharedMember("Karim", TeamRole.Player, null));
++        var coach = await MemberAsync("Nadia", TeamRole.Coach);
++        await _service.AddRosterMemberAsync(coach, new RosterEditRequest("Yanis", null), CancellationToken.None);
++
++        // Act
++        await PublishAsync(new SharedMember("Karim", TeamRole.Player, null), new SharedMember("Autre", TeamRole.Player, null));
++        var shared = await _service.SharedTeamAsync(coach.ActorId, (await _service.JoinedAsync(coach.ActorId, CancellationToken.None)).Items.Single().InvitationId, CancellationToken.None);
++
++        // Assert
++        shared.RosterManaged.Should().BeTrue();
++        shared.Team.Members.Select(member => member.Name).Should().Equal("Karim", "Yanis");
++    }
++
++    [Fact]
++    public async Task After_the_owner_takes_the_squad_back_republishing_replaces_it_again()
++    {
++        // Arrange
++        await PublishAsync(new SharedMember("Karim", TeamRole.Player, null));
++        var coach = await MemberAsync("Nadia", TeamRole.Coach);
++        await _service.AddRosterMemberAsync(coach, new RosterEditRequest("Yanis", null), CancellationToken.None);
++        var released = await _service.ReleaseRosterAsync(_owner, _teamId, CancellationToken.None);
++        var again = await _service.ReleaseRosterAsync(_owner, _teamId, CancellationToken.None);
++
++        // Act
++        await PublishAsync(new SharedMember("Autre", TeamRole.Player, null));
++        var shared = await _service.SharedTeamAsync(
++            coach.ActorId, (await _service.JoinedAsync(coach.ActorId, CancellationToken.None)).Items.Single().InvitationId, CancellationToken.None);
++
++        // Assert
++        released.Should().BeTrue();
++        again.Should().BeFalse();
++        shared.RosterManaged.Should().BeFalse();
++        shared.Team.Members.Select(member => member.Name).Should().Equal("Autre");
++    }
++
++    [Fact]
++    public async Task The_owner_edits_as_the_president()
++    {
++        // Arrange
++        await PublishAsync(new SharedMember("Karim", TeamRole.Player, null));
++        var owner = Owner();
++
++        // Act
++        var added = await _service.AddRosterMemberAsync(owner, new RosterEditRequest("Yanis", null), CancellationToken.None);
++        var journal = await _service.JournalAsync(_owner, InvitationTarget.Team, _teamId, CancellationToken.None);
++
++        // Assert
++        added.UpdatedByName.Should().BeNull();
++        journal.Entries.First().ActorId.Should().Be(_owner);
++    }
++
++    private sealed class Clock : TimeProvider
++    {
++        private readonly RosterServiceTests _tests;
++
++        public Clock(RosterServiceTests tests) => _tests = tests;
++
++        public override DateTimeOffset GetUtcNow() => _tests._now = _tests._now.AddSeconds(1);
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs b/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
+index f0b4047..6264a38 100644
+--- a/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
++++ b/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
+@@ -242,4 +242,62 @@ public sealed class InvitationClientTests
+         _server.Requests.Should().ContainSingle().Subject.Uri.AbsoluteUri
+             .Should().Be($"https://api.example.test/invitations/joined/{invitationId}/journal");
+     }
++
++    [Fact]
++    public async Task Editing_a_player_of_a_joined_team_puts_the_version_and_reads_a_conflict()
++    {
++        // Arrange
++        var invitationId = _fixture.Create<Guid>();
++        var memberId = _fixture.Create<Guid>();
++        _server.Respond = _ => StubHttpHandler.Json(HttpStatusCode.Conflict, Problem(409, "conflict"));
++
++        // Act
++        var result = await Client().UpdateRosterMemberAsync(
++            RosterTarget.OfMembership(invitationId), memberId, new RosterEditRequest("Karim", null, 3));
++
++        // Assert
++        result.Succeeded.Should().BeFalse();
++        result.Problem.Should().Be(InvitationProblem.Conflict);
++        var sent = _server.Requests.Should().ContainSingle().Subject;
++        sent.Method.Should().Be(HttpMethod.Put);
++        sent.Uri.AbsoluteUri.Should().Be($"https://api.example.test/invitations/joined/{invitationId}/roster/{memberId}");
++    }
++
++    [Fact]
++    public async Task The_owner_reads_the_squad_of_his_team_and_takes_it_back()
++    {
++        // Arrange
++        var teamId = _fixture.Create<Guid>();
++        _server.Respond = request => request.Method == HttpMethod.Get
++            ? StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(new RosterView("football", true, []), Web))
++            : new HttpResponseMessage(HttpStatusCode.NoContent);
++        var client = Client();
++
++        // Act
++        var read = await client.GetRosterAsync(RosterTarget.OfTeam(teamId));
++        var released = await client.ReleaseRosterAsync(teamId);
++
++        // Assert
++        read.Value!.Managed.Should().BeTrue();
++        released.Succeeded.Should().BeTrue();
++        _server.Requests.Select(request => request.Uri.AbsoluteUri).Should().OnlyContain(
++            uri => uri == $"https://api.example.test/invitations/team/{teamId}/roster");
++    }
++
++    [Fact]
++    public async Task Removing_a_player_sends_the_expected_version_in_the_query()
++    {
++        // Arrange
++        var teamId = _fixture.Create<Guid>();
++        var memberId = _fixture.Create<Guid>();
++        _server.Respond = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
++
++        // Act
++        var result = await Client().RemoveRosterMemberAsync(RosterTarget.OfTeam(teamId), memberId, 4);
++
++        // Assert
++        result.Succeeded.Should().BeTrue();
++        _server.Requests.Should().ContainSingle().Subject.Uri.AbsoluteUri.Should().Be(
++            $"https://api.example.test/invitations/team/{teamId}/roster/{memberId}?expectedVersion=4");
++    }
+ }
+diff --git a/tests/AlFariq.Domain.Tests/RosterRulesTests.cs b/tests/AlFariq.Domain.Tests/RosterRulesTests.cs
+new file mode 100644
+index 0000000..c815494
+--- /dev/null
++++ b/tests/AlFariq.Domain.Tests/RosterRulesTests.cs
+@@ -0,0 +1,63 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Domain.Tests;
++
++/// <summary>US-070 (lot 2) : qui modifie l'effectif, et ce qu'une modification doit respecter.</summary>
++public class RosterRulesTests
++{
++    [Theory]
++    [InlineData(TeamRole.President, true)]
++    [InlineData(TeamRole.Coach, true)]
++    [InlineData(TeamRole.Organizer, true)]
++    [InlineData(TeamRole.Player, false)]
++    public void Only_the_president_the_coach_and_the_organizer_edit_the_squad(TeamRole role, bool expected)
++    {
++        // Arrange
++        // (le rôle est la seule donnée)
++
++        // Act
++        var allowed = ServerTeamRules.CanEditRoster(role);
++
++        // Assert
++        allowed.Should().Be(expected);
++    }
++
++    [Fact]
++    public void A_name_and_a_position_of_the_sport_are_accepted()
++    {
++        // Arrange
++        var position = SportCatalog.Find(SportCatalog.FootballCode)!.PositionCodes[0];
++
++        // Act
++        var problem = RosterRules.Validate(SportCatalog.FootballCode, new RosterEditRequest("Karim", position));
++
++        // Assert
++        problem.Should().BeNull();
++    }
++
++    [Fact]
++    public void A_name_that_is_too_long_is_refused()
++    {
++        // Arrange
++        var request = new RosterEditRequest(new string('a', Player.MaxNameLength + 1), null);
++
++        // Act
++        var problem = RosterRules.Validate(SportCatalog.FootballCode, request);
++
++        // Assert
++        problem.Should().NotBeNull();
++    }
++
++    [Fact]
++    public void A_missing_request_is_refused()
++    {
++        // Arrange
++        RosterEditRequest? request = null;
++
++        // Act
++        var problem = RosterRules.Validate(SportCatalog.FootballCode, request);
++
++        // Assert
++        problem.Should().NotBeNull();
++    }
++}

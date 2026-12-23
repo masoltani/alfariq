@@ -1,0 +1,2372 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 9bd68af..f0d4cf6 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.44.0</Version>
++    <Version>0.45.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/backend.md b/docs/backend.md
+index dd9ee21..eb5fffa 100644
+--- a/docs/backend.md
++++ b/docs/backend.md
+@@ -41,6 +41,7 @@ Ne jamais modifier une migration déjà appliquée dans un environnement.
+ - **Synchronisation (US-022)** : `POST /sync`, protégé par le jeton Supabase. Variables de l'API : `Supabase__Url` (obligatoire pour la synchronisation) et, pour un ancien projet à clé partagée, `Supabase__JwtSecret`. Voir `docs/sync.md`.
+ - **Invitations (US-026)** : `POST /invitations`, `GET /invitations`, `DELETE /invitations/{id}`, `POST /invitations/accept`, `GET /invitations/joined`, `POST /invitations/preview` et la page d'aperçu publique `GET /i/{jeton}`. Variables de l'API : `Invitations__PublicUrl` (adresse publique de l'API, celle que porte le lien partagé ; sinon l'adresse de la requête) et `Invitations__AppUrl` (adresse de la PWA, vers laquelle mène la page d'aperçu, par exemple `https://masoltani.github.io/alfariq`). Les jetons sont stockés hachés, ne sont jamais journalisés (ne pas ajouter de journal du chemin de `/i/…`) et les points d'entrée ont une limite de débit (30 par minute). La migration `Invitations` doit être appliquée avant le déploiement.
+ - **Partage de l'équipe (US-067)** : `PUT` et `DELETE /invitations/shared/team/{équipe}`, `GET /invitations/joined/{adhésion}/team` et `DELETE /invitations/joined/{adhésion}`. Table `shared_snapshots` (migration `SharedSnapshots`, à appliquer avant le déploiement) : une copie JSON de 64 Ko au plus par organisateur et par équipe, lue seulement par ceux qui sont entrés par un lien de cette équipe. **US-068** : même table pour un match (`PUT` et `DELETE /invitations/shared/match/{match}`, `GET /invitations/joined/{adhésion}/match`), sans migration de plus.
++- **Lecture sans effet (US-070, lot 4)** : `GET …/roster?peek=true` et `GET …/fixtures?peek=true` rendent l'état sans faire gérer l'effectif ou le calendrier par le serveur (vue vide et non gérée tant qu'aucun éditeur ne l'a ouvert). Aucune migration.
+ - **Calendrier partagé (US-070, lot 3)** : `GET`/`POST`/`PUT`/`DELETE` sous `/invitations/team/{équipe}/fixtures` et `/invitations/joined/{adhésion}/fixtures` ; `DELETE /invitations/team/{équipe}/fixtures` reprend le calendrier. Tables `team_fixtures` et `team_fixtures_state` (migration `TeamFixtures`, à appliquer avant le déploiement). Même contrôle de version que l'effectif.
+ - **Effectif partagé (US-070, lot 2)** : `GET`/`POST`/`PUT`/`DELETE` sous `/invitations/team/{équipe}/roster` (propriétaire) et `/invitations/joined/{adhésion}/roster` (président, entraîneur, organisateur) ; `DELETE /invitations/team/{équipe}/roster` reprend l'effectif. Tables `team_roster` et `team_roster_state` (migration `TeamRoster`, à appliquer avant le déploiement). Version par ligne vérifiée dans le `UPDATE`/`DELETE` : conflit = 409 `conflict`.
+ - **Journal (US-070, lot 1)** : `GET /invitations/journal` (propriétaire) et `GET /invitations/joined/{adhésion}/journal` (membre, sans les lignes de liens). Table `team_journal` (migration `TeamJournal`, à appliquer avant le déploiement), 200 lignes et 90 jours au plus par équipe ou match, écriture au mieux.
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 16cd065..65d6ab1 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -679,7 +679,7 @@ Critères d'acceptation :
+ - Les conflits de modification sont résolus de façon prévisible et visible.
+ - Le mode hors ligne reste utilisable et se synchronise à la reconnexion.
+ 
+-**Découpage (US-070)** : lot 1 = **journal des modifications** (fait) ; lot 2 = **édition de l'effectif** par le président, l'entraîneur et l'organisateur, côté serveur, avec version par ligne et conflit refusé (fait) ; lot 3 = **calendrier : matchs à venir de l'équipe** (fait) ; lot 4 = hors ligne et reprise à la reconnexion. Le journal vient d'abord pour que les lots suivants y écrivent leurs modifications.
++**Découpage (US-070)** : lot 1 = **journal des modifications** (fait) ; lot 2 = **édition de l'effectif** par le président, l'entraîneur et l'organisateur, côté serveur, avec version par ligne et conflit refusé (fait) ; lot 3 = **calendrier : matchs à venir de l'équipe** (fait) ; lot 4 = **retour des changements du serveur sur l'appareil du propriétaire** et **modifications hors ligne rejouées au retour du réseau** (fait). Le journal vient d'abord pour que les lots suivants y écrivent leurs modifications.
+ 
+ **Note (US-070, lot 1)** : table `team_journal` (migration `TeamJournal`, à appliquer avant le déploiement ; propriétaire, cible Team ou Match, auteur, nom de l'auteur, personne concernée, valeur, date). Lignes écrites par `InvitationService` : copie publiée ou mise à jour, partage arrêté, membre entré ou retiré, rôle changé, lien créé ou révoqué (un lien créé par un membre porte son nom, une deuxième révocation n'écrit rien). Le propriétaire lit le journal (`GET /invitations/journal?target=&targetId=`), un membre aussi (`GET /invitations/joined/{adhésion}/journal`) mais **sans les lignes de liens**, qui ne regardent que le propriétaire ; un non-membre reçoit « introuvable ». Taille bornée à l'écriture : 200 lignes et 90 jours par équipe ou match. **Le journal est un confort** : s'il ne s'écrit pas, l'action racontée a réussi quand même. L'appli : carte « Journal des modifications » sous le panneau d'invitation (équipe du propriétaire) et sur la page de l'équipe rejointe ; l'auteur s'affiche « Toi » pour soi, son nom pour un membre, « L'organisateur » pour le propriétaire. **Limites** : pas de journal pour les matchs côté membre (page du match invité), pas de copie hors ligne (il se lit avec le réseau) ; les modifications de l'effectif elles-mêmes arrivent au lot 2 ; la date d'une ligne est celle du serveur.
+ 
+@@ -687,6 +687,8 @@ Critères d'acceptation :
+ 
+ **Note (US-070, lot 3)** : mêmes décisions que le lot 2, reprises sans les rediscuter : conflit = refus (409 `conflict`) puis relecture, droits = président, entraîneur, organisateur. Tables `team_fixtures` et `team_fixtures_state` (migration `TeamFixtures`, à appliquer avant le déploiement) ; une ligne par match : début (avec son décalage), lieu, joueurs par équipe, **version**, auteur de la dernière modification. Première lecture d'un éditeur = reprise des matchs de la copie publiée, sous verrou ; ensuite, republier l'équipe ne les remplace plus, jusqu'à ce que le propriétaire les reprenne (`DELETE /invitations/team/{équipe}/fixtures`). Le calendrier et l'effectif se gèrent **indépendamment** (reprendre l'un ne touche pas l'autre). Points d'entrée sous `/invitations/team/{équipe}/fixtures` (propriétaire) et `/invitations/joined/{adhésion}/fixtures` (membre autorisé) : `GET`, `POST`, `PUT /{match}`, `DELETE /{match}?expectedVersion=`. Les membres voient les matchs **à venir** (`SharedTeam.FixturesManaged`), 30 au plus comme la copie publiée ; l'éditeur voit aussi les passés. Le journal garde ajout, modification, retrait et reprise, avec la date du match. L'appli : carte « Calendrier partagé » (`FixtureEditor`) avec date, heure (fuseau de l'appareil), lieu et format. **Limites** : ces matchs sont des entrées de calendrier, pas des matchs de l'appli (pas de composition, de résultat ni d'invités) ; ils ne redescendent pas dans l'appareil du propriétaire (lot 4) ; pas de fusion champ par champ ; pas de mise à jour en direct.
+ 
++**Note (US-070, lot 4)** : décisions de l'utilisateur : l'appli **signale** les changements du serveur, **les détaille** et laisse le propriétaire **en choisir quelques-uns et ignorer les autres** (rien ne change dans le répertoire sans son accord) ; hors ligne, la modification va dans une **file d'attente** sur l'appareil, avec la version lue, **rejouée au retour du réseau** (un conflit est signalé comme en ligne). Côté serveur : `GET …/roster?peek=true` et `GET …/fixtures?peek=true` lisent sans faire gérer l'effectif ou le calendrier par le serveur (le propriétaire peut regarder sans rien déclencher). Côté appareil : `SharedChangeDetector` compare l'équipe locale à l'effectif et au calendrier du serveur ; les liens ligne du serveur → joueur ou match de l'appareil sont gardés **sur l'appareil, par compte** (`ISharedLinkStore`, jamais synchronisés) et créés à la première rencontre par le **nom** (joueurs) ou l'**heure de début** (matchs). Changements proposés : joueur ajouté, renommé, retiré ; match ajouté, déplacé ou modifié (ancienne → nouvelle valeur), retiré. Chaque changement porte une clé liée à la **version** de la ligne : un changement ignoré ne revient que si quelqu'un modifie encore la ligne. Le retrait du président n'est jamais proposé. L'import (`SharedChangeService.ApplyAsync`) passe par les services existants : joueur = nom + poste principal, match = match d'une équipe planifié, retrait de match = annulation ; ce que les règles de l'appareil refusent est signalé et reste à décider. File d'attente (`ISharedEditQueue`) : une seule modification en attente par ligne (la dernière, avec la version lue la plus ancienne), envoi dans l'ordre au retour du réseau (`MainLayout`) ou sur demande, arrêt au premier échec réseau, une modification refusée (conflit, droits) reste affichée jusqu'à ce qu'on l'abandonne. L'appli : carte « Changements de l'équipe partagée » (`SharedChangesPanel`) et liste « Modifications en attente » (`PendingEdits`) dans les éditeurs. **Limites** : on ne peut modifier hors ligne que si l'éditeur a été ouvert avec le réseau pendant la session (pas de copie persistante de la vue) ; l'import ne touche ni aux niveaux ni aux notes, et un joueur importé n'a que son poste principal ; un joueur relié à un profil peut voir son renommage refusé ; les changements faits par le propriétaire lui-même depuis un autre appareil apparaissent aussi ; pas de mise à jour en direct ; aucune nouvelle migration.
++
+ ### US-071 — Finitions des invitations
+ En tant qu'organisateur, je veux des liens d'invitation plus complets afin de mieux les gérer.
+ Priorité : C — Taille : S — Dépend de : US-026
+diff --git a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+index f9a9629..cd32546 100644
+--- a/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
++++ b/src/AlFariq.Api/Invitations/InvitationEndpoints.cs
+@@ -140,11 +140,11 @@ public static class InvitationEndpoints
+             return result;
+         });
+ 
+-    private static Task<IResult> GetRosterAsync(HttpContext http, CancellationToken cancellationToken) =>
+-        RosterAsync(http, async (service, scope) => Results.Ok(await service.GetRosterAsync(scope, cancellationToken)));
++    private static Task<IResult> GetRosterAsync(HttpContext http, CancellationToken cancellationToken, bool peek = false) =>
++        RosterAsync(http, async (service, scope) => Results.Ok(await service.GetRosterAsync(scope, cancellationToken, peek)));
+ 
+-    private static Task<IResult> GetFixturesAsync(HttpContext http, CancellationToken cancellationToken) =>
+-        RosterAsync(http, async (service, scope) => Results.Ok(await service.GetFixturesAsync(scope, cancellationToken)));
++    private static Task<IResult> GetFixturesAsync(HttpContext http, CancellationToken cancellationToken, bool peek = false) =>
++        RosterAsync(http, async (service, scope) => Results.Ok(await service.GetFixturesAsync(scope, cancellationToken, peek)));
+ 
+     private static async Task<IResult> ReleaseFixturesAsync(Guid teamId, HttpContext http, CancellationToken cancellationToken) =>
+         await RunAsync(http, async (service, userId) =>
+diff --git a/src/AlFariq.Api/Invitations/InvitationService.cs b/src/AlFariq.Api/Invitations/InvitationService.cs
+index ebeeecc..5bafa5d 100644
+--- a/src/AlFariq.Api/Invitations/InvitationService.cs
++++ b/src/AlFariq.Api/Invitations/InvitationService.cs
+@@ -653,8 +653,19 @@ public sealed class InvitationService
+     /// serveur ; republier l'équipe ne le remplace alors plus, jusqu'à ce que le propriétaire le reprenne.
+     /// </summary>
+     /// <exception cref="InvitationRequestException"><c>forbidden</c>, ou <c>not_published</c> si rien n'est publié.</exception>
+-    public async Task<RosterView> GetRosterAsync(RosterScope scope, CancellationToken cancellationToken)
++    /// <param name="peek">
++    /// Regarder sans rien changer (US-070, lot 4) : si l'effectif n'est pas géré sur le serveur, la réponse le dit
++    /// (<c>Managed</c> faux, aucune ligne) au lieu de le faire gérer. C'est ce que lit le propriétaire pour voir ce qui a changé.
++    /// </param>
++    public async Task<RosterView> GetRosterAsync(RosterScope scope, CancellationToken cancellationToken, bool peek = false)
+     {
++        if (peek)
++        {
++            var team = await EditableTeamAsync(scope, cancellationToken);
++            var current = await _store.ListRosterAsync(scope.OwnerId, scope.TeamId, cancellationToken);
++            return new RosterView(team.SportCode, current is not null, current?.Select(row => row.ToMember()).ToList() ?? []);
++        }
++
+         var (sport, rows) = await EnsureRosterAsync(scope, cancellationToken);
+         return new RosterView(sport, true, rows.Select(row => row.ToMember()).ToList());
+     }
+@@ -823,8 +834,18 @@ public sealed class InvitationService
+     /// Le calendrier partagé. La première lecture d'un éditeur reprend les matchs de la copie publiée et les gère sur le
+     /// serveur ; republier l'équipe ne les remplace alors plus, jusqu'à ce que le propriétaire les reprenne.
+     /// </summary>
+-    public async Task<FixtureView> GetFixturesAsync(RosterScope scope, CancellationToken cancellationToken) =>
+-        new(true, (await EnsureFixturesAsync(scope, cancellationToken)).Select(row => row.ToFixture()).ToList());
++    /// <param name="peek">Regarder sans rien changer : si le calendrier n'est pas géré ici, la réponse le dit (voir l'effectif).</param>
++    public async Task<FixtureView> GetFixturesAsync(RosterScope scope, CancellationToken cancellationToken, bool peek = false)
++    {
++        if (peek)
++        {
++            await EditableTeamAsync(scope, cancellationToken);
++            var current = await _store.ListFixturesAsync(scope.OwnerId, scope.TeamId, cancellationToken);
++            return new FixtureView(current is not null, current?.Select(row => row.ToFixture()).ToList() ?? []);
++        }
++
++        return new(true, (await EnsureFixturesAsync(scope, cancellationToken)).Select(row => row.ToFixture()).ToList());
++    }
+ 
+     /// <summary>Ajoute un match au calendrier partagé.</summary>
+     /// <exception cref="InvitationRequestException"><c>invalid</c>, <c>forbidden</c>, <c>not_published</c>.</exception>
+diff --git a/src/AlFariq.Application/DependencyInjection.cs b/src/AlFariq.Application/DependencyInjection.cs
+index 9147d26..58d2ed5 100644
+--- a/src/AlFariq.Application/DependencyInjection.cs
++++ b/src/AlFariq.Application/DependencyInjection.cs
+@@ -22,6 +22,7 @@ public static class DependencyInjection
+         services.TryAddSingleton<MatchHistoryService>();
+         services.TryAddSingleton<StatisticsService>();
+         services.TryAddSingleton<BackupService>();
++        services.TryAddSingleton<Sharing.SharedChangeService>();
+         return services;
+     }
+ }
+diff --git a/src/AlFariq.Application/Invitations/IInvitationService.cs b/src/AlFariq.Application/Invitations/IInvitationService.cs
+index 8426125..cdecff8 100644
+--- a/src/AlFariq.Application/Invitations/IInvitationService.cs
++++ b/src/AlFariq.Application/Invitations/IInvitationService.cs
+@@ -99,7 +99,9 @@ public interface IInvitationService
+         Guid invitationId, CancellationToken cancellationToken = default);
+ 
+     /// <summary>L'effectif partagé ; la première lecture d'un éditeur le fait gérer par le serveur (US-070).</summary>
+-    Task<InvitationResult<RosterView>> GetRosterAsync(RosterTarget target, CancellationToken cancellationToken = default);
++    /// <param name="peek">Regarder sans faire gérer l'effectif par le serveur (US-070, lot 4).</param>
++    Task<InvitationResult<RosterView>> GetRosterAsync(
++        RosterTarget target, CancellationToken cancellationToken = default, bool peek = false);
+ 
+     Task<InvitationResult<RosterMember>> AddRosterMemberAsync(
+         RosterTarget target, RosterEditRequest request, CancellationToken cancellationToken = default);
+@@ -115,7 +117,9 @@ public interface IInvitationService
+     Task<InvitationResult<bool>> ReleaseRosterAsync(Guid teamId, CancellationToken cancellationToken = default);
+ 
+     /// <summary>Le calendrier partagé ; la première lecture d'un éditeur le fait gérer par le serveur (US-070, lot 3).</summary>
+-    Task<InvitationResult<FixtureView>> GetFixturesAsync(RosterTarget target, CancellationToken cancellationToken = default);
++    /// <param name="peek">Regarder sans faire gérer le calendrier par le serveur.</param>
++    Task<InvitationResult<FixtureView>> GetFixturesAsync(
++        RosterTarget target, CancellationToken cancellationToken = default, bool peek = false);
+ 
+     Task<InvitationResult<TeamFixture>> AddFixtureAsync(
+         RosterTarget target, FixtureEditRequest request, CancellationToken cancellationToken = default);
+diff --git a/src/AlFariq.Application/Sharing/ISharedEditQueue.cs b/src/AlFariq.Application/Sharing/ISharedEditQueue.cs
+new file mode 100644
+index 0000000..775b68c
+--- /dev/null
++++ b/src/AlFariq.Application/Sharing/ISharedEditQueue.cs
+@@ -0,0 +1,79 @@
++using AlFariq.Application.Invitations;
++
++namespace AlFariq.Application.Sharing;
++
++/// <summary>Ce qu'une modification en attente fait sur l'effectif ou le calendrier partagé (US-070, lot 4).</summary>
++public enum QueuedEditKind
++{
++    RosterAdd,
++    RosterUpdate,
++    RosterRemove,
++    FixtureAdd,
++    FixtureUpdate,
++    FixtureRemove,
++}
++
++/// <summary>
++/// Une modification faite sans réseau, gardée sur l'appareil avec la version lue, et envoyée au retour du réseau. Si
++/// quelqu'un d'autre a changé la ligne entre-temps, le serveur la refuse comme en ligne et elle reste là, refusée,
++/// jusqu'à ce que son auteur l'abandonne.
++/// </summary>
++public sealed class QueuedEdit
++{
++    public Guid Id { get; set; } = Guid.NewGuid();
++
++    /// <summary>Vrai pour l'équipe du propriétaire, faux pour une équipe rejointe.</summary>
++    public bool IsOwner { get; set; }
++
++    /// <summary>L'équipe (propriétaire) ou l'adhésion (membre).</summary>
++    public Guid TargetId { get; set; }
++
++    public QueuedEditKind Kind { get; set; }
++
++    /// <summary>Le joueur ou le match visé ; null pour un ajout.</summary>
++    public Guid? ItemId { get; set; }
++
++    public string? Name { get; set; }
++
++    public string? PositionCode { get; set; }
++
++    public DateTimeOffset? StartsAt { get; set; }
++
++    public string? Location { get; set; }
++
++    public int PlayersPerSide { get; set; }
++
++    /// <summary>La version lue quand la modification a été faite.</summary>
++    public int ExpectedVersion { get; set; }
++
++    public DateTimeOffset QueuedAt { get; set; }
++
++    /// <summary>Pourquoi le serveur l'a refusée ; null tant qu'elle attend d'être envoyée.</summary>
++    public InvitationProblem? Refused { get; set; }
++
++    public RosterTarget Target => new(TargetId, IsOwner);
++
++    public bool IsRoster => Kind is QueuedEditKind.RosterAdd or QueuedEditKind.RosterUpdate or QueuedEditKind.RosterRemove;
++}
++
++/// <summary>La file des modifications faites hors ligne sur les équipes partagées (US-070, lot 4).</summary>
++public interface ISharedEditQueue
++{
++    /// <summary>La file ou ses états ont changé.</summary>
++    event Action? Changed;
++
++    /// <summary>Les modifications en attente ou refusées pour cette équipe ou cette adhésion, de la plus ancienne à la plus récente.</summary>
++    Task<IReadOnlyList<QueuedEdit>> ListAsync(RosterTarget target, CancellationToken cancellationToken = default);
++
++    /// <summary>
++    /// Ajoute une modification. Une modification d'un joueur ou d'un match déjà en attente la remplace en gardant la
++    /// version lue la plus ancienne ; un retrait remplace une modification en attente.
++    /// </summary>
++    Task EnqueueAsync(QueuedEdit edit, CancellationToken cancellationToken = default);
++
++    /// <summary>Envoie les modifications en attente, dans l'ordre. S'arrête au premier échec de réseau. Rend le nombre envoyé.</summary>
++    Task<int> FlushAsync(CancellationToken cancellationToken = default);
++
++    /// <summary>Abandonne une modification (refusée, ou devenue inutile).</summary>
++    Task DiscardAsync(Guid id, CancellationToken cancellationToken = default);
++}
+diff --git a/src/AlFariq.Application/Sharing/SharedChanges.cs b/src/AlFariq.Application/Sharing/SharedChanges.cs
+new file mode 100644
+index 0000000..1fbaba7
+--- /dev/null
++++ b/src/AlFariq.Application/Sharing/SharedChanges.cs
+@@ -0,0 +1,439 @@
++using AlFariq.Application.Invitations;
++using AlFariq.Domain;
++
++namespace AlFariq.Application.Sharing;
++
++/// <summary>Ce qui a changé sur le serveur dans l'équipe partagée, vu depuis l'appareil du propriétaire (US-070, lot 4).</summary>
++public enum SharedChangeKind
++{
++    /// <summary>Un joueur est dans l'effectif partagé et pas dans l'équipe de l'appareil.</summary>
++    PlayerAdded,
++
++    /// <summary>Un joueur de l'appareil porte un autre nom sur le serveur.</summary>
++    PlayerRenamed,
++
++    /// <summary>Un joueur relié à l'effectif partagé n'y est plus.</summary>
++    PlayerRemoved,
++
++    /// <summary>Un match est dans le calendrier partagé et pas dans l'appareil.</summary>
++    FixtureAdded,
++
++    /// <summary>Un match de l'appareil a une autre date, un autre lieu ou un autre format sur le serveur.</summary>
++    FixtureChanged,
++
++    /// <summary>Un match relié au calendrier partagé n'y est plus.</summary>
++    FixtureRemoved,
++}
++
++/// <summary>Les valeurs d'un match du calendrier, pour comparer l'appareil et le serveur.</summary>
++public sealed record FixtureValues(DateTimeOffset StartsAt, string? Location, int PlayersPerSide);
++
++/// <summary>Un changement que le propriétaire peut importer ou ignorer.</summary>
++/// <param name="Key">
++/// Identifie le changement. Il change quand la ligne du serveur change (sa version), si bien qu'un changement ignoré
++/// ne revient que si quelqu'un modifie encore la ligne.
++/// </param>
++/// <param name="ServerId">La ligne du serveur concernée.</param>
++/// <param name="LocalId">Le joueur ou le match de l'appareil concerné ; null pour un ajout.</param>
++/// <param name="Name">Le nom du joueur (nouveau nom pour un changement de nom).</param>
++/// <param name="OldName">Son nom actuel sur l'appareil, pour un changement de nom.</param>
++/// <param name="Fixture">Les valeurs du serveur pour un match.</param>
++/// <param name="OldFixture">Les valeurs actuelles de l'appareil, pour un changement de match.</param>
++/// <param name="ByName">Qui a fait le changement sur le serveur ; null pour le propriétaire.</param>
++public sealed record SharedChange(
++    string Key,
++    SharedChangeKind Kind,
++    Guid ServerId,
++    Guid? LocalId,
++    string? Name,
++    string? OldName,
++    FixtureValues? Fixture,
++    FixtureValues? OldFixture,
++    string? ByName,
++    string? PositionCode = null);
++
++/// <summary>
++/// Les liens gardés sur l'appareil entre les lignes du serveur et celles du répertoire : sans eux, rien ne dirait que
++/// « Karim » du serveur est le « Karim » de l'appareil. Jamais synchronisés.
++/// </summary>
++public sealed class SharedLinks
++{
++    /// <summary>Ligne de l'effectif du serveur → joueur de l'appareil.</summary>
++    public Dictionary<Guid, Guid> Players { get; set; } = [];
++
++    /// <summary>Ligne du calendrier du serveur → match de l'appareil.</summary>
++    public Dictionary<Guid, Guid> Fixtures { get; set; } = [];
++
++    /// <summary>Les clés des changements que le propriétaire a choisi d'ignorer.</summary>
++    public List<string> Ignored { get; set; } = [];
++}
++
++/// <summary>Garde les liens d'une équipe sur l'appareil, par compte (US-070, lot 4).</summary>
++public interface ISharedLinkStore
++{
++    Task<SharedLinks> LoadAsync(Guid teamId, CancellationToken cancellationToken = default);
++
++    Task SaveAsync(Guid teamId, SharedLinks links, CancellationToken cancellationToken = default);
++}
++
++/// <summary>Ce que le serveur a changé, et les liens à garder.</summary>
++public sealed record SharedChangeSet(IReadOnlyList<SharedChange> Changes, SharedLinks Links, bool LinksChanged);
++
++/// <summary>
++/// Compare l'équipe de l'appareil à l'effectif et au calendrier gérés sur le serveur (US-070, lot 4). Sans effet de
++/// bord, hors les liens qu'il crée en reconnaissant un joueur ou un match par son nom ou sa date.
++/// </summary>
++public static class SharedChangeDetector
++{
++    public static SharedChangeSet Detect(
++        IReadOnlyList<Player> members,
++        IReadOnlyDictionary<Guid, TeamRole> roles,
++        IReadOnlyList<Match> matches,
++        RosterView? roster,
++        FixtureView? fixtures,
++        SharedLinks links)
++    {
++        ArgumentNullException.ThrowIfNull(members);
++        ArgumentNullException.ThrowIfNull(links);
++
++        var changes = new List<SharedChange>();
++        var before = links.Players.Count + links.Fixtures.Count;
++        var touched = false;
++
++        if (roster is { Managed: true })
++        {
++            touched |= DetectPlayers(members, roles, roster, links, changes);
++        }
++
++        if (fixtures is { Managed: true })
++        {
++            touched |= DetectFixtures(matches, fixtures, links, changes);
++        }
++
++        // Un changement ignoré dont la ligne a changé ou disparu n'a plus de raison d'être gardé.
++        var keys = changes.Select(change => change.Key).ToHashSet();
++        var ignored = links.Ignored.Where(keys.Contains).ToList();
++        touched |= ignored.Count != links.Ignored.Count;
++        links.Ignored = ignored;
++
++        var visible = changes.Where(change => !ignored.Contains(change.Key)).ToList();
++        return new SharedChangeSet(visible, links, touched || before != links.Players.Count + links.Fixtures.Count);
++    }
++
++    /// <summary>Même nom, sans tenir compte des espaces ni de la casse.</summary>
++    public static bool SameName(string? a, string? b) =>
++        string.Equals(PlayerDirectory.CleanName(a), PlayerDirectory.CleanName(b), StringComparison.CurrentCultureIgnoreCase);
++
++    private static bool DetectPlayers(
++        IReadOnlyList<Player> members,
++        IReadOnlyDictionary<Guid, TeamRole> roles,
++        RosterView roster,
++        SharedLinks links,
++        List<SharedChange> changes)
++    {
++        var touched = false;
++        var byId = members.ToDictionary(player => player.Id);
++        var rowIds = roster.Members.Select(row => row.Id).ToHashSet();
++
++        // Un lien vers un joueur qui n'est plus dans l'équipe de l'appareil ne sert plus.
++        foreach (var stale in links.Players.Where(link => !byId.ContainsKey(link.Value)).Select(link => link.Key).ToList())
++        {
++            links.Players.Remove(stale);
++            touched = true;
++        }
++
++        var linked = links.Players.Values.ToHashSet();
++        foreach (var row in roster.Members)
++        {
++            Player? local = null;
++            if (links.Players.TryGetValue(row.Id, out var linkedId))
++            {
++                local = byId[linkedId];
++            }
++            else if (members.FirstOrDefault(player => !linked.Contains(player.Id) && SameName(player.Name, row.Name)) is { } match)
++            {
++                // Première rencontre : l'effectif du serveur vient de la copie publiée, les noms se retrouvent.
++                links.Players[row.Id] = match.Id;
++                linked.Add(match.Id);
++                local = match;
++                touched = true;
++            }
++
++            if (local is null)
++            {
++                changes.Add(new SharedChange(
++                    $"{SharedChangeKind.PlayerAdded}:{row.Id}:{row.Version}", SharedChangeKind.PlayerAdded, row.Id, null,
++                    row.Name, null, null, null, row.UpdatedByName, row.PositionCode));
++            }
++            else if (!SameName(local.Name, row.Name))
++            {
++                changes.Add(new SharedChange(
++                    $"{SharedChangeKind.PlayerRenamed}:{row.Id}:{row.Version}", SharedChangeKind.PlayerRenamed, row.Id, local.Id,
++                    row.Name, local.Name, null, null, row.UpdatedByName));
++            }
++        }
++
++        // Le président ne quitte pas l'équipe sans l'avoir transmise : son retrait n'est pas proposé.
++        foreach (var (rowId, playerId) in links.Players.Where(link => !rowIds.Contains(link.Key)))
++        {
++            if (roles.GetValueOrDefault(playerId, TeamRole.Player) == TeamRole.President)
++            {
++                continue;
++            }
++
++            changes.Add(new SharedChange(
++                $"{SharedChangeKind.PlayerRemoved}:{rowId}", SharedChangeKind.PlayerRemoved, rowId, playerId,
++                byId[playerId].Name, null, null, null, null));
++        }
++
++        return touched;
++    }
++
++    private static bool DetectFixtures(
++        IReadOnlyList<Match> matches, FixtureView fixtures, SharedLinks links, List<SharedChange> changes)
++    {
++        var touched = false;
++        var planned = matches.Where(match => match.Status == MatchStatus.Planned).ToDictionary(match => match.Id);
++        var rowIds = fixtures.Fixtures.Select(row => row.Id).ToHashSet();
++
++        foreach (var stale in links.Fixtures.Where(link => !planned.ContainsKey(link.Value)).Select(link => link.Key).ToList())
++        {
++            links.Fixtures.Remove(stale);
++            touched = true;
++        }
++
++        var linked = links.Fixtures.Values.ToHashSet();
++        foreach (var row in fixtures.Fixtures)
++        {
++            Match? local = null;
++            if (links.Fixtures.TryGetValue(row.Id, out var linkedId))
++            {
++                local = planned[linkedId];
++            }
++            else if (planned.Values.FirstOrDefault(match => !linked.Contains(match.Id) && match.StartsAt == row.StartsAt) is { } match)
++            {
++                links.Fixtures[row.Id] = match.Id;
++                linked.Add(match.Id);
++                local = match;
++                touched = true;
++            }
++
++            var values = new FixtureValues(row.StartsAt, NullIfEmpty(row.Location), row.PlayersPerSide);
++            if (local is null)
++            {
++                changes.Add(new SharedChange(
++                    $"{SharedChangeKind.FixtureAdded}:{row.Id}:{row.Version}", SharedChangeKind.FixtureAdded, row.Id, null,
++                    null, null, values, null, row.UpdatedByName));
++                continue;
++            }
++
++            var current = new FixtureValues(local.StartsAt, NullIfEmpty(local.Location), local.PlayersPerSide);
++            if (current != values)
++            {
++                changes.Add(new SharedChange(
++                    $"{SharedChangeKind.FixtureChanged}:{row.Id}:{row.Version}", SharedChangeKind.FixtureChanged, row.Id, local.Id,
++                    null, null, values, current, row.UpdatedByName));
++            }
++        }
++
++        foreach (var (rowId, matchId) in links.Fixtures.Where(link => !rowIds.Contains(link.Key)))
++        {
++            var local = planned[matchId];
++            changes.Add(new SharedChange(
++                $"{SharedChangeKind.FixtureRemoved}:{rowId}", SharedChangeKind.FixtureRemoved, rowId, matchId,
++                null, null, null, new FixtureValues(local.StartsAt, NullIfEmpty(local.Location), local.PlayersPerSide), null));
++        }
++
++        return touched;
++    }
++
++    private static string? NullIfEmpty(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
++}
++
++/// <summary>Ce que l'import a fait : le nombre de changements appliqués et les clés de ceux qui ont échoué.</summary>
++public sealed record SharedApplyResult(int Applied, IReadOnlyList<string> Failed);
++
++/// <summary>
++/// Le propriétaire voit ce que les autres ont changé dans l'équipe partagée et choisit d'en importer certains,
++/// d'ignorer les autres (US-070, lot 4). Rien ne change dans le répertoire sans son accord.
++/// </summary>
++public sealed class SharedChangeService
++{
++    private readonly IInvitationService _invitations;
++    private readonly ISharedLinkStore _links;
++    private readonly TeamService _teams;
++    private readonly PlayerService _players;
++    private readonly MatchService _matches;
++    private readonly TimeProvider _clock;
++
++    public SharedChangeService(
++        IInvitationService invitations,
++        ISharedLinkStore links,
++        TeamService teams,
++        PlayerService players,
++        MatchService matches,
++        TimeProvider clock)
++    {
++        _invitations = invitations;
++        _links = links;
++        _teams = teams;
++        _players = players;
++        _matches = matches;
++        _clock = clock;
++    }
++
++    /// <summary>Les changements du serveur que l'appareil n'a pas encore ; le problème si le serveur n'a pas pu être lu.</summary>
++    public async Task<InvitationResult<IReadOnlyList<SharedChange>>> PendingAsync(
++        Guid teamId, CancellationToken cancellationToken = default)
++    {
++        var read = await ReadAsync(teamId, cancellationToken);
++        return read.Succeeded
++            ? InvitationResult<IReadOnlyList<SharedChange>>.Success(read.Value!.Changes)
++            : InvitationResult<IReadOnlyList<SharedChange>>.Failure(read.Problem!.Value);
++    }
++
++    private async Task<InvitationResult<SharedChangeSet>> ReadAsync(Guid teamId, CancellationToken cancellationToken)
++    {
++        var detail = await _teams.GetDetailAsync(teamId, cancellationToken);
++        if (detail is null)
++        {
++            return InvitationResult<SharedChangeSet>.Success(new SharedChangeSet([], new SharedLinks(), false));
++        }
++
++        var target = RosterTarget.OfTeam(teamId);
++        var roster = await _invitations.GetRosterAsync(target, cancellationToken, peek: true);
++        var fixtures = await _invitations.GetFixturesAsync(target, cancellationToken, peek: true);
++
++        // Tant que rien n'est publié (not_published) ou que l'équipe n'est pas partagée, il n'y a rien à importer.
++        if (roster.Problem is { } rosterProblem && rosterProblem != InvitationProblem.NotPublished)
++        {
++            return InvitationResult<SharedChangeSet>.Failure(rosterProblem);
++        }
++
++        if (fixtures.Problem is { } fixturesProblem && fixturesProblem != InvitationProblem.NotPublished)
++        {
++            return InvitationResult<SharedChangeSet>.Failure(fixturesProblem);
++        }
++
++        var links = await _links.LoadAsync(teamId, cancellationToken);
++        var set = SharedChangeDetector.Detect(
++            detail.Members, detail.Roles, detail.Matches, roster.Value, fixtures.Value, links);
++        if (set.LinksChanged)
++        {
++            await _links.SaveAsync(teamId, set.Links, cancellationToken);
++        }
++
++        return InvitationResult<SharedChangeSet>.Success(set);
++    }
++
++    /// <summary>Importe les changements choisis (par clé) ; les autres restent à décider.</summary>
++    public async Task<SharedApplyResult> ApplyAsync(
++        Guid teamId, IReadOnlyCollection<string> keys, CancellationToken cancellationToken = default)
++    {
++        var read = await ReadAsync(teamId, cancellationToken);
++        if (!read.Succeeded)
++        {
++            return new SharedApplyResult(0, [.. keys]);
++        }
++
++        var links = read.Value!.Links;
++        var applied = 0;
++        var failed = new List<string>();
++        foreach (var change in read.Value.Changes.Where(change => keys.Contains(change.Key)))
++        {
++            try
++            {
++                await ApplyOneAsync(teamId, change, links, cancellationToken);
++                applied++;
++            }
++            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException
++                or KeyNotFoundException)
++            {
++                // Refusé par les règles de l'appareil (président, nom, match terminé) : on le laisse à décider.
++                failed.Add(change.Key);
++            }
++        }
++
++        await _links.SaveAsync(teamId, links, cancellationToken);
++        return new SharedApplyResult(applied, failed);
++    }
++
++    /// <summary>Ignore les changements choisis : ils ne reviennent que si la ligne du serveur change encore.</summary>
++    public async Task IgnoreAsync(Guid teamId, IReadOnlyCollection<string> keys, CancellationToken cancellationToken = default)
++    {
++        var links = await _links.LoadAsync(teamId, cancellationToken);
++        links.Ignored = [.. links.Ignored.Union(keys)];
++        await _links.SaveAsync(teamId, links, cancellationToken);
++    }
++
++    private async Task ApplyOneAsync(Guid teamId, SharedChange change, SharedLinks links, CancellationToken cancellationToken)
++    {
++        switch (change.Kind)
++        {
++            case SharedChangeKind.PlayerAdded:
++                var player = await AddPlayerAsync(teamId, change, cancellationToken);
++                links.Players[change.ServerId] = player.Id;
++                break;
++            case SharedChangeKind.PlayerRenamed:
++                var existing = await _players.FindAsync(change.LocalId!.Value, cancellationToken: cancellationToken)
++                    ?? throw new KeyNotFoundException();
++                await _players.UpdateAsync(
++                    existing.Id,
++                    new PlayerInput(change.Name!, null, existing.Level) { Positions = existing.Positions },
++                    cancellationToken);
++                break;
++            case SharedChangeKind.PlayerRemoved:
++                var detail = await _teams.GetDetailAsync(teamId, cancellationToken) ?? throw new KeyNotFoundException();
++                await _teams.SetMembersAsync(
++                    teamId,
++                    detail.Members.Select(member => member.Id).Where(id => id != change.LocalId),
++                    cancellationToken);
++                links.Players.Remove(change.ServerId);
++                break;
++            case SharedChangeKind.FixtureAdded:
++                var team = await _teams.FindAsync(teamId, cancellationToken) ?? throw new KeyNotFoundException();
++                var created = await _matches.CreateAsync(
++                    InputOf(change.Fixture!, team.SportCode, teamId, MatchMode.SingleTeam), null, cancellationToken);
++                links.Fixtures[change.ServerId] = created.Id;
++                break;
++            case SharedChangeKind.FixtureChanged:
++                var current = await _matches.GetInputAsync(change.LocalId!.Value, cancellationToken)
++                    ?? throw new KeyNotFoundException();
++                var next = InputOf(change.Fixture!, current.SportCode, teamId, current.Mode);
++                await _matches.UpdateAsync(
++                    change.LocalId.Value, current with { Date = next.Date, Time = next.Time, PlayersPerSide = next.PlayersPerSide, Location = next.Location },
++                    cancellationToken);
++                break;
++            case SharedChangeKind.FixtureRemoved:
++                await _matches.CancelAsync(change.LocalId!.Value, "Retiré du calendrier partagé", cancellationToken);
++                links.Fixtures.Remove(change.ServerId);
++                break;
++        }
++    }
++
++    private async Task<Player> AddPlayerAsync(Guid teamId, SharedChange change, CancellationToken cancellationToken)
++    {
++        try
++        {
++            return await _teams.AddNewPlayerAsync(teamId, new PlayerInput(change.Name!, change.PositionCode), cancellationToken);
++        }
++        catch (ArgumentException) when (change.PositionCode is not null)
++        {
++            // Poste inconnu de l'appareil : on garde le joueur, sans poste.
++            return await _teams.AddNewPlayerAsync(teamId, new PlayerInput(change.Name!), cancellationToken);
++        }
++    }
++
++    private MatchInput InputOf(FixtureValues values, string sportCode, Guid teamId, MatchMode mode)
++    {
++        var local = MatchSchedule.ToLocal(values.StartsAt, _clock.LocalTimeZone);
++        return new MatchInput(
++            DateOnly.FromDateTime(local),
++            TimeOnly.FromDateTime(local),
++            values.PlayersPerSide,
++            sportCode,
++            Location: values.Location,
++            Mode: mode,
++            TeamId: teamId);
++    }
++}
+diff --git a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+index 8b6bf7c..ab1ddb8 100644
+--- a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
++++ b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+@@ -39,8 +39,9 @@ public sealed class InvitationClient : IInvitationService
+             HttpMethod.Get, $"invitations?target={target}&targetId={targetId}", null, signedIn: true, cancellationToken);
+ 
+     public Task<InvitationResult<RosterView>> GetRosterAsync(
+-        RosterTarget target, CancellationToken cancellationToken = default) =>
+-        SendAsync<RosterView>(HttpMethod.Get, target.Path, null, signedIn: true, cancellationToken);
++        RosterTarget target, CancellationToken cancellationToken = default, bool peek = false) =>
++        SendAsync<RosterView>(
++            HttpMethod.Get, peek ? $"{target.Path}?peek=true" : target.Path, null, signedIn: true, cancellationToken);
+ 
+     public Task<InvitationResult<RosterMember>> AddRosterMemberAsync(
+         RosterTarget target, RosterEditRequest request, CancellationToken cancellationToken = default) =>
+@@ -66,8 +67,9 @@ public sealed class InvitationClient : IInvitationService
+     }
+ 
+     public Task<InvitationResult<FixtureView>> GetFixturesAsync(
+-        RosterTarget target, CancellationToken cancellationToken = default) =>
+-        SendAsync<FixtureView>(HttpMethod.Get, target.FixturesPath, null, signedIn: true, cancellationToken);
++        RosterTarget target, CancellationToken cancellationToken = default, bool peek = false) =>
++        SendAsync<FixtureView>(
++            HttpMethod.Get, peek ? $"{target.FixturesPath}?peek=true" : target.FixturesPath, null, signedIn: true, cancellationToken);
+ 
+     public Task<InvitationResult<TeamFixture>> AddFixtureAsync(
+         RosterTarget target, FixtureEditRequest request, CancellationToken cancellationToken = default) =>
+diff --git a/src/AlFariq.Client.Core/Sharing/SharedEditQueue.cs b/src/AlFariq.Client.Core/Sharing/SharedEditQueue.cs
+new file mode 100644
+index 0000000..ac4824c
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Sharing/SharedEditQueue.cs
+@@ -0,0 +1,180 @@
++using System.Text.Json;
++using AlFariq.Application.Auth;
++using AlFariq.Application.Invitations;
++using AlFariq.Application.Sharing;
++using AlFariq.Client.Core.Storage;
++using AlFariq.Domain;
++
++namespace AlFariq.Client.Core.Sharing;
++
++/// <summary>
++/// <see cref="ISharedEditQueue"/> dans le magasin technique de l'appareil, sous le compte : jamais synchronisée.
++/// Les envois sont sérialisés : deux déclenchements simultanés (retour du réseau, ouverture d'un écran) n'envoient
++/// pas deux fois la même modification.
++/// </summary>
++public sealed class SharedEditQueue : ISharedEditQueue
++{
++    private readonly IInvitationService _invitations;
++    private readonly IDocumentStore _store;
++    private readonly IAccountService _account;
++    private readonly TimeProvider _clock;
++    private readonly SemaphoreSlim _gate = new(1, 1);
++
++    public SharedEditQueue(
++        IInvitationService invitations, IDocumentStore store, IAccountService account, TimeProvider clock)
++    {
++        _invitations = invitations;
++        _store = store;
++        _account = account;
++        _clock = clock;
++    }
++
++    public event Action? Changed;
++
++    private string? Key => _account.Session is { UserId: { Length: > 0 } userId } ? $"shared-edits:{userId}" : null;
++
++    public async Task<IReadOnlyList<QueuedEdit>> ListAsync(RosterTarget target, CancellationToken cancellationToken = default) =>
++        (await LoadAsync()).Where(edit => edit.TargetId == target.Id && edit.IsOwner == target.IsOwner).ToList();
++
++    public async Task EnqueueAsync(QueuedEdit edit, CancellationToken cancellationToken = default)
++    {
++        ArgumentNullException.ThrowIfNull(edit);
++        await _gate.WaitAsync(cancellationToken);
++        try
++        {
++            var queue = await LoadAsync();
++            edit.QueuedAt = _clock.GetUtcNow();
++            edit.Refused = null;
++            if (edit.ItemId is { } item
++                && edit.Kind is QueuedEditKind.RosterUpdate or QueuedEditKind.RosterRemove
++                    or QueuedEditKind.FixtureUpdate or QueuedEditKind.FixtureRemove)
++            {
++                // Une seule modification en attente par ligne : la dernière, avec la version lue la plus ancienne
++                // (c'est celle que le serveur connaît).
++                var earlier = queue.FirstOrDefault(other =>
++                    other.ItemId == item && other.IsOwner == edit.IsOwner && other.TargetId == edit.TargetId
++                    && other.IsRoster == edit.IsRoster && other.Refused is null);
++                if (earlier is not null)
++                {
++                    edit.ExpectedVersion = earlier.ExpectedVersion;
++                    queue.Remove(earlier);
++                }
++            }
++
++            queue.Add(edit);
++            await SaveAsync(queue);
++        }
++        finally
++        {
++            _gate.Release();
++        }
++
++        Changed?.Invoke();
++    }
++
++    public async Task<int> FlushAsync(CancellationToken cancellationToken = default)
++    {
++        if (Key is null || !_invitations.IsAvailable || !_invitations.IsSignedIn)
++        {
++            return 0;
++        }
++
++        var sent = 0;
++        await _gate.WaitAsync(cancellationToken);
++        try
++        {
++            var queue = await LoadAsync();
++            foreach (var edit in queue.Where(edit => edit.Refused is null).ToList())
++            {
++                var problem = await SendAsync(edit, cancellationToken);
++                if (problem is null)
++                {
++                    queue.Remove(edit);
++                    sent++;
++                }
++                else if (problem is InvitationProblem.Offline or InvitationProblem.Unavailable
++                    or InvitationProblem.Unauthorized or InvitationProblem.TooMany or InvitationProblem.Server)
++                {
++                    // Le réseau ou la session ne permettent pas d'envoyer : on réessaiera, dans le même ordre.
++                    break;
++                }
++                else
++                {
++                    edit.Refused = problem;
++                }
++            }
++
++            await SaveAsync(queue);
++        }
++        finally
++        {
++            _gate.Release();
++        }
++
++        Changed?.Invoke();
++        return sent;
++    }
++
++    public async Task DiscardAsync(Guid id, CancellationToken cancellationToken = default)
++    {
++        await _gate.WaitAsync(cancellationToken);
++        try
++        {
++            var queue = await LoadAsync();
++            if (queue.RemoveAll(edit => edit.Id == id) > 0)
++            {
++                await SaveAsync(queue);
++            }
++        }
++        finally
++        {
++            _gate.Release();
++        }
++
++        Changed?.Invoke();
++    }
++
++    private async Task<InvitationProblem?> SendAsync(QueuedEdit edit, CancellationToken cancellationToken)
++    {
++        var target = edit.Target;
++        var player = new RosterEditRequest(edit.Name ?? string.Empty, edit.PositionCode, edit.ExpectedVersion);
++        var match = new FixtureEditRequest(
++            edit.StartsAt ?? default, edit.Location, edit.PlayersPerSide, edit.ExpectedVersion);
++        var item = edit.ItemId ?? Guid.Empty;
++        return edit.Kind switch
++        {
++            QueuedEditKind.RosterAdd => (await _invitations.AddRosterMemberAsync(target, player, cancellationToken)).Problem,
++            QueuedEditKind.RosterUpdate => (await _invitations.UpdateRosterMemberAsync(target, item, player, cancellationToken)).Problem,
++            QueuedEditKind.RosterRemove => (await _invitations.RemoveRosterMemberAsync(target, item, edit.ExpectedVersion, cancellationToken)).Problem,
++            QueuedEditKind.FixtureAdd => (await _invitations.AddFixtureAsync(target, match, cancellationToken)).Problem,
++            QueuedEditKind.FixtureUpdate => (await _invitations.UpdateFixtureAsync(target, item, match, cancellationToken)).Problem,
++            _ => (await _invitations.RemoveFixtureAsync(target, item, edit.ExpectedVersion, cancellationToken)).Problem,
++        };
++    }
++
++    private async Task<List<QueuedEdit>> LoadAsync()
++    {
++        if (Key is not { } key)
++        {
++            return [];
++        }
++
++        try
++        {
++            var json = await _store.GetAsync(LocalSchema.MetaStore, key);
++            return json is null ? [] : LocalJson.Deserialize<List<QueuedEdit>>(json);
++        }
++        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
++        {
++            return [];
++        }
++    }
++
++    private async Task SaveAsync(List<QueuedEdit> queue)
++    {
++        if (Key is { } key)
++        {
++            await _store.PutAsync(LocalSchema.MetaStore, key, LocalJson.Serialize(queue));
++        }
++    }
++}
+diff --git a/src/AlFariq.Client.Core/Sharing/SharedLinkStore.cs b/src/AlFariq.Client.Core/Sharing/SharedLinkStore.cs
+new file mode 100644
+index 0000000..80841e2
+--- /dev/null
++++ b/src/AlFariq.Client.Core/Sharing/SharedLinkStore.cs
+@@ -0,0 +1,60 @@
++using System.Text.Json;
++using AlFariq.Application.Auth;
++using AlFariq.Application.Sharing;
++using AlFariq.Client.Core.Storage;
++
++namespace AlFariq.Client.Core.Sharing;
++
++/// <summary>
++/// <see cref="ISharedLinkStore"/> dans le magasin technique de l'appareil, sous le compte et l'équipe : jamais
++/// synchronisé, jamais lu par un autre compte. Sans compte connecté, rien n'est gardé.
++/// </summary>
++public sealed class SharedLinkStore : ISharedLinkStore
++{
++    private readonly IDocumentStore _store;
++    private readonly IAccountService _account;
++
++    public SharedLinkStore(IDocumentStore store, IAccountService account)
++    {
++        _store = store;
++        _account = account;
++    }
++
++    private string? Key(Guid teamId) =>
++        _account.Session is { UserId: { Length: > 0 } userId } ? $"shared-links:{userId}:{teamId:N}" : null;
++
++    public async Task<SharedLinks> LoadAsync(Guid teamId, CancellationToken cancellationToken = default)
++    {
++        if (Key(teamId) is not { } key)
++        {
++            return new SharedLinks();
++        }
++
++        try
++        {
++            var json = await _store.GetAsync(LocalSchema.MetaStore, key);
++            return json is null ? new SharedLinks() : LocalJson.Deserialize<SharedLinks>(json);
++        }
++        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
++        {
++            return new SharedLinks();
++        }
++    }
++
++    public async Task SaveAsync(Guid teamId, SharedLinks links, CancellationToken cancellationToken = default)
++    {
++        if (Key(teamId) is not { } key)
++        {
++            return;
++        }
++
++        try
++        {
++            await _store.PutAsync(LocalSchema.MetaStore, key, LocalJson.Serialize(links));
++        }
++        catch (Exception exception) when (exception is not OperationCanceledException)
++        {
++            // Sans les liens, les noms et les dates servent de repère à la prochaine lecture.
++        }
++    }
++}
+diff --git a/src/AlFariq.Client.Core/Sync/SyncDependencyInjection.cs b/src/AlFariq.Client.Core/Sync/SyncDependencyInjection.cs
+index 591190d..10aa0dd 100644
+--- a/src/AlFariq.Client.Core/Sync/SyncDependencyInjection.cs
++++ b/src/AlFariq.Client.Core/Sync/SyncDependencyInjection.cs
+@@ -1,8 +1,10 @@
+ using AlFariq.Application.Auth;
+ using AlFariq.Application.Invitations;
+ using AlFariq.Application.Notifications;
++using AlFariq.Application.Sharing;
+ using AlFariq.Application.Sync;
+ using AlFariq.Client.Core.Invitations;
++using AlFariq.Client.Core.Sharing;
+ using AlFariq.Client.Core.Storage;
+ using AlFariq.Client.Core.Sync;
+ using Microsoft.Extensions.DependencyInjection;
+@@ -53,6 +55,16 @@ public static class SyncDependencyInjection
+         services.TryAddSingleton<IInvitationLinkVault>(sp => new InvitationLinkVault(
+             sp.GetRequiredService<IDocumentStore>(),
+             sp.GetRequiredService<IAccountService>()));
++
++        // US-070 (lot 4) : les liens entre l'équipe partagée et le répertoire, et les modifications faites hors ligne.
++        services.TryAddSingleton<ISharedLinkStore>(sp => new SharedLinkStore(
++            sp.GetRequiredService<IDocumentStore>(),
++            sp.GetRequiredService<IAccountService>()));
++        services.TryAddSingleton<ISharedEditQueue>(sp => new SharedEditQueue(
++            sp.GetRequiredService<IInvitationService>(),
++            sp.GetRequiredService<IDocumentStore>(),
++            sp.GetRequiredService<IAccountService>(),
++            sp.GetRequiredService<TimeProvider>()));
+         return services;
+     }
+ }
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index fe56eb0..280ebc9 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.45.0",
++      "date": "2026-12-22",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Le propriétaire d'une équipe partagée voit maintenant ce que les autres ont changé (joueurs ajoutés, renommés ou retirés, matchs ajoutés, déplacés ou retirés), en détail, et choisit ce qu'il importe dans son répertoire et ce qu'il ignore : rien ne change sans son accord. Sans réseau, les modifications de l'effectif et du calendrier sont gardées sur l'appareil et envoyées au retour du réseau ; si quelqu'un a modifié la même ligne entre-temps, elles sont signalées comme refusées.",
++            "en": "The owner of a shared team now sees in detail what others changed (players added, renamed or removed, matches added, moved or removed) and chooses what to import into their directory and what to ignore: nothing changes without their agreement. Without a network, squad and calendar edits are kept on the device and sent when the network is back; if someone changed the same row meanwhile, they are shown as refused.",
++            "ar": "يرى مالك الفريق المشترك الآن بالتفصيل ما غيّره الآخرون (لاعبون أُضيفوا أو أُعيدت تسميتهم أو أُزيلوا، ومباريات أُضيفت أو نُقلت أو أُزيلت) ويختار ما يستورده إلى دليله وما يتجاهله: لا يتغير شيء دون موافقته. وبدون شبكة تُحفظ تعديلات التشكيلة والجدول على الجهاز وتُرسل عند عودة الشبكة؛ وإذا غيّر شخص آخر السطر نفسه في الأثناء تظهر كمرفوضة."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.44.0",
+       "date": "2026-12-21",
+diff --git a/src/AlFariq.UI/Components/FixtureEditor.razor b/src/AlFariq.UI/Components/FixtureEditor.razor
+index 5e3d74a..31fceae 100644
+--- a/src/AlFariq.UI/Components/FixtureEditor.razor
++++ b/src/AlFariq.UI/Components/FixtureEditor.razor
+@@ -1,6 +1,8 @@
+ @using AlFariq.Application.Invitations
++@using AlFariq.Application.Sharing
+ @inject IStringLocalizer<Strings> L
+ @inject IInvitationService Invitations
++@inject ISharedEditQueue Queue
+ @inject TimeProvider Clock
+ 
+ @* US-070 (lot 3) : le calendrier partagé, modifiable par le président, l'entraîneur et l'organisateur. Même règle que
+@@ -92,6 +94,8 @@
+             </form>
+         }
+ 
++        <PendingEdits Target="Target" Roster="false" OnSent="LoadAsync" />
++
+         @if (Target.IsOwner)
+         {
+             <p class="hint">@L["Fixture_ReleaseHint"]</p>
+@@ -178,6 +182,15 @@
+     {
+         var result = await Invitations.AddFixtureAsync(
+             Target, new FixtureEditRequest(At(_new), _new.Location, _new.PlayersPerSide));
++        if (result.Problem == InvitationProblem.Offline)
++        {
++            await QueueAsync(new QueuedEdit
++            {
++                Kind = QueuedEditKind.FixtureAdd, StartsAt = At(_new), Location = _new.Location, PlayersPerSide = _new.PlayersPerSide,
++            });
++            return null;
++        }
++
+         return result.Succeeded ? null : result.Problem;
+     });
+ 
+@@ -186,12 +199,31 @@
+         var draft = _drafts[fixture.Id];
+         var result = await Invitations.UpdateFixtureAsync(
+             Target, fixture.Id, new FixtureEditRequest(At(draft), draft.Location, draft.PlayersPerSide, fixture.Version));
++        if (result.Problem == InvitationProblem.Offline)
++        {
++            await QueueAsync(new QueuedEdit
++            {
++                Kind = QueuedEditKind.FixtureUpdate, ItemId = fixture.Id, StartsAt = At(draft), Location = draft.Location,
++                PlayersPerSide = draft.PlayersPerSide, ExpectedVersion = fixture.Version,
++            });
++            return null;
++        }
++
+         return result.Succeeded ? null : result.Problem;
+     });
+ 
+     private Task RemoveAsync(TeamFixture fixture) => RunAsync(async () =>
+     {
+         var result = await Invitations.RemoveFixtureAsync(Target, fixture.Id, fixture.Version);
++        if (result.Problem == InvitationProblem.Offline)
++        {
++            await QueueAsync(new QueuedEdit
++            {
++                Kind = QueuedEditKind.FixtureRemove, ItemId = fixture.Id, StartsAt = fixture.StartsAt, ExpectedVersion = fixture.Version,
++            });
++            return null;
++        }
++
+         return result.Succeeded ? null : result.Problem;
+     });
+ 
+@@ -219,6 +251,15 @@
+         }
+     }
+ 
++    // Sans réseau, la modification attend dans la file de l'appareil et part au retour du réseau.
++    private async Task QueueAsync(QueuedEdit edit)
++    {
++        edit.IsOwner = Target.IsOwner;
++        edit.TargetId = Target.Id;
++        await Queue.EnqueueAsync(edit);
++        _note = "Queue_Queued";
++    }
++
+     // Après une écriture, on relit le calendrier : c'est ce qui rend un conflit visible.
+     private async Task RunAsync(Func<Task<InvitationProblem?>> write)
+     {
+diff --git a/src/AlFariq.UI/Components/PendingEdits.razor b/src/AlFariq.UI/Components/PendingEdits.razor
+new file mode 100644
+index 0000000..f9fd27e
+--- /dev/null
++++ b/src/AlFariq.UI/Components/PendingEdits.razor
+@@ -0,0 +1,116 @@
++@using AlFariq.Application.Invitations
++@using AlFariq.Application.Sharing
++@implements IDisposable
++@inject IStringLocalizer<Strings> L
++@inject ISharedEditQueue Queue
++@inject TimeProvider Clock
++
++@* US-070 (lot 4) : les modifications faites sans réseau attendent ici, avec la version lue ; elles partent au retour du
++   réseau. Une modification que le serveur a refusée reste affichée, refusée, jusqu'à ce qu'on l'abandonne. *@
++@if (_edits.Count > 0)
++{
++    <h3>@L["Queue_Title"]</h3>
++    <ul class="player-list">
++        @foreach (var edit in _edits)
++        {
++            <li @key="edit.Id">
++                <span class="player-list__name">@L[$"Queue_Kind_{edit.Kind}", Label(edit)]</span>
++                <span class="player-list__details">
++                    @if (edit.Refused is { } problem)
++                    {
++                        <span class="badge">@L["Queue_Refused"]</span>
++                        <span>@L[InvitePanel.ProblemKey(problem)]</span>
++                    }
++                    else
++                    {
++                        <span class="badge">@L["Queue_Waiting"]</span>
++                    }
++                </span>
++                <div class="actions">
++                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                            @onclick="() => DiscardAsync(edit.Id)">@L["Queue_Discard"]</button>
++                </div>
++            </li>
++        }
++    </ul>
++    @if (_edits.Any(edit => edit.Refused is null))
++    {
++        <div class="actions">
++            <button type="button" class="button button--small" disabled="@_busy" @onclick="FlushAsync">@L["Queue_Send"]</button>
++        </div>
++    }
++}
++
++@code {
++    private IReadOnlyList<QueuedEdit> _edits = [];
++    private bool _busy;
++
++    [Parameter, EditorRequired]
++    public RosterTarget Target { get; set; }
++
++    /// <summary>Vrai pour l'effectif, faux pour le calendrier : chaque carte n'affiche que ses modifications.</summary>
++    [Parameter]
++    public bool Roster { get; set; } = true;
++
++    /// <summary>Après un envoi réussi, pour que la carte relise le serveur.</summary>
++    [Parameter]
++    public EventCallback OnSent { get; set; }
++
++    protected override async Task OnInitializedAsync()
++    {
++        Queue.Changed += OnChanged;
++        await ReloadAsync();
++    }
++
++    private async Task ReloadAsync() =>
++        _edits = (await Queue.ListAsync(Target)).Where(edit => edit.IsRoster == Roster).ToList();
++
++    private void OnChanged() => _ = InvokeAsync(async () =>
++    {
++        await ReloadAsync();
++        StateHasChanged();
++    });
++
++    private string Label(QueuedEdit edit)
++    {
++        if (edit.IsRoster)
++        {
++            return edit.Name ?? string.Empty;
++        }
++
++        return edit.StartsAt is { } at
++            ? MatchLabels.LongDate(MatchSchedule.ToLocal(at, Clock.LocalTimeZone))
++            : string.Empty;
++    }
++
++    private async Task FlushAsync()
++    {
++        _busy = true;
++        try
++        {
++            if (await Queue.FlushAsync() > 0)
++            {
++                await OnSent.InvokeAsync();
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    private async Task DiscardAsync(Guid id)
++    {
++        _busy = true;
++        try
++        {
++            await Queue.DiscardAsync(id);
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    public void Dispose() => Queue.Changed -= OnChanged;
++}
+diff --git a/src/AlFariq.UI/Components/RosterEditor.razor b/src/AlFariq.UI/Components/RosterEditor.razor
+index 713c026..f4996bc 100644
+--- a/src/AlFariq.UI/Components/RosterEditor.razor
++++ b/src/AlFariq.UI/Components/RosterEditor.razor
+@@ -1,6 +1,8 @@
+ @using AlFariq.Application.Invitations
++@using AlFariq.Application.Sharing
+ @inject IStringLocalizer<Strings> L
+ @inject IInvitationService Invitations
++@inject ISharedEditQueue Queue
+ 
+ @* US-070 (lot 2) : l'effectif partagé, modifiable par le président, l'entraîneur et l'organisateur. Chaque ligne porte
+    une version : si quelqu'un l'a changée entre-temps, la modification est refusée et l'effectif est relu. *@
+@@ -75,6 +77,8 @@
+             </form>
+         }
+ 
++        <PendingEdits Target="Target" Roster="true" OnSent="LoadAsync" />
++
+         @if (Target.IsOwner)
+         {
+             <p class="hint">@L["Roster_ReleaseHint"]</p>
+@@ -147,7 +151,15 @@
+             return null;
+         }
+ 
+-        var result = await Invitations.AddRosterMemberAsync(Target, new RosterEditRequest(_newName.Trim(), null));
++        var name = _newName.Trim();
++        var result = await Invitations.AddRosterMemberAsync(Target, new RosterEditRequest(name, null));
++        if (result.Problem == InvitationProblem.Offline)
++        {
++            await QueueAsync(new QueuedEdit { Kind = QueuedEditKind.RosterAdd, Name = name });
++            _newName = string.Empty;
++            return null;
++        }
++
+         if (result.Succeeded)
+         {
+             _newName = string.Empty;
+@@ -161,12 +173,31 @@
+         var draft = _drafts[member.Id];
+         var result = await Invitations.UpdateRosterMemberAsync(
+             Target, member.Id, new RosterEditRequest(draft.Name, draft.Position, member.Version));
++        if (result.Problem == InvitationProblem.Offline)
++        {
++            await QueueAsync(new QueuedEdit
++            {
++                Kind = QueuedEditKind.RosterUpdate, ItemId = member.Id, Name = draft.Name,
++                PositionCode = draft.Position, ExpectedVersion = member.Version,
++            });
++            return null;
++        }
++
+         return result.Succeeded ? null : result.Problem;
+     });
+ 
+     private Task RemoveAsync(RosterMember member) => RunAsync(async () =>
+     {
+         var result = await Invitations.RemoveRosterMemberAsync(Target, member.Id, member.Version);
++        if (result.Problem == InvitationProblem.Offline)
++        {
++            await QueueAsync(new QueuedEdit
++            {
++                Kind = QueuedEditKind.RosterRemove, ItemId = member.Id, Name = member.Name, ExpectedVersion = member.Version,
++            });
++            return null;
++        }
++
+         return result.Succeeded ? null : result.Problem;
+     });
+ 
+@@ -194,6 +225,15 @@
+         }
+     }
+ 
++    // Sans réseau, la modification attend dans la file de l'appareil et part au retour du réseau.
++    private async Task QueueAsync(QueuedEdit edit)
++    {
++        edit.IsOwner = Target.IsOwner;
++        edit.TargetId = Target.Id;
++        await Queue.EnqueueAsync(edit);
++        _note = "Queue_Queued";
++    }
++
+     // Après une écriture, on relit l'effectif : c'est ce qui rend un conflit visible (la ligne de l'autre apparaît).
+     private async Task RunAsync(Func<Task<InvitationProblem?>> write)
+     {
+diff --git a/src/AlFariq.UI/Components/SharedChangesPanel.razor b/src/AlFariq.UI/Components/SharedChangesPanel.razor
+new file mode 100644
+index 0000000..8b4ced9
+--- /dev/null
++++ b/src/AlFariq.UI/Components/SharedChangesPanel.razor
+@@ -0,0 +1,178 @@
++@using AlFariq.Application.Invitations
++@using AlFariq.Application.Sharing
++@inject IStringLocalizer<Strings> L
++@inject IInvitationService Invitations
++@inject SharedChangeService Changes
++@inject TimeProvider Clock
++
++@* US-070 (lot 4) : ce que les autres ont changé dans l'équipe partagée (effectif, calendrier). Le propriétaire coche ce
++   qu'il importe dans son répertoire et ignore le reste ; rien ne change sans son accord. *@
++@if (Invitations.IsAvailable && Invitations.IsSignedIn)
++{
++    <div class="card">
++        <h2>@L["SharedChange_Title"]</h2>
++        <p class="hint">@L["SharedChange_Hint"]</p>
++        <div role="status">
++            @if (_error is not null)
++            {
++                <p class="field__error" role="alert">@L[_error]</p>
++            }
++            @if (_note is not null)
++            {
++                <p class="form-success">@_note</p>
++            }
++        </div>
++
++        @if (_changes is { Count: 0 })
++        {
++            <p class="hint">@L["SharedChange_None"]</p>
++        }
++        else if (_changes is not null)
++        {
++            <ul class="player-list">
++                @foreach (var change in _changes)
++                {
++                    <li @key="change.Key">
++                        <label>
++                            <input type="checkbox" checked="@_selected.Contains(change.Key)"
++                                   @onchange="args => Toggle(change.Key, args.Value is true)" />
++                            @Describe(change)
++                        </label>
++                    </li>
++                }
++            </ul>
++            <div class="actions">
++                <button type="button" class="button button--small" disabled="@(_busy || _selected.Count == 0)"
++                        @onclick="ImportAsync">@L["SharedChange_Import", _selected.Count]</button>
++                <button type="button" class="button button--small button--ghost" disabled="@(_busy || _selected.Count == 0)"
++                        @onclick="IgnoreAsync">@L["SharedChange_Ignore", _selected.Count]</button>
++            </div>
++        }
++
++        <div class="actions">
++            <button type="button" class="button button--small button--ghost" disabled="@_busy"
++                    @onclick="LoadAsync">@L["SharedChange_Check"]</button>
++        </div>
++    </div>
++}
++
++@code {
++    private IReadOnlyList<SharedChange>? _changes;
++    private readonly HashSet<string> _selected = [];
++    private string? _error;
++    private string? _note;
++    private bool _busy;
++
++    [Parameter, EditorRequired]
++    public Guid TeamId { get; set; }
++
++    /// <summary>Appelé après un import : la fiche de l'équipe relit ses données locales.</summary>
++    [Parameter]
++    public EventCallback OnImported { get; set; }
++
++    protected override async Task OnInitializedAsync()
++    {
++        if (Invitations.IsAvailable && Invitations.IsSignedIn)
++        {
++            await LoadAsync();
++        }
++    }
++
++    private async Task LoadAsync()
++    {
++        _busy = true;
++        _error = null;
++        try
++        {
++            var result = await Changes.PendingAsync(TeamId);
++            if (result.Succeeded)
++            {
++                _changes = result.Value;
++                _selected.Clear();
++                foreach (var change in _changes!)
++                {
++                    _selected.Add(change.Key);
++                }
++            }
++            else if (result.Problem != InvitationProblem.Offline)
++            {
++                // Hors ligne : rien à montrer, sans bruit (le journal et les cartes ont la même règle).
++                _error = InvitePanel.ProblemKey(result.Problem!.Value);
++            }
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    private void Toggle(string key, bool on)
++    {
++        if (on)
++        {
++            _selected.Add(key);
++        }
++        else
++        {
++            _selected.Remove(key);
++        }
++    }
++
++    private async Task ImportAsync()
++    {
++        _busy = true;
++        _error = null;
++        _note = null;
++        try
++        {
++            var result = await Changes.ApplyAsync(TeamId, [.. _selected]);
++            _note = result.Failed.Count == 0
++                ? L["SharedChange_Imported", result.Applied].Value
++                : L["SharedChange_ImportedPartly", result.Applied, result.Failed.Count].Value;
++            await OnImported.InvokeAsync();
++        }
++        finally
++        {
++            _busy = false;
++        }
++
++        await LoadAsync();
++    }
++
++    private async Task IgnoreAsync()
++    {
++        _busy = true;
++        _error = null;
++        _note = null;
++        try
++        {
++            await Changes.IgnoreAsync(TeamId, [.. _selected]);
++        }
++        finally
++        {
++            _busy = false;
++        }
++
++        await LoadAsync();
++    }
++
++    private string By(SharedChange change) =>
++        string.IsNullOrWhiteSpace(change.ByName) ? string.Empty : L["SharedChange_By", change.ByName].Value;
++
++    private string Summary(FixtureValues values)
++    {
++        var local = MatchSchedule.ToLocal(values.StartsAt, Clock.LocalTimeZone);
++        var place = string.IsNullOrWhiteSpace(values.Location) ? string.Empty : $" · {values.Location}";
++        return $"{MatchLabels.LongDate(local)} {MatchLabels.Time(local)}{place} · {L["Shared_Format", values.PlayersPerSide].Value}";
++    }
++
++    private string Describe(SharedChange change) => change.Kind switch
++    {
++        SharedChangeKind.PlayerAdded => L["SharedChange_PlayerAdded", change.Name ?? "", By(change)].Value,
++        SharedChangeKind.PlayerRenamed => L["SharedChange_PlayerRenamed", change.OldName ?? "", change.Name ?? "", By(change)].Value,
++        SharedChangeKind.PlayerRemoved => L["SharedChange_PlayerRemoved", change.Name ?? ""].Value,
++        SharedChangeKind.FixtureAdded => L["SharedChange_FixtureAdded", Summary(change.Fixture!), By(change)].Value,
++        SharedChangeKind.FixtureChanged => L["SharedChange_FixtureChanged", Summary(change.OldFixture!), Summary(change.Fixture!), By(change)].Value,
++        _ => L["SharedChange_FixtureRemoved", Summary(change.OldFixture!)].Value,
++    };
++}
+diff --git a/src/AlFariq.UI/Layout/MainLayout.razor b/src/AlFariq.UI/Layout/MainLayout.razor
+index d1fc7b5..875b82a 100644
+--- a/src/AlFariq.UI/Layout/MainLayout.razor
++++ b/src/AlFariq.UI/Layout/MainLayout.razor
+@@ -7,6 +7,7 @@
+ @inject AlFariq.Application.Auth.IAccountService Account
+ @inject AlFariq.Application.Sync.ISyncService Sync
+ @inject AlFariq.Application.Notifications.INotificationFeed Notifications
++@inject AlFariq.Application.Sharing.ISharedEditQueue EditQueue
+ @inject NavigationManager Navigation
+ 
+ <div class="app-shell">
+@@ -52,6 +53,9 @@
+         Navigation.LocationChanged += OnLocationChanged;
+         await Notifications.RefreshUnreadAsync();
+ 
++        // US-070 (lot 4) : envoie les modifications d'équipe partagée faites sans réseau.
++        _ = EditQueue.FlushAsync();
++
+         // US-002 : demande au navigateur de ne pas effacer les données locales (sans effet s'il ne le propose pas).
+         await StoragePersistence.RequestAsync();
+     }
+@@ -76,6 +80,7 @@
+         if (Connectivity.IsOnline)
+         {
+             _ = Notifications.RefreshUnreadAsync();
++            _ = EditQueue.FlushAsync();
+             _ = Account.RefreshIfNeededAsync();
+             _ = Sync.SyncNowAsync();
+         }
+diff --git a/src/AlFariq.UI/Pages/TeamDetails.razor b/src/AlFariq.UI/Pages/TeamDetails.razor
+index 662fbe1..e14097f 100644
+--- a/src/AlFariq.UI/Pages/TeamDetails.razor
++++ b/src/AlFariq.UI/Pages/TeamDetails.razor
+@@ -210,6 +210,7 @@
+             <InvitePanel Target="InvitationTarget.Team" TargetId="team.Id" Title="@team.Name"
+                          DefaultPlaces="@Math.Max(team.PlayersPerSide * 2, 10)"
+                          Snapshot="TeamSnapshotBuilder.Build(sheet, Clock.GetUtcNow())" />
++            <SharedChangesPanel TeamId="team.Id" OnImported="ReloadAsync" />
+             <RosterEditor Target="RosterTarget.OfTeam(team.Id)" />
+             <FixtureEditor Target="RosterTarget.OfTeam(team.Id)" />
+             <ChangeJournal Target="InvitationTarget.Team" TargetId="team.Id" />
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index a33bf1e..9b2d884 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -947,6 +947,33 @@
+   <data name="Journal_Kind_FixtureChanged" xml:space="preserve"><value>{0} عدّل مباراة {2}.</value></data>
+   <data name="Journal_Kind_FixtureRemoved" xml:space="preserve"><value>{0} أزال مباراة {2}.</value></data>
+   <data name="Journal_Kind_FixturesReleased" xml:space="preserve"><value>{0} استعاد الجدول من الجهاز.</value></data>
++  <data name="Queue_Title" xml:space="preserve"><value>تعديلات في الانتظار</value></data>
++  <data name="Queue_Waiting" xml:space="preserve"><value>بانتظار الشبكة</value></data>
++  <data name="Queue_Refused" xml:space="preserve"><value>مرفوضة</value></data>
++  <data name="Queue_Discard" xml:space="preserve"><value>تجاهل</value></data>
++  <data name="Queue_Send" xml:space="preserve"><value>إرسال الآن</value></data>
++  <data name="Queue_Queued" xml:space="preserve"><value>لا توجد شبكة: حُفظ التعديل على الجهاز وسيُرسل عند عودة الشبكة.</value></data>
++  <data name="Queue_Kind_RosterAdd" xml:space="preserve"><value>إضافة اللاعب «{0}»</value></data>
++  <data name="Queue_Kind_RosterUpdate" xml:space="preserve"><value>تعديل اللاعب «{0}»</value></data>
++  <data name="Queue_Kind_RosterRemove" xml:space="preserve"><value>إزالة اللاعب «{0}»</value></data>
++  <data name="Queue_Kind_FixtureAdd" xml:space="preserve"><value>إضافة مباراة {0}</value></data>
++  <data name="Queue_Kind_FixtureUpdate" xml:space="preserve"><value>تعديل مباراة {0}</value></data>
++  <data name="Queue_Kind_FixtureRemove" xml:space="preserve"><value>إزالة مباراة {0}</value></data>
++  <data name="SharedChange_Title" xml:space="preserve"><value>تغييرات الفريق المشترك</value></data>
++  <data name="SharedChange_Hint" xml:space="preserve"><value>ما غيّره الآخرون على الخادم. حدّد ما تريد استيراده إلى دليلك وتجاهل الباقي: لا يتغير شيء دون موافقتك.</value></data>
++  <data name="SharedChange_None" xml:space="preserve"><value>لا تغييرات للاستيراد.</value></data>
++  <data name="SharedChange_Check" xml:space="preserve"><value>التحقق من التغييرات</value></data>
++  <data name="SharedChange_Import" xml:space="preserve"><value>استيراد المحدد ({0})</value></data>
++  <data name="SharedChange_Ignore" xml:space="preserve"><value>تجاهل المحدد ({0})</value></data>
++  <data name="SharedChange_Imported" xml:space="preserve"><value>تم استيراد {0} تغيير.</value></data>
++  <data name="SharedChange_ImportedPartly" xml:space="preserve"><value>تم استيراد {0} تغيير ورُفض {1} وفق قواعد الجهاز.</value></data>
++  <data name="SharedChange_By" xml:space="preserve"><value>بواسطة {0}</value></data>
++  <data name="SharedChange_PlayerAdded" xml:space="preserve"><value>لاعب جديد: {0} {1}</value></data>
++  <data name="SharedChange_PlayerRenamed" xml:space="preserve"><value>«{0}» أصبح «{1}» {2}</value></data>
++  <data name="SharedChange_PlayerRemoved" xml:space="preserve"><value>{0} لم يعد في التشكيلة المشتركة</value></data>
++  <data name="SharedChange_FixtureAdded" xml:space="preserve"><value>مباراة جديدة: {0} {1}</value></data>
++  <data name="SharedChange_FixtureChanged" xml:space="preserve"><value>تغيّرت المباراة: {0} ← {1} {2}</value></data>
++  <data name="SharedChange_FixtureRemoved" xml:space="preserve"><value>أُزيلت مباراة من الجدول المشترك: {0} (ستُلغى على الجهاز)</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index b3d4e21..194d28f 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -947,6 +947,33 @@
+   <data name="Journal_Kind_FixtureChanged" xml:space="preserve"><value>{0} edited the match on {2}.</value></data>
+   <data name="Journal_Kind_FixtureRemoved" xml:space="preserve"><value>{0} removed the match on {2}.</value></data>
+   <data name="Journal_Kind_FixturesReleased" xml:space="preserve"><value>{0} took the calendar back from the device.</value></data>
++  <data name="Queue_Title" xml:space="preserve"><value>Waiting changes</value></data>
++  <data name="Queue_Waiting" xml:space="preserve"><value>Waiting for the network</value></data>
++  <data name="Queue_Refused" xml:space="preserve"><value>Refused</value></data>
++  <data name="Queue_Discard" xml:space="preserve"><value>Discard</value></data>
++  <data name="Queue_Send" xml:space="preserve"><value>Send now</value></data>
++  <data name="Queue_Queued" xml:space="preserve"><value>No network: the change is kept on this device and will be sent when the network is back.</value></data>
++  <data name="Queue_Kind_RosterAdd" xml:space="preserve"><value>Add player “{0}”</value></data>
++  <data name="Queue_Kind_RosterUpdate" xml:space="preserve"><value>Edit player “{0}”</value></data>
++  <data name="Queue_Kind_RosterRemove" xml:space="preserve"><value>Remove player “{0}”</value></data>
++  <data name="Queue_Kind_FixtureAdd" xml:space="preserve"><value>Add the match on {0}</value></data>
++  <data name="Queue_Kind_FixtureUpdate" xml:space="preserve"><value>Edit the match on {0}</value></data>
++  <data name="Queue_Kind_FixtureRemove" xml:space="preserve"><value>Remove the match on {0}</value></data>
++  <data name="SharedChange_Title" xml:space="preserve"><value>Changes to the shared team</value></data>
++  <data name="SharedChange_Hint" xml:space="preserve"><value>What others changed on the server. Tick what you want to import into your directory and ignore the rest: nothing changes without your agreement.</value></data>
++  <data name="SharedChange_None" xml:space="preserve"><value>No change to import.</value></data>
++  <data name="SharedChange_Check" xml:space="preserve"><value>Check for changes</value></data>
++  <data name="SharedChange_Import" xml:space="preserve"><value>Import the selection ({0})</value></data>
++  <data name="SharedChange_Ignore" xml:space="preserve"><value>Ignore the selection ({0})</value></data>
++  <data name="SharedChange_Imported" xml:space="preserve"><value>{0} change(s) imported.</value></data>
++  <data name="SharedChange_ImportedPartly" xml:space="preserve"><value>{0} change(s) imported, {1} refused by the device's rules.</value></data>
++  <data name="SharedChange_By" xml:space="preserve"><value>by {0}</value></data>
++  <data name="SharedChange_PlayerAdded" xml:space="preserve"><value>New player: {0} {1}</value></data>
++  <data name="SharedChange_PlayerRenamed" xml:space="preserve"><value>“{0}” becomes “{1}” {2}</value></data>
++  <data name="SharedChange_PlayerRemoved" xml:space="preserve"><value>{0} is no longer in the shared squad</value></data>
++  <data name="SharedChange_FixtureAdded" xml:space="preserve"><value>New match: {0} {1}</value></data>
++  <data name="SharedChange_FixtureChanged" xml:space="preserve"><value>Match changed: {0} → {1} {2}</value></data>
++  <data name="SharedChange_FixtureRemoved" xml:space="preserve"><value>Match removed from the shared calendar: {0} (it will be cancelled on the device)</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index b87a2b1..2df51e7 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -967,6 +967,33 @@
+   <data name="Journal_Kind_FixtureChanged" xml:space="preserve"><value>{0} a modifié le match du {2}.</value></data>
+   <data name="Journal_Kind_FixtureRemoved" xml:space="preserve"><value>{0} a retiré le match du {2}.</value></data>
+   <data name="Journal_Kind_FixturesReleased" xml:space="preserve"><value>{0} a repris le calendrier de son appareil.</value></data>
++  <data name="Queue_Title" xml:space="preserve"><value>Modifications en attente</value></data>
++  <data name="Queue_Waiting" xml:space="preserve"><value>En attente du réseau</value></data>
++  <data name="Queue_Refused" xml:space="preserve"><value>Refusée</value></data>
++  <data name="Queue_Discard" xml:space="preserve"><value>Abandonner</value></data>
++  <data name="Queue_Send" xml:space="preserve"><value>Envoyer maintenant</value></data>
++  <data name="Queue_Queued" xml:space="preserve"><value>Pas de réseau : la modification est gardée sur l'appareil et partira au retour du réseau.</value></data>
++  <data name="Queue_Kind_RosterAdd" xml:space="preserve"><value>Ajouter le joueur « {0} »</value></data>
++  <data name="Queue_Kind_RosterUpdate" xml:space="preserve"><value>Modifier le joueur « {0} »</value></data>
++  <data name="Queue_Kind_RosterRemove" xml:space="preserve"><value>Retirer le joueur « {0} »</value></data>
++  <data name="Queue_Kind_FixtureAdd" xml:space="preserve"><value>Ajouter le match du {0}</value></data>
++  <data name="Queue_Kind_FixtureUpdate" xml:space="preserve"><value>Modifier le match du {0}</value></data>
++  <data name="Queue_Kind_FixtureRemove" xml:space="preserve"><value>Retirer le match du {0}</value></data>
++  <data name="SharedChange_Title" xml:space="preserve"><value>Changements de l'équipe partagée</value></data>
++  <data name="SharedChange_Hint" xml:space="preserve"><value>Ce que les autres ont changé sur le serveur. Coche ce que tu veux importer dans ton répertoire, ignore le reste : rien ne change sans ton accord.</value></data>
++  <data name="SharedChange_None" xml:space="preserve"><value>Aucun changement à importer.</value></data>
++  <data name="SharedChange_Check" xml:space="preserve"><value>Vérifier les changements</value></data>
++  <data name="SharedChange_Import" xml:space="preserve"><value>Importer la sélection ({0})</value></data>
++  <data name="SharedChange_Ignore" xml:space="preserve"><value>Ignorer la sélection ({0})</value></data>
++  <data name="SharedChange_Imported" xml:space="preserve"><value>{0} changement(s) importé(s).</value></data>
++  <data name="SharedChange_ImportedPartly" xml:space="preserve"><value>{0} changement(s) importé(s), {1} refusé(s) par les règles de l'appareil.</value></data>
++  <data name="SharedChange_By" xml:space="preserve"><value>par {0}</value></data>
++  <data name="SharedChange_PlayerAdded" xml:space="preserve"><value>Nouveau joueur : {0} {1}</value></data>
++  <data name="SharedChange_PlayerRenamed" xml:space="preserve"><value>« {0} » devient « {1} » {2}</value></data>
++  <data name="SharedChange_PlayerRemoved" xml:space="preserve"><value>{0} n'est plus dans l'effectif partagé</value></data>
++  <data name="SharedChange_FixtureAdded" xml:space="preserve"><value>Nouveau match : {0} {1}</value></data>
++  <data name="SharedChange_FixtureChanged" xml:space="preserve"><value>Match déplacé : {0} → {1} {2}</value></data>
++  <data name="SharedChange_FixtureRemoved" xml:space="preserve"><value>Match retiré du calendrier partagé : {0} (il sera annulé sur l'appareil)</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>
+diff --git a/tests/AlFariq.Api.Tests/FixtureServiceTests.cs b/tests/AlFariq.Api.Tests/FixtureServiceTests.cs
+index bbd3e27..0b9f3d1 100644
+--- a/tests/AlFariq.Api.Tests/FixtureServiceTests.cs
++++ b/tests/AlFariq.Api.Tests/FixtureServiceTests.cs
+@@ -254,4 +254,19 @@ public class FixtureServiceTests
+ 
+         public override DateTimeOffset GetUtcNow() => _tests._now = _tests._now.AddSeconds(1);
+     }
++
++    [Fact]
++    public async Task Peeking_at_the_calendar_does_not_make_the_server_manage_it()
++    {
++        // Arrange
++        await PublishAsync(new SharedMatch(Friday, "Stade Nord", 5));
++        var owner = InvitationService.OwnerRosterScope(_owner, _teamId);
++
++        // Act
++        var peeked = await _service.GetFixturesAsync(owner, CancellationToken.None, peek: true);
++
++        // Assert
++        peeked.Managed.Should().BeFalse();
++        peeked.Fixtures.Should().BeEmpty();
++    }
+ }
+diff --git a/tests/AlFariq.Api.Tests/RosterServiceTests.cs b/tests/AlFariq.Api.Tests/RosterServiceTests.cs
+index 8a2f170..df59acb 100644
+--- a/tests/AlFariq.Api.Tests/RosterServiceTests.cs
++++ b/tests/AlFariq.Api.Tests/RosterServiceTests.cs
+@@ -285,4 +285,36 @@ public class RosterServiceTests
+ 
+         public override DateTimeOffset GetUtcNow() => _tests._now = _tests._now.AddSeconds(1);
+     }
++
++    [Fact]
++    public async Task Peeking_at_the_squad_does_not_make_the_server_manage_it()
++    {
++        // Arrange
++        await PublishAsync(new SharedMember("Karim", TeamRole.Player, Goalkeeper));
++
++        // Act
++        var peeked = await _service.GetRosterAsync(Owner(), CancellationToken.None, peek: true);
++        var again = await _service.GetRosterAsync(Owner(), CancellationToken.None, peek: true);
++
++        // Assert
++        peeked.Managed.Should().BeFalse();
++        peeked.Members.Should().BeEmpty();
++        again.Managed.Should().BeFalse();
++    }
++
++    [Fact]
++    public async Task Peeking_after_the_server_took_the_squad_shows_its_rows()
++    {
++        // Arrange
++        await PublishAsync(new SharedMember("Karim", TeamRole.Player, Goalkeeper));
++        var coach = await MemberAsync("Nadia", TeamRole.Coach);
++        await _service.GetRosterAsync(coach, CancellationToken.None);
++
++        // Act
++        var peeked = await _service.GetRosterAsync(Owner(), CancellationToken.None, peek: true);
++
++        // Assert
++        peeked.Managed.Should().BeTrue();
++        peeked.Members.Select(member => member.Name).Should().Equal("Karim");
++    }
+ }
+diff --git a/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs b/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
+index 703ca75..c231122 100644
+--- a/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
++++ b/tests/AlFariq.Client.Core.Tests/InvitationClientTests.cs
+@@ -340,4 +340,26 @@ public sealed class InvitationClientTests
+         _server.Requests.Select(request => request.Uri.AbsoluteUri).Should().OnlyContain(
+             uri => uri == $"https://api.example.test/invitations/team/{teamId}/fixtures");
+     }
++
++    [Fact]
++    public async Task Peeking_at_the_squad_and_the_calendar_asks_the_server_not_to_manage_them()
++    {
++        // Arrange
++        var teamId = _fixture.Create<Guid>();
++        _server.Respond = request => StubHttpHandler.Json(
++            HttpStatusCode.OK,
++            request.Uri.AbsolutePath.EndsWith("/roster")
++                ? JsonSerializer.Serialize(new RosterView("football", false, []), Web)
++                : JsonSerializer.Serialize(new FixtureView(false, []), Web));
++        var client = Client();
++
++        // Act
++        await client.GetRosterAsync(RosterTarget.OfTeam(teamId), peek: true);
++        await client.GetFixturesAsync(RosterTarget.OfTeam(teamId), peek: true);
++
++        // Assert
++        _server.Requests.Select(request => request.Uri.AbsoluteUri).Should().Equal(
++            $"https://api.example.test/invitations/team/{teamId}/roster?peek=true",
++            $"https://api.example.test/invitations/team/{teamId}/fixtures?peek=true");
++    }
+ }
+diff --git a/tests/AlFariq.Client.Core.Tests/SharedChangeDetectorTests.cs b/tests/AlFariq.Client.Core.Tests/SharedChangeDetectorTests.cs
+new file mode 100644
+index 0000000..f0c488d
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/SharedChangeDetectorTests.cs
+@@ -0,0 +1,211 @@
++using AlFariq.Application.Sharing;
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>US-070 (lot 4) : ce que le serveur a changé dans l'équipe partagée, vu de l'appareil du propriétaire.</summary>
++public sealed class SharedChangeDetectorTests
++{
++    private static readonly DateTimeOffset Evening = new(2026, 12, 30, 20, 0, 0, TimeSpan.Zero);
++    private static readonly Dictionary<Guid, TeamRole> NoRoles = [];
++
++    private readonly Fixture _fixture = new();
++
++    private static Player Local(string name) => new() { Name = name };
++
++    private RosterMember Row(string name, int version = 1, string? by = "Sami") =>
++        new(_fixture.Create<Guid>(), name, TeamRole.Player, null, version, by, Evening);
++
++    private TeamFixture Slot(DateTimeOffset? startsAt = null, string? location = "Stade", int size = 5, int version = 1) =>
++        new(_fixture.Create<Guid>(), startsAt ?? Evening, location, size, version, "Sami", Evening);
++
++    private static RosterView Roster(params RosterMember[] rows) => new("football", true, rows);
++
++    private static FixtureView Calendar(params TeamFixture[] rows) => new(true, rows);
++
++    private static Match Planned(DateTimeOffset startsAt, string? location = "Stade", int size = 5) =>
++        new() { StartsAt = startsAt, Location = location, PlayersPerSide = size };
++
++    [Fact]
++    public void A_server_player_with_the_name_of_a_local_one_is_linked_and_not_proposed()
++    {
++        // Arrange
++        var karim = Local("Karim");
++        var row = Row("  karim ");
++
++        // Act
++        var set = SharedChangeDetector.Detect([karim], NoRoles, [], Roster(row), null, new SharedLinks());
++
++        // Assert
++        set.Changes.Should().BeEmpty();
++        set.Links.Players[row.Id].Should().Be(karim.Id);
++        set.LinksChanged.Should().BeTrue();
++    }
++
++    [Fact]
++    public void A_server_player_unknown_to_the_device_is_proposed_as_an_addition()
++    {
++        // Arrange
++        var row = Row("Nabil", by: "Sami") with { PositionCode = "GK" };
++
++        // Act
++        var set = SharedChangeDetector.Detect([Local("Karim")], NoRoles, [], Roster(row), null, new SharedLinks());
++
++        // Assert
++        var change = set.Changes.Should().ContainSingle().Subject;
++        change.Kind.Should().Be(SharedChangeKind.PlayerAdded);
++        change.Name.Should().Be("Nabil");
++        change.PositionCode.Should().Be("GK");
++        change.ByName.Should().Be("Sami");
++    }
++
++    [Fact]
++    public void A_linked_player_with_another_name_on_the_server_is_proposed_as_a_rename()
++    {
++        // Arrange
++        var karim = Local("Karim");
++        var row = Row("Karim B.", version: 2);
++        var links = new SharedLinks { Players = { [row.Id] = karim.Id } };
++
++        // Act
++        var set = SharedChangeDetector.Detect([karim], NoRoles, [], Roster(row), null, links);
++
++        // Assert
++        var change = set.Changes.Should().ContainSingle().Subject;
++        change.Kind.Should().Be(SharedChangeKind.PlayerRenamed);
++        change.OldName.Should().Be("Karim");
++        change.Name.Should().Be("Karim B.");
++        change.LocalId.Should().Be(karim.Id);
++    }
++
++    [Fact]
++    public void A_linked_player_missing_from_the_server_is_proposed_as_a_removal()
++    {
++        // Arrange
++        var karim = Local("Karim");
++        var links = new SharedLinks { Players = { [_fixture.Create<Guid>()] = karim.Id } };
++
++        // Act
++        var set = SharedChangeDetector.Detect([karim], NoRoles, [], Roster(), null, links);
++
++        // Assert
++        set.Changes.Should().ContainSingle().Subject.Kind.Should().Be(SharedChangeKind.PlayerRemoved);
++    }
++
++    [Fact]
++    public void The_removal_of_the_president_is_never_proposed()
++    {
++        // Arrange
++        var president = Local("Mehdi");
++        var roles = new Dictionary<Guid, TeamRole> { [president.Id] = TeamRole.President };
++        var links = new SharedLinks { Players = { [_fixture.Create<Guid>()] = president.Id } };
++
++        // Act
++        var set = SharedChangeDetector.Detect([president], roles, [], Roster(), null, links);
++
++        // Assert
++        set.Changes.Should().BeEmpty();
++    }
++
++    [Fact]
++    public void An_ignored_change_stays_hidden_until_the_server_row_changes_again()
++    {
++        // Arrange
++        var row = Row("Nabil", version: 1);
++        var links = new SharedLinks();
++        var first = SharedChangeDetector.Detect([], NoRoles, [], Roster(row), null, links);
++        links.Ignored.Add(first.Changes[0].Key);
++
++        // Act
++        var same = SharedChangeDetector.Detect([], NoRoles, [], Roster(row), null, links);
++        var edited = SharedChangeDetector.Detect([], NoRoles, [], Roster(row with { Version = 2 }), null, links);
++
++        // Assert
++        same.Changes.Should().BeEmpty();
++        edited.Changes.Should().ContainSingle().Subject.Kind.Should().Be(SharedChangeKind.PlayerAdded);
++        links.Ignored.Should().BeEmpty();
++    }
++
++    [Fact]
++    public void A_roster_that_is_not_managed_proposes_nothing()
++    {
++        // Arrange
++        var row = Row("Nabil");
++
++        // Act
++        var set = SharedChangeDetector.Detect(
++            [], NoRoles, [], new RosterView("football", false, [row]), new FixtureView(false, [Slot()]), new SharedLinks());
++
++        // Assert
++        set.Changes.Should().BeEmpty();
++    }
++
++    [Fact]
++    public void A_match_at_the_same_time_is_linked_and_one_at_another_time_is_proposed()
++    {
++        // Arrange
++        var known = Planned(Evening);
++        var same = Slot(Evening);
++        var other = Slot(Evening.AddDays(7), "Parc", 7);
++
++        // Act
++        var set = SharedChangeDetector.Detect([], NoRoles, [known], null, Calendar(same, other), new SharedLinks());
++
++        // Assert
++        set.Links.Fixtures[same.Id].Should().Be(known.Id);
++        var change = set.Changes.Should().ContainSingle().Subject;
++        change.Kind.Should().Be(SharedChangeKind.FixtureAdded);
++        change.Fixture.Should().Be(new FixtureValues(Evening.AddDays(7), "Parc", 7));
++    }
++
++    [Fact]
++    public void A_linked_match_with_other_values_is_proposed_with_old_and_new_values()
++    {
++        // Arrange
++        var known = Planned(Evening, "Stade", 5);
++        var row = Slot(Evening.AddHours(1), "Parc", 7, version: 3);
++        var links = new SharedLinks { Fixtures = { [row.Id] = known.Id } };
++
++        // Act
++        var set = SharedChangeDetector.Detect([], NoRoles, [known], null, Calendar(row), links);
++
++        // Assert
++        var change = set.Changes.Should().ContainSingle().Subject;
++        change.Kind.Should().Be(SharedChangeKind.FixtureChanged);
++        change.OldFixture.Should().Be(new FixtureValues(Evening, "Stade", 5));
++        change.Fixture.Should().Be(new FixtureValues(Evening.AddHours(1), "Parc", 7));
++    }
++
++    [Fact]
++    public void A_linked_match_missing_from_the_server_is_proposed_as_a_removal()
++    {
++        // Arrange
++        var known = Planned(Evening);
++        var links = new SharedLinks { Fixtures = { [_fixture.Create<Guid>()] = known.Id } };
++
++        // Act
++        var set = SharedChangeDetector.Detect([], NoRoles, [known], null, Calendar(), links);
++
++        // Assert
++        set.Changes.Should().ContainSingle().Subject.Kind.Should().Be(SharedChangeKind.FixtureRemoved);
++    }
++
++    [Fact]
++    public void A_link_to_a_match_that_is_no_longer_planned_is_dropped()
++    {
++        // Arrange
++        var played = Planned(Evening);
++        played.Status = MatchStatus.Finished;
++        var links = new SharedLinks { Fixtures = { [_fixture.Create<Guid>()] = played.Id } };
++
++        // Act
++        var set = SharedChangeDetector.Detect([], NoRoles, [played], null, Calendar(), links);
++
++        // Assert
++        set.Changes.Should().BeEmpty();
++        set.Links.Fixtures.Should().BeEmpty();
++        set.LinksChanged.Should().BeTrue();
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/SharedChangeServiceTests.cs b/tests/AlFariq.Client.Core.Tests/SharedChangeServiceTests.cs
+new file mode 100644
+index 0000000..326e4ad
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/SharedChangeServiceTests.cs
+@@ -0,0 +1,206 @@
++using System.Net;
++using System.Text.Json;
++using AlFariq.Application;
++using AlFariq.Application.Invitations;
++using AlFariq.Application.Sharing;
++using AlFariq.Client.Core.Invitations;
++using AlFariq.Client.Core.Sharing;
++using AlFariq.Client.Core.Sync;
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++using Microsoft.Extensions.DependencyInjection;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>US-070 (lot 4) : le propriétaire importe une partie des changements du serveur et ignore le reste.</summary>
++public sealed class SharedChangeServiceTests : IDisposable
++{
++    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
++    private static readonly DateTimeOffset Evening = new(2026, 12, 30, 20, 0, 0, TimeSpan.Zero);
++
++    private readonly Fixture _fixture = new();
++    private readonly FakeClock _clock = new();
++    private readonly ServiceProvider _app;
++    private readonly StubHttpHandler _server = new();
++    private readonly FakeAccount _account = new();
++    private readonly SharedLinkStore _links;
++    private readonly SharedChangeService _service;
++    private RosterView _roster = new("football", true, []);
++    private FixtureView _calendar = new(true, []);
++
++    public SharedChangeServiceTests()
++    {
++        _app = MatchTestHost.Create(_clock);
++        _links = new SharedLinkStore(_app.GetRequiredService<Client.Core.Storage.IDocumentStore>(), _account);
++        var client = new InvitationClient(
++            new HttpClient(_server), new SyncOptions { ApiUrl = "https://api.example.test" }, _account);
++        _server.Respond = request => StubHttpHandler.Json(
++            HttpStatusCode.OK,
++            request.Uri.AbsolutePath.EndsWith("/roster")
++                ? JsonSerializer.Serialize(_roster, Web)
++                : JsonSerializer.Serialize(_calendar, Web));
++        _service = new SharedChangeService(
++            client, _links, Teams, _app.GetRequiredService<PlayerService>(), _app.GetRequiredService<MatchService>(), _clock);
++    }
++
++    private TeamService Teams => _app.GetRequiredService<TeamService>();
++
++    public void Dispose() => _app.Dispose();
++
++    private async Task<Team> TeamWithAsync(params string[] names)
++    {
++        var team = await Teams.CreateAsync(new TeamInput("Les Aigles", SportCatalog.FootballCode, "green", 5));
++        foreach (var name in names)
++        {
++            await Teams.AddNewPlayerAsync(team.Id, new PlayerInput(name));
++        }
++
++        return team;
++    }
++
++    private RosterMember Row(string name, int version = 1) =>
++        new(_fixture.Create<Guid>(), name, TeamRole.Player, null, version, "Sami", Evening);
++
++    [Fact]
++    public async Task Looking_at_the_changes_reads_without_asking_the_server_to_manage_anything()
++    {
++        // Arrange
++        var team = await TeamWithAsync("Karim");
++        _roster = new RosterView("football", true, [Row("Karim"), Row("Nabil")]);
++
++        // Act
++        var result = await _service.PendingAsync(team.Id);
++
++        // Assert
++        result.Value.Should().ContainSingle().Subject.Name.Should().Be("Nabil");
++        _server.Requests.Should().OnlyContain(request => request.Method == HttpMethod.Get);
++        _server.Requests.Should().OnlyContain(request => request.Uri.Query == "?peek=true");
++    }
++
++    [Fact]
++    public async Task Importing_a_new_player_adds_him_to_the_team_and_he_is_no_longer_proposed()
++    {
++        // Arrange
++        var team = await TeamWithAsync("Karim");
++        _roster = new RosterView("football", true, [Row("Karim"), Row("Nabil")]);
++        var change = (await _service.PendingAsync(team.Id)).Value![0];
++
++        // Act
++        var applied = await _service.ApplyAsync(team.Id, [change.Key]);
++        var after = await _service.PendingAsync(team.Id);
++
++        // Assert
++        applied.Applied.Should().Be(1);
++        applied.Failed.Should().BeEmpty();
++        (await Teams.GetDetailAsync(team.Id))!.Members.Select(player => player.Name).Contains("Nabil").Should().BeTrue();
++        after.Value.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task Only_the_chosen_changes_are_imported()
++    {
++        // Arrange
++        var team = await TeamWithAsync("Karim");
++        _roster = new RosterView("football", true, [Row("Karim"), Row("Nabil"), Row("Yanis")]);
++        var changes = (await _service.PendingAsync(team.Id)).Value!;
++        var nabil = changes.Single(change => change.Name == "Nabil");
++
++        // Act
++        await _service.ApplyAsync(team.Id, [nabil.Key]);
++        var left = await _service.PendingAsync(team.Id);
++
++        // Assert
++        left.Value.Should().ContainSingle().Subject.Name.Should().Be("Yanis");
++    }
++
++    [Fact]
++    public async Task Ignoring_a_change_hides_it_without_touching_the_team()
++    {
++        // Arrange
++        var team = await TeamWithAsync("Karim");
++        _roster = new RosterView("football", true, [Row("Karim"), Row("Nabil")]);
++        var change = (await _service.PendingAsync(team.Id)).Value![0];
++
++        // Act
++        await _service.IgnoreAsync(team.Id, [change.Key]);
++        var after = await _service.PendingAsync(team.Id);
++
++        // Assert
++        after.Value.Should().BeEmpty();
++        (await Teams.GetDetailAsync(team.Id))!.Members.Should().ContainSingle();
++    }
++
++    [Fact]
++    public async Task Importing_a_rename_changes_the_name_of_the_local_player()
++    {
++        // Arrange
++        var team = await TeamWithAsync("Karim");
++        var karim = Row("Karim");
++        _roster = new RosterView("football", true, [karim]);
++        await _service.PendingAsync(team.Id);
++        _roster = new RosterView("football", true, [karim with { Name = "Karim B.", Version = 2 }]);
++        var change = (await _service.PendingAsync(team.Id)).Value!.Single();
++
++        // Act
++        await _service.ApplyAsync(team.Id, [change.Key]);
++
++        // Assert
++        (await Teams.GetDetailAsync(team.Id))!.Members.Single().Name.Should().Be("Karim B.");
++    }
++
++    [Fact]
++    public async Task Importing_a_new_match_creates_a_planned_match_of_the_team()
++    {
++        // Arrange
++        var team = await TeamWithAsync("Karim");
++        _calendar = new FixtureView(true, [new TeamFixture(_fixture.Create<Guid>(), Evening, "Stade Nord", 7, 1, "Sami", Evening)]);
++        var change = (await _service.PendingAsync(team.Id)).Value!.Single();
++
++        // Act
++        await _service.ApplyAsync(team.Id, [change.Key]);
++
++        // Assert
++        var match = (await Teams.GetDetailAsync(team.Id))!.Matches.Should().ContainSingle().Subject;
++        match.StartsAt.Should().Be(Evening);
++        match.Location.Should().Be("Stade Nord");
++        match.PlayersPerSide.Should().Be(7);
++        match.TeamId.Should().Be(team.Id);
++        match.Mode.Should().Be(MatchMode.SingleTeam);
++    }
++
++    [Fact]
++    public async Task Importing_a_removed_match_cancels_it()
++    {
++        // Arrange
++        var team = await TeamWithAsync("Karim");
++        var slot = new TeamFixture(_fixture.Create<Guid>(), Evening, "Stade Nord", 5, 1, "Sami", Evening);
++        _calendar = new FixtureView(true, [slot]);
++        var add = (await _service.PendingAsync(team.Id)).Value!.Single();
++        await _service.ApplyAsync(team.Id, [add.Key]);
++        _calendar = new FixtureView(true, []);
++        var removal = (await _service.PendingAsync(team.Id)).Value!.Single();
++
++        // Act
++        await _service.ApplyAsync(team.Id, [removal.Key]);
++
++        // Assert
++        removal.Kind.Should().Be(SharedChangeKind.FixtureRemoved);
++        (await Teams.GetDetailAsync(team.Id))!.Matches.Single().Status.Should().Be(MatchStatus.Cancelled);
++    }
++
++    [Fact]
++    public async Task A_server_that_cannot_be_reached_proposes_nothing_and_says_why()
++    {
++        // Arrange
++        var team = await TeamWithAsync("Karim");
++        _server.Fail();
++
++        // Act
++        var result = await _service.PendingAsync(team.Id);
++
++        // Assert
++        result.Succeeded.Should().BeFalse();
++        result.Problem.Should().Be(InvitationProblem.Offline);
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/SharedEditQueueTests.cs b/tests/AlFariq.Client.Core.Tests/SharedEditQueueTests.cs
+new file mode 100644
+index 0000000..be81bca
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/SharedEditQueueTests.cs
+@@ -0,0 +1,189 @@
++using System.Net;
++using System.Text.Json;
++using AlFariq.Application.Invitations;
++using AlFariq.Application.Sharing;
++using AlFariq.Client.Core.Invitations;
++using AlFariq.Client.Core.Sharing;
++using AlFariq.Client.Core.Sync;
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>US-070 (lot 4) : les modifications faites sans réseau partent au retour du réseau, dans l'ordre.</summary>
++public sealed class SharedEditQueueTests
++{
++    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
++    private static readonly DateTimeOffset Evening = new(2026, 12, 30, 20, 0, 0, TimeSpan.Zero);
++
++    private readonly Fixture _fixture = new();
++    private readonly StubHttpHandler _server = new();
++    private readonly FakeAccount _account = new();
++    private readonly InMemoryDocumentStore _store = new();
++    private readonly Guid _teamId = Guid.NewGuid();
++
++    private SharedEditQueue Queue()
++    {
++        var client = new InvitationClient(
++            new HttpClient(_server), new SyncOptions { ApiUrl = "https://api.example.test" }, _account);
++        return new SharedEditQueue(client, _store, _account, new FakeClock());
++    }
++
++    private QueuedEdit Edit(QueuedEditKind kind, Guid? item = null, string? name = "Karim", int version = 1) => new()
++    {
++        IsOwner = true,
++        TargetId = _teamId,
++        Kind = kind,
++        ItemId = item,
++        Name = name,
++        StartsAt = Evening,
++        PlayersPerSide = 5,
++        ExpectedVersion = version,
++    };
++
++    private static HttpResponseMessage Ok() => new(HttpStatusCode.NoContent);
++
++    private static HttpResponseMessage Conflict() => StubHttpHandler.Json(
++        HttpStatusCode.Conflict,
++        JsonSerializer.Serialize(new Dictionary<string, object?> { ["status"] = 409, ["code"] = "conflict" }));
++
++    private static HttpResponseMessage Created(Guid id) => StubHttpHandler.Json(
++        HttpStatusCode.Created,
++        JsonSerializer.Serialize(new RosterMember(id, "Karim", TeamRole.Player, null, 1, null, Evening), Web));
++
++    private static HttpResponseMessage Slot(Guid id) => StubHttpHandler.Json(
++        HttpStatusCode.OK, JsonSerializer.Serialize(new TeamFixture(id, Evening, null, 5, 2, null, Evening), Web));
++
++    [Fact]
++    public async Task Two_edits_of_the_same_player_become_one_with_the_oldest_version()
++    {
++        // Arrange
++        var queue = Queue();
++        var player = _fixture.Create<Guid>();
++        await queue.EnqueueAsync(Edit(QueuedEditKind.RosterUpdate, player, "Karim B.", version: 3));
++
++        // Act
++        await queue.EnqueueAsync(Edit(QueuedEditKind.RosterRemove, player, null, version: 4));
++        var pending = await queue.ListAsync(RosterTarget.OfTeam(_teamId));
++
++        // Assert
++        var only = pending.Should().ContainSingle().Subject;
++        only.Kind.Should().Be(QueuedEditKind.RosterRemove);
++        only.ExpectedVersion.Should().Be(3);
++    }
++
++    [Fact]
++    public async Task Flushing_sends_the_edits_in_order_and_empties_the_queue()
++    {
++        // Arrange
++        var queue = Queue();
++        var player = _fixture.Create<Guid>();
++        var match = _fixture.Create<Guid>();
++        _server.Respond = request => request.Method == HttpMethod.Post ? Created(player)
++            : request.Method == HttpMethod.Put ? Slot(match)
++            : Ok();
++        await queue.EnqueueAsync(Edit(QueuedEditKind.RosterAdd));
++        await queue.EnqueueAsync(Edit(QueuedEditKind.FixtureUpdate, match));
++        await queue.EnqueueAsync(Edit(QueuedEditKind.FixtureRemove, _fixture.Create<Guid>()));
++
++        // Act
++        var sent = await queue.FlushAsync();
++
++        // Assert
++        sent.Should().Be(3);
++        _server.Requests.Select(request => request.Method).Should().Equal(HttpMethod.Post, HttpMethod.Put, HttpMethod.Delete);
++        (await queue.ListAsync(RosterTarget.OfTeam(_teamId))).Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task Flushing_stops_at_the_first_network_failure_and_keeps_everything()
++    {
++        // Arrange
++        var queue = Queue();
++        _server.Fail();
++        await queue.EnqueueAsync(Edit(QueuedEditKind.RosterAdd));
++        await queue.EnqueueAsync(Edit(QueuedEditKind.RosterAdd, name: "Nabil"));
++
++        // Act
++        var sent = await queue.FlushAsync();
++
++        // Assert
++        sent.Should().Be(0);
++        _server.Requests.Should().ContainSingle();
++        var pending = await queue.ListAsync(RosterTarget.OfTeam(_teamId));
++        pending.Should().HaveCount(2);
++        pending.Should().OnlyContain(edit => edit.Refused == null);
++    }
++
++    [Fact]
++    public async Task A_conflict_marks_the_edit_as_refused_and_the_next_ones_still_go()
++    {
++        // Arrange
++        var queue = Queue();
++        var player = _fixture.Create<Guid>();
++        _server.Respond = request => request.Method == HttpMethod.Put ? Conflict() : Created(player);
++        await queue.EnqueueAsync(Edit(QueuedEditKind.RosterUpdate, player, "Karim B."));
++        await queue.EnqueueAsync(Edit(QueuedEditKind.RosterAdd, name: "Nabil"));
++
++        // Act
++        var sent = await queue.FlushAsync();
++        var again = await queue.FlushAsync();
++
++        // Assert
++        sent.Should().Be(1);
++        again.Should().Be(0);
++        var left = (await queue.ListAsync(RosterTarget.OfTeam(_teamId))).Should().ContainSingle().Subject;
++        left.Refused.Should().Be(InvitationProblem.Conflict);
++        _server.Requests.Should().HaveCount(2);
++    }
++
++    [Fact]
++    public async Task A_discarded_edit_is_gone()
++    {
++        // Arrange
++        var queue = Queue();
++        await queue.EnqueueAsync(Edit(QueuedEditKind.RosterAdd));
++        var edit = (await queue.ListAsync(RosterTarget.OfTeam(_teamId)))[0];
++
++        // Act
++        await queue.DiscardAsync(edit.Id);
++
++        // Assert
++        (await queue.ListAsync(RosterTarget.OfTeam(_teamId))).Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task Edits_belong_to_the_account_that_made_them()
++    {
++        // Arrange
++        var queue = Queue();
++        await queue.EnqueueAsync(Edit(QueuedEditKind.RosterAdd));
++
++        // Act
++        _account.Session = _account.Session! with { UserId = "user-2" };
++        var other = await queue.ListAsync(RosterTarget.OfTeam(_teamId));
++        var sent = await queue.FlushAsync();
++
++        // Assert
++        other.Should().BeEmpty();
++        sent.Should().Be(0);
++        _server.Requests.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task Edits_of_another_team_or_of_a_joined_team_are_not_listed()
++    {
++        // Arrange
++        var queue = Queue();
++        await queue.EnqueueAsync(Edit(QueuedEditKind.RosterAdd));
++
++        // Act
++        var otherTeam = await queue.ListAsync(RosterTarget.OfTeam(Guid.NewGuid()));
++        var asMember = await queue.ListAsync(RosterTarget.OfMembership(_teamId));
++
++        // Assert
++        otherTeam.Should().BeEmpty();
++        asMember.Should().BeEmpty();
++    }
++}

@@ -1,8 +1,10 @@
 using AlFariq.Application.Auth;
 using AlFariq.Application.Invitations;
 using AlFariq.Application.Notifications;
+using AlFariq.Application.Sharing;
 using AlFariq.Application.Sync;
 using AlFariq.Client.Core.Invitations;
+using AlFariq.Client.Core.Sharing;
 using AlFariq.Client.Core.Storage;
 using AlFariq.Client.Core.Sync;
 using Microsoft.Extensions.DependencyInjection;
@@ -53,6 +55,16 @@ public static class SyncDependencyInjection
         services.TryAddSingleton<IInvitationLinkVault>(sp => new InvitationLinkVault(
             sp.GetRequiredService<IDocumentStore>(),
             sp.GetRequiredService<IAccountService>()));
+
+        // US-070 (lot 4) : les liens entre l'équipe partagée et le répertoire, et les modifications faites hors ligne.
+        services.TryAddSingleton<ISharedLinkStore>(sp => new SharedLinkStore(
+            sp.GetRequiredService<IDocumentStore>(),
+            sp.GetRequiredService<IAccountService>()));
+        services.TryAddSingleton<ISharedEditQueue>(sp => new SharedEditQueue(
+            sp.GetRequiredService<IInvitationService>(),
+            sp.GetRequiredService<IDocumentStore>(),
+            sp.GetRequiredService<IAccountService>(),
+            sp.GetRequiredService<TimeProvider>()));
         return services;
     }
 }

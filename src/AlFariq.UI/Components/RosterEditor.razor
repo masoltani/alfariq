@@ -1,0 +1,263 @@
+@using AlFariq.Application.Invitations
+@using AlFariq.Application.Sharing
+@inject IStringLocalizer<Strings> L
+@inject IInvitationService Invitations
+@inject ISharedEditQueue Queue
+
+@* US-070 (lot 2) : l'effectif partagé, modifiable par le président, l'entraîneur et l'organisateur. Chaque ligne porte
+   une version : si quelqu'un l'a changée entre-temps, la modification est refusée et l'effectif est relu. *@
+@if (Invitations.IsAvailable && Invitations.IsSignedIn)
+{
+    <div class="card">
+        <h2>@L["Roster_Title"]</h2>
+        <p class="hint">@L["Roster_Hint"]</p>
+        <div role="status">
+            @if (_error is not null)
+            {
+                <p class="field__error" role="alert">@L[_error]</p>
+            }
+            @if (_note is not null)
+            {
+                <p class="form-success">@L[_note]</p>
+            }
+        </div>
+
+        @if (_view is null)
+        {
+            <div class="actions">
+                <button type="button" class="button button--small" disabled="@_busy" @onclick="LoadAsync">@L["Roster_Open"]</button>
+            </div>
+        }
+        else
+        {
+            <ul class="player-list">
+                @foreach (var member in _view.Members)
+                {
+                    var draft = _drafts[member.Id];
+                    <li @key="member.Id">
+                        <div class="field">
+                            <label for="roster-name-@_uid-@member.Id">@L["Roster_Name"]</label>
+                            <input id="roster-name-@_uid-@member.Id" type="text" dir="auto" maxlength="@Player.MaxNameLength"
+                                   value="@draft.Name" @onchange="args => draft.Name = args.Value?.ToString() ?? string.Empty" />
+                        </div>
+                        <div class="field">
+                            <label for="roster-pos-@_uid-@member.Id">@L["Roster_Position"]</label>
+                            <select id="roster-pos-@_uid-@member.Id"
+                                    @onchange="args => draft.Position = string.IsNullOrEmpty(args.Value?.ToString()) ? null : args.Value!.ToString()">
+                                <option value="" selected="@(draft.Position is null)">@L["Roster_NoPosition"]</option>
+                                @foreach (var positionCode in Positions)
+                                {
+                                    <option value="@positionCode" selected="@(draft.Position == positionCode)">@L[SportLabels.PositionKey(positionCode)]</option>
+                                }
+                            </select>
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(member.UpdatedByName))
+                        {
+                            <span class="hint">@L["Roster_UpdatedBy", member.UpdatedByName]</span>
+                        }
+                        <div class="actions">
+                            <button type="button" class="button button--small" disabled="@_busy"
+                                    @onclick="() => SaveAsync(member)">@L["Roster_Save"]</button>
+                            <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                                    @onclick="() => RemoveAsync(member)">@L["Roster_Remove"]</button>
+                        </div>
+                    </li>
+                }
+            </ul>
+            <form @onsubmit="AddAsync" @onsubmit:preventDefault>
+                <div class="field">
+                    <label for="roster-new-@_uid">@L["Roster_NewName"]</label>
+                    <input id="roster-new-@_uid" type="text" dir="auto" maxlength="@Player.MaxNameLength" @bind="_newName" />
+                </div>
+                <div class="actions">
+                    <button type="submit" class="button button--small" disabled="@_busy">@L["Roster_Add"]</button>
+                    <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                            @onclick="LoadAsync">@L["Journal_Refresh"]</button>
+                </div>
+            </form>
+        }
+
+        <PendingEdits Target="Target" Roster="true" OnSent="LoadAsync" />
+
+        @if (Target.IsOwner)
+        {
+            <p class="hint">@L["Roster_ReleaseHint"]</p>
+            <div class="actions">
+                <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                        @onclick="ReleaseAsync">@L["Roster_Release"]</button>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private sealed class Draft
+    {
+        public string Name { get; set; } = string.Empty;
+
+        public string? Position { get; set; }
+    }
+
+    private readonly string _uid = Guid.NewGuid().ToString("N")[..6];
+    private readonly Dictionary<Guid, Draft> _drafts = [];
+    private RosterView? _view;
+    private string _newName = string.Empty;
+    private string? _error;
+    private string? _note;
+    private bool _busy;
+
+    [Parameter, EditorRequired]
+    public RosterTarget Target { get; set; }
+
+    private IReadOnlyList<string> Positions => SportCatalog.Find(_view?.SportCode)?.PositionCodes ?? [];
+
+    private void Show(RosterView view)
+    {
+        _view = view;
+        _drafts.Clear();
+        foreach (var member in view.Members)
+        {
+            _drafts[member.Id] = new Draft { Name = member.Name, Position = member.PositionCode };
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _busy = true;
+        _error = null;
+        _note = null;
+        try
+        {
+            var result = await Invitations.GetRosterAsync(Target);
+            if (result.Succeeded)
+            {
+                Show(result.Value!);
+            }
+            else
+            {
+                _error = InvitePanel.ProblemKey(result.Problem!.Value);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task AddAsync() => RunAsync(async () =>
+    {
+        if (string.IsNullOrWhiteSpace(_newName))
+        {
+            return null;
+        }
+
+        var name = _newName.Trim();
+        var result = await Invitations.AddRosterMemberAsync(Target, new RosterEditRequest(name, null));
+        if (result.Problem == InvitationProblem.Offline)
+        {
+            await QueueAsync(new QueuedEdit { Kind = QueuedEditKind.RosterAdd, Name = name });
+            _newName = string.Empty;
+            return null;
+        }
+
+        if (result.Succeeded)
+        {
+            _newName = string.Empty;
+        }
+
+        return result.Succeeded ? null : result.Problem;
+    });
+
+    private Task SaveAsync(RosterMember member) => RunAsync(async () =>
+    {
+        var draft = _drafts[member.Id];
+        var result = await Invitations.UpdateRosterMemberAsync(
+            Target, member.Id, new RosterEditRequest(draft.Name, draft.Position, member.Version));
+        if (result.Problem == InvitationProblem.Offline)
+        {
+            await QueueAsync(new QueuedEdit
+            {
+                Kind = QueuedEditKind.RosterUpdate, ItemId = member.Id, Name = draft.Name,
+                PositionCode = draft.Position, ExpectedVersion = member.Version,
+            });
+            return null;
+        }
+
+        return result.Succeeded ? null : result.Problem;
+    });
+
+    private Task RemoveAsync(RosterMember member) => RunAsync(async () =>
+    {
+        var result = await Invitations.RemoveRosterMemberAsync(Target, member.Id, member.Version);
+        if (result.Problem == InvitationProblem.Offline)
+        {
+            await QueueAsync(new QueuedEdit
+            {
+                Kind = QueuedEditKind.RosterRemove, ItemId = member.Id, Name = member.Name, ExpectedVersion = member.Version,
+            });
+            return null;
+        }
+
+        return result.Succeeded ? null : result.Problem;
+    });
+
+    private async Task ReleaseAsync()
+    {
+        _busy = true;
+        _error = null;
+        _note = null;
+        try
+        {
+            var result = await Invitations.ReleaseRosterAsync(Target.Id);
+            if (result.Succeeded)
+            {
+                _view = null;
+                _note = "Roster_Released";
+            }
+            else
+            {
+                _error = InvitePanel.ProblemKey(result.Problem!.Value);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // Sans réseau, la modification attend dans la file de l'appareil et part au retour du réseau.
+    private async Task QueueAsync(QueuedEdit edit)
+    {
+        edit.IsOwner = Target.IsOwner;
+        edit.TargetId = Target.Id;
+        await Queue.EnqueueAsync(edit);
+        _note = "Queue_Queued";
+    }
+
+    // Après une écriture, on relit l'effectif : c'est ce qui rend un conflit visible (la ligne de l'autre apparaît).
+    private async Task RunAsync(Func<Task<InvitationProblem?>> write)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        _note = null;
+        try
+        {
+            var problem = await write();
+            _error = problem is { } failed ? InvitePanel.ProblemKey(failed) : null;
+            var fresh = await Invitations.GetRosterAsync(Target);
+            if (fresh.Succeeded)
+            {
+                Show(fresh.Value!);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

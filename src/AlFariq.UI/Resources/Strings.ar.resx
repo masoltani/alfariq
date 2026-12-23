@@ -899,6 +899,81 @@
   <data name="Invite_Problem_Forbidden" xml:space="preserve"><value>دورك في الفريق لا يسمح بهذا الإجراء.</value></data>
   <data name="Invite_Role" xml:space="preserve"><value>دور الشخص الذي ينضم عبر هذا الرابط</value></data>
   <data name="Invite_CopyLink" xml:space="preserve"><value>نسخ الرابط</value></data>
+  <data name="Journal_Title" xml:space="preserve"><value>سجل التعديلات</value></data>
+  <data name="Journal_Empty" xml:space="preserve"><value>لا شيء حتى الآن.</value></data>
+  <data name="Journal_Refresh" xml:space="preserve"><value>تحديث</value></data>
+  <data name="Journal_You" xml:space="preserve"><value>أنت</value></data>
+  <data name="Journal_Organizer" xml:space="preserve"><value>المنظّم</value></data>
+  <data name="Journal_Kind_Published" xml:space="preserve"><value>{0} نشر النسخة المشتركة.</value></data>
+  <data name="Journal_Kind_Updated" xml:space="preserve"><value>{0} حدّث النسخة المشتركة.</value></data>
+  <data name="Journal_Kind_StoppedSharing" xml:space="preserve"><value>{0} أوقف المشاركة.</value></data>
+  <data name="Journal_Kind_MemberJoined" xml:space="preserve"><value>{0} انضم عبر رابط.</value></data>
+  <data name="Journal_Kind_MemberLeft" xml:space="preserve"><value>{0} انسحب.</value></data>
+  <data name="Journal_Kind_RoleChanged" xml:space="preserve"><value>{0} منح {1} دور «{2}».</value></data>
+  <data name="Journal_Kind_LinkCreated" xml:space="preserve"><value>{0} أنشأ رابط دعوة.</value></data>
+  <data name="Journal_Kind_LinkRevoked" xml:space="preserve"><value>{0} ألغى رابط دعوة.</value></data>
+  <data name="Roster_Title" xml:space="preserve"><value>التشكيلة المشتركة</value></data>
+  <data name="Roster_Hint" xml:space="preserve"><value>يمكن للرئيس والمدرّب والمنظّم تعديل تشكيلة الفريق المشترك. إذا عدّل شخصان اللاعب نفسه يُرفض التعديل الثاني وتُعاد قراءة التشكيلة.</value></data>
+  <data name="Roster_Open" xml:space="preserve"><value>تعديل التشكيلة المشتركة</value></data>
+  <data name="Roster_Name" xml:space="preserve"><value>اسم اللاعب</value></data>
+  <data name="Roster_Position" xml:space="preserve"><value>المركز</value></data>
+  <data name="Roster_NoPosition" xml:space="preserve"><value>بلا مركز</value></data>
+  <data name="Roster_UpdatedBy" xml:space="preserve"><value>عدّله {0}</value></data>
+  <data name="Roster_Save" xml:space="preserve"><value>حفظ</value></data>
+  <data name="Roster_Remove" xml:space="preserve"><value>إزالة</value></data>
+  <data name="Roster_NewName" xml:space="preserve"><value>لاعب جديد</value></data>
+  <data name="Roster_Add" xml:space="preserve"><value>إضافة</value></data>
+  <data name="Roster_Release" xml:space="preserve"><value>استعادة التشكيلة من هذا الجهاز</value></data>
+  <data name="Roster_ReleaseHint" xml:space="preserve"><value>ما دامت التشكيلة تُدار هنا فإن إعادة نشر الفريق لا تستبدلها. استعادتها تعيد التحكم إلى جهازك.</value></data>
+  <data name="Roster_Released" xml:space="preserve"><value>أصبحت التشكيلة من جديد تشكيلة جهازك.</value></data>
+  <data name="Invite_Problem_Conflict" xml:space="preserve"><value>عدّل شخص آخر هذا اللاعب قبلك: لم يُكتب شيء وأُعيدت قراءة التشكيلة.</value></data>
+  <data name="Journal_Kind_RosterAdded" xml:space="preserve"><value>{0} أضاف {1} إلى التشكيلة.</value></data>
+  <data name="Journal_Kind_RosterChanged" xml:space="preserve"><value>{0} عدّل {1} في التشكيلة.</value></data>
+  <data name="Journal_Kind_RosterRemoved" xml:space="preserve"><value>{0} أزال {1} من التشكيلة.</value></data>
+  <data name="Journal_Kind_RosterReleased" xml:space="preserve"><value>{0} استعاد التشكيلة من الجهاز.</value></data>
+  <data name="Fixture_Title" xml:space="preserve"><value>الجدول المشترك</value></data>
+  <data name="Fixture_Hint" xml:space="preserve"><value>يمكن للرئيس والمدرّب والمنظّم إضافة مباريات الفريق المشترك القادمة أو نقلها أو إزالتها. إذا عدّل شخصان المباراة نفسها يُرفض التعديل الثاني ويُعاد قراءة الجدول.</value></data>
+  <data name="Fixture_Open" xml:space="preserve"><value>تعديل الجدول المشترك</value></data>
+  <data name="Fixture_Empty" xml:space="preserve"><value>لا مباريات حتى الآن.</value></data>
+  <data name="Fixture_Date" xml:space="preserve"><value>التاريخ</value></data>
+  <data name="Fixture_Time" xml:space="preserve"><value>الوقت</value></data>
+  <data name="Fixture_Place" xml:space="preserve"><value>المكان</value></data>
+  <data name="Fixture_Format" xml:space="preserve"><value>لاعبون في كل فريق</value></data>
+  <data name="Fixture_Add" xml:space="preserve"><value>إضافة المباراة</value></data>
+  <data name="Fixture_Release" xml:space="preserve"><value>استعادة الجدول من هذا الجهاز</value></data>
+  <data name="Fixture_ReleaseHint" xml:space="preserve"><value>ما دام الجدول يُدار هنا فإن إعادة نشر الفريق لا تستبدله. استعادته تعيد التحكم إلى جهازك.</value></data>
+  <data name="Fixture_Released" xml:space="preserve"><value>أصبح الجدول من جديد جدول جهازك.</value></data>
+  <data name="Journal_Kind_FixtureAdded" xml:space="preserve"><value>{0} أضاف مباراة {2}.</value></data>
+  <data name="Journal_Kind_FixtureChanged" xml:space="preserve"><value>{0} عدّل مباراة {2}.</value></data>
+  <data name="Journal_Kind_FixtureRemoved" xml:space="preserve"><value>{0} أزال مباراة {2}.</value></data>
+  <data name="Journal_Kind_FixturesReleased" xml:space="preserve"><value>{0} استعاد الجدول من الجهاز.</value></data>
+  <data name="Queue_Title" xml:space="preserve"><value>تعديلات في الانتظار</value></data>
+  <data name="Queue_Waiting" xml:space="preserve"><value>بانتظار الشبكة</value></data>
+  <data name="Queue_Refused" xml:space="preserve"><value>مرفوضة</value></data>
+  <data name="Queue_Discard" xml:space="preserve"><value>تجاهل</value></data>
+  <data name="Queue_Send" xml:space="preserve"><value>إرسال الآن</value></data>
+  <data name="Queue_Queued" xml:space="preserve"><value>لا توجد شبكة: حُفظ التعديل على الجهاز وسيُرسل عند عودة الشبكة.</value></data>
+  <data name="Queue_Kind_RosterAdd" xml:space="preserve"><value>إضافة اللاعب «{0}»</value></data>
+  <data name="Queue_Kind_RosterUpdate" xml:space="preserve"><value>تعديل اللاعب «{0}»</value></data>
+  <data name="Queue_Kind_RosterRemove" xml:space="preserve"><value>إزالة اللاعب «{0}»</value></data>
+  <data name="Queue_Kind_FixtureAdd" xml:space="preserve"><value>إضافة مباراة {0}</value></data>
+  <data name="Queue_Kind_FixtureUpdate" xml:space="preserve"><value>تعديل مباراة {0}</value></data>
+  <data name="Queue_Kind_FixtureRemove" xml:space="preserve"><value>إزالة مباراة {0}</value></data>
+  <data name="SharedChange_Title" xml:space="preserve"><value>تغييرات الفريق المشترك</value></data>
+  <data name="SharedChange_Hint" xml:space="preserve"><value>ما غيّره الآخرون على الخادم. حدّد ما تريد استيراده إلى دليلك وتجاهل الباقي: لا يتغير شيء دون موافقتك.</value></data>
+  <data name="SharedChange_None" xml:space="preserve"><value>لا تغييرات للاستيراد.</value></data>
+  <data name="SharedChange_Check" xml:space="preserve"><value>التحقق من التغييرات</value></data>
+  <data name="SharedChange_Import" xml:space="preserve"><value>استيراد المحدد ({0})</value></data>
+  <data name="SharedChange_Ignore" xml:space="preserve"><value>تجاهل المحدد ({0})</value></data>
+  <data name="SharedChange_Imported" xml:space="preserve"><value>تم استيراد {0} تغيير.</value></data>
+  <data name="SharedChange_ImportedPartly" xml:space="preserve"><value>تم استيراد {0} تغيير ورُفض {1} وفق قواعد الجهاز.</value></data>
+  <data name="SharedChange_By" xml:space="preserve"><value>بواسطة {0}</value></data>
+  <data name="SharedChange_PlayerAdded" xml:space="preserve"><value>لاعب جديد: {0} {1}</value></data>
+  <data name="SharedChange_PlayerRenamed" xml:space="preserve"><value>«{0}» أصبح «{1}» {2}</value></data>
+  <data name="SharedChange_PlayerRemoved" xml:space="preserve"><value>{0} لم يعد في التشكيلة المشتركة</value></data>
+  <data name="SharedChange_FixtureAdded" xml:space="preserve"><value>مباراة جديدة: {0} {1}</value></data>
+  <data name="SharedChange_FixtureChanged" xml:space="preserve"><value>تغيّرت المباراة: {0} ← {1} {2}</value></data>
+  <data name="SharedChange_FixtureRemoved" xml:space="preserve"><value>أُزيلت مباراة من الجدول المشترك: {0} (ستُلغى على الجهاز)</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>

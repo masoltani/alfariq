@@ -204,4 +204,162 @@ public sealed class InvitationClientTests
         // Assert
         result.Problem.Should().Be(InvitationProblem.Server);
     }
+
+    [Fact]
+    public async Task The_owner_reads_the_journal_of_a_team_or_a_match()
+    {
+        // Arrange
+        var targetId = _fixture.Create<Guid>();
+        var journal = new JournalList([new JournalEntry(
+            _fixture.Create<Guid>(), JournalKind.MemberJoined, _fixture.Create<Guid>(), "Sami", null, null, Now)]);
+        _server.Respond = _ => StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(journal, Web));
+
+        // Act
+        var result = await Client().GetJournalAsync(InvitationTarget.Team, targetId);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        result.Value!.Entries.Single().ActorName.Should().Be("Sami");
+        var sent = _server.Requests.Should().ContainSingle().Subject;
+        sent.Method.Should().Be(HttpMethod.Get);
+        sent.Uri.AbsoluteUri.Should().Be($"https://api.example.test/invitations/journal?target=Team&targetId={targetId}");
+    }
+
+    [Fact]
+    public async Task A_member_reads_the_journal_through_his_membership()
+    {
+        // Arrange
+        var invitationId = _fixture.Create<Guid>();
+        _server.Respond = _ => StubHttpHandler.Json(
+            HttpStatusCode.OK, JsonSerializer.Serialize(new JournalList([]), Web));
+
+        // Act
+        var result = await Client().GetJoinedJournalAsync(invitationId);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        result.Value!.Entries.Should().BeEmpty();
+        _server.Requests.Should().ContainSingle().Subject.Uri.AbsoluteUri
+            .Should().Be($"https://api.example.test/invitations/joined/{invitationId}/journal");
+    }
+
+    [Fact]
+    public async Task Editing_a_player_of_a_joined_team_puts_the_version_and_reads_a_conflict()
+    {
+        // Arrange
+        var invitationId = _fixture.Create<Guid>();
+        var memberId = _fixture.Create<Guid>();
+        _server.Respond = _ => StubHttpHandler.Json(HttpStatusCode.Conflict, Problem(409, "conflict"));
+
+        // Act
+        var result = await Client().UpdateRosterMemberAsync(
+            RosterTarget.OfMembership(invitationId), memberId, new RosterEditRequest("Karim", null, 3));
+
+        // Assert
+        result.Succeeded.Should().BeFalse();
+        result.Problem.Should().Be(InvitationProblem.Conflict);
+        var sent = _server.Requests.Should().ContainSingle().Subject;
+        sent.Method.Should().Be(HttpMethod.Put);
+        sent.Uri.AbsoluteUri.Should().Be($"https://api.example.test/invitations/joined/{invitationId}/roster/{memberId}");
+    }
+
+    [Fact]
+    public async Task The_owner_reads_the_squad_of_his_team_and_takes_it_back()
+    {
+        // Arrange
+        var teamId = _fixture.Create<Guid>();
+        _server.Respond = request => request.Method == HttpMethod.Get
+            ? StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(new RosterView("football", true, []), Web))
+            : new HttpResponseMessage(HttpStatusCode.NoContent);
+        var client = Client();
+
+        // Act
+        var read = await client.GetRosterAsync(RosterTarget.OfTeam(teamId));
+        var released = await client.ReleaseRosterAsync(teamId);
+
+        // Assert
+        read.Value!.Managed.Should().BeTrue();
+        released.Succeeded.Should().BeTrue();
+        _server.Requests.Select(request => request.Uri.AbsoluteUri).Should().OnlyContain(
+            uri => uri == $"https://api.example.test/invitations/team/{teamId}/roster");
+    }
+
+    [Fact]
+    public async Task Removing_a_player_sends_the_expected_version_in_the_query()
+    {
+        // Arrange
+        var teamId = _fixture.Create<Guid>();
+        var memberId = _fixture.Create<Guid>();
+        _server.Respond = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
+
+        // Act
+        var result = await Client().RemoveRosterMemberAsync(RosterTarget.OfTeam(teamId), memberId, 4);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        _server.Requests.Should().ContainSingle().Subject.Uri.AbsoluteUri.Should().Be(
+            $"https://api.example.test/invitations/team/{teamId}/roster/{memberId}?expectedVersion=4");
+    }
+
+    [Fact]
+    public async Task Moving_a_match_of_a_joined_team_puts_the_version_and_reads_a_conflict()
+    {
+        // Arrange
+        var invitationId = _fixture.Create<Guid>();
+        var fixtureId = _fixture.Create<Guid>();
+        _server.Respond = _ => StubHttpHandler.Json(HttpStatusCode.Conflict, Problem(409, "conflict"));
+
+        // Act
+        var result = await Client().UpdateFixtureAsync(
+            RosterTarget.OfMembership(invitationId), fixtureId, new FixtureEditRequest(Now, "Stade", 5, 2));
+
+        // Assert
+        result.Problem.Should().Be(InvitationProblem.Conflict);
+        var sent = _server.Requests.Should().ContainSingle().Subject;
+        sent.Method.Should().Be(HttpMethod.Put);
+        sent.Uri.AbsoluteUri.Should().Be($"https://api.example.test/invitations/joined/{invitationId}/fixtures/{fixtureId}");
+    }
+
+    [Fact]
+    public async Task The_owner_reads_the_calendar_of_his_team_and_takes_it_back()
+    {
+        // Arrange
+        var teamId = _fixture.Create<Guid>();
+        _server.Respond = request => request.Method == HttpMethod.Get
+            ? StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(new FixtureView(true, []), Web))
+            : new HttpResponseMessage(HttpStatusCode.NoContent);
+        var client = Client();
+
+        // Act
+        var read = await client.GetFixturesAsync(RosterTarget.OfTeam(teamId));
+        var released = await client.ReleaseFixturesAsync(teamId);
+
+        // Assert
+        read.Value!.Managed.Should().BeTrue();
+        released.Succeeded.Should().BeTrue();
+        _server.Requests.Select(request => request.Uri.AbsoluteUri).Should().OnlyContain(
+            uri => uri == $"https://api.example.test/invitations/team/{teamId}/fixtures");
+    }
+
+    [Fact]
+    public async Task Peeking_at_the_squad_and_the_calendar_asks_the_server_not_to_manage_them()
+    {
+        // Arrange
+        var teamId = _fixture.Create<Guid>();
+        _server.Respond = request => StubHttpHandler.Json(
+            HttpStatusCode.OK,
+            request.Uri.AbsolutePath.EndsWith("/roster")
+                ? JsonSerializer.Serialize(new RosterView("football", false, []), Web)
+                : JsonSerializer.Serialize(new FixtureView(false, []), Web));
+        var client = Client();
+
+        // Act
+        await client.GetRosterAsync(RosterTarget.OfTeam(teamId), peek: true);
+        await client.GetFixturesAsync(RosterTarget.OfTeam(teamId), peek: true);
+
+        // Assert
+        _server.Requests.Select(request => request.Uri.AbsoluteUri).Should().Equal(
+            $"https://api.example.test/invitations/team/{teamId}/roster?peek=true",
+            $"https://api.example.test/invitations/team/{teamId}/fixtures?peek=true");
+    }
 }

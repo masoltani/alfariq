@@ -142,6 +142,61 @@ public interface IInvitationStore
     /// <summary>Mes rôles dans les équipes que j'ai rejointes, par propriétaire et équipe (US-069).</summary>
     Task<IReadOnlyDictionary<(Guid OwnerId, Guid TeamId), TeamRole>> RolesOfAsync(Guid userId, CancellationToken cancellationToken);
 
+    /// <summary>L'effectif partagé de l'équipe ; null tant qu'il n'est pas géré sur le serveur (US-070).</summary>
+    Task<IReadOnlyList<RosterRow>?> ListRosterAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Prend l'effectif de la copie publiée et le gère sur le serveur ; sans effet s'il l'est déjà. Rend l'effectif
+    /// courant. Sous verrou : deux éditeurs qui ouvrent ensemble ne le créent qu'une fois.
+    /// </summary>
+    Task<IReadOnlyList<RosterRow>> SeedRosterAsync(
+        Guid ownerId, Guid teamId, IReadOnlyList<RosterRow> rows, CancellationToken cancellationToken);
+
+    Task AddRosterAsync(RosterRow row, CancellationToken cancellationToken);
+
+    /// <summary>Modifie la ligne si sa version est celle que l'auteur a lue.</summary>
+    Task<RosterWrite> UpdateRosterAsync(
+        Guid ownerId, Guid teamId, Guid id, int expectedVersion, string name, string? positionCode,
+        Guid actorId, string? actorName, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>Retire la ligne si sa version est celle que l'auteur a lue.</summary>
+    Task<RosterWrite> DeleteRosterAsync(
+        Guid ownerId, Guid teamId, Guid id, int expectedVersion, CancellationToken cancellationToken);
+
+    /// <summary>Le propriétaire reprend l'effectif de son appareil : le serveur ne le gère plus. Faux s'il ne l'était pas.</summary>
+    Task<bool> ReleaseRosterAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken);
+
+    /// <summary>Le calendrier partagé de l'équipe ; null tant qu'il n'est pas géré sur le serveur (US-070, lot 3).</summary>
+    Task<IReadOnlyList<FixtureRow>?> ListFixturesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken);
+
+    /// <summary>Prend les matchs de la copie publiée et les gère sur le serveur ; sans effet s'ils le sont déjà. Sous verrou.</summary>
+    Task<IReadOnlyList<FixtureRow>> SeedFixturesAsync(
+        Guid ownerId, Guid teamId, IReadOnlyList<FixtureRow> rows, CancellationToken cancellationToken);
+
+    Task AddFixtureAsync(FixtureRow row, CancellationToken cancellationToken);
+
+    /// <summary>Modifie la ligne si sa version est celle que l'auteur a lue.</summary>
+    Task<FixtureWrite> UpdateFixtureAsync(
+        Guid ownerId, Guid teamId, Guid id, int expectedVersion, DateTimeOffset startsAt, string? location,
+        int playersPerSide, string? actorName, Guid actorId, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>Retire la ligne si sa version est celle que l'auteur a lue.</summary>
+    Task<FixtureWrite> DeleteFixtureAsync(
+        Guid ownerId, Guid teamId, Guid id, int expectedVersion, CancellationToken cancellationToken);
+
+    /// <summary>Le propriétaire reprend le calendrier de son appareil. Faux s'il n'était pas géré ici.</summary>
+    Task<bool> ReleaseFixturesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken);
+
+    /// <summary>Un lien de cet organisateur, par identifiant ; null s'il n'existe pas ou n'est pas à lui (US-070).</summary>
+    Task<InvitationRecord?> GetAsync(Guid ownerId, Guid id, CancellationToken cancellationToken);
+
+    /// <summary>Ajoute une ligne au journal (US-070) et retire les plus anciennes au-delà des limites.</summary>
+    Task AddJournalAsync(JournalRecord entry, CancellationToken cancellationToken);
+
+    /// <summary>Le journal d'une équipe ou d'un match, du plus récent au plus ancien.</summary>
+    Task<IReadOnlyList<JournalEntry>> ListJournalAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken);
+
     /// <summary>Donne, ou remplace, le rôle d'un membre d'une équipe (US-069).</summary>
     Task SetRoleAsync(Guid ownerId, Guid teamId, Guid userId, TeamRole role, DateTimeOffset now, CancellationToken cancellationToken);
 
@@ -167,3 +222,56 @@ public interface IInvitationStore
     /// </summary>
     Task<bool> LeaveAsync(Guid userId, Guid invitationId, CancellationToken cancellationToken);
 }
+
+/// <summary>Une ligne du journal, avec l'équipe ou le match auquel elle appartient (US-070).</summary>
+public sealed record JournalRecord(
+    Guid OwnerId,
+    InvitationTarget Target,
+    Guid TargetId,
+    JournalEntry Entry);
+
+/// <summary>Une ligne de l'effectif partagé (US-070, lot 2).</summary>
+public sealed record RosterRow(
+    Guid Id,
+    Guid OwnerId,
+    Guid TeamId,
+    string Name,
+    TeamRole Role,
+    string? PositionCode,
+    int Version,
+    Guid UpdatedBy,
+    string? UpdatedByName,
+    DateTimeOffset UpdatedAt)
+{
+    public RosterMember ToMember() => new(Id, Name, Role, PositionCode, Version, UpdatedByName, UpdatedAt);
+}
+
+/// <summary>Le sort d'une écriture sur l'effectif : faite, refusée parce que la ligne a changé, ou ligne disparue.</summary>
+public enum RosterWriteOutcome
+{
+    Done,
+    Conflict,
+    NotFound,
+}
+
+/// <summary>Le résultat d'une écriture ; <see cref="Row"/> est la ligne après l'écriture, ou la ligne courante en cas de conflit.</summary>
+public sealed record RosterWrite(RosterWriteOutcome Outcome, RosterRow? Row);
+
+/// <summary>Une ligne du calendrier partagé (US-070, lot 3).</summary>
+public sealed record FixtureRow(
+    Guid Id,
+    Guid OwnerId,
+    Guid TeamId,
+    DateTimeOffset StartsAt,
+    string? Location,
+    int PlayersPerSide,
+    int Version,
+    Guid UpdatedBy,
+    string? UpdatedByName,
+    DateTimeOffset UpdatedAt)
+{
+    public TeamFixture ToFixture() => new(Id, StartsAt, Location, PlayersPerSide, Version, UpdatedByName, UpdatedAt);
+}
+
+/// <summary>Le sort d'une écriture sur le calendrier.</summary>
+public sealed record FixtureWrite(RosterWriteOutcome Outcome, FixtureRow? Row);

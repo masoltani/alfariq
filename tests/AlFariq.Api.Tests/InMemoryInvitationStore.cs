@@ -351,4 +351,251 @@ public sealed class InMemoryInvitationStore : IInvitationStore
             return Task.FromResult(doomed.Count);
         }
     }
+
+    private readonly List<JournalRecord> _journal = [];
+
+    public Task<InvitationRecord?> GetAsync(Guid ownerId, Guid id, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_links.FirstOrDefault(link => link.OwnerId == ownerId && link.Id == id));
+        }
+    }
+
+    /// <summary>Pour simuler un journal qui ne s'écrit pas.</summary>
+    public bool FailJournal { get; set; }
+
+    public Task AddJournalAsync(JournalRecord entry, CancellationToken cancellationToken)
+    {
+        if (FailJournal)
+        {
+            throw new InvalidOperationException("Journal indisponible.");
+        }
+
+        lock (_gate)
+        {
+            _journal.Add(entry);
+            var scope = _journal
+                .Where(line => line.OwnerId == entry.OwnerId && line.Target == entry.Target && line.TargetId == entry.TargetId)
+                .OrderByDescending(line => line.Entry.At)
+                .ThenByDescending(line => line.Entry.Id)
+                .ToList();
+            foreach (var line in scope.Skip(JournalRules.MaxEntries)
+                .Concat(scope.Where(line => line.Entry.At < entry.Entry.At.AddDays(-JournalRules.RetentionDays))))
+            {
+                _journal.Remove(line);
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<JournalEntry>> ListJournalAsync(
+        Guid ownerId, InvitationTarget target, Guid targetId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<JournalEntry>>(_journal
+                .Where(line => line.OwnerId == ownerId && line.Target == target && line.TargetId == targetId)
+                .Select(line => line.Entry)
+                .OrderByDescending(line => line.At)
+                .ThenByDescending(line => line.Id)
+                .ToList());
+        }
+    }
+
+    private readonly Dictionary<(Guid Owner, Guid Team), List<RosterRow>> _rosters = [];
+
+    public Task<IReadOnlyList<RosterRow>?> ListRosterAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<RosterRow>?>(
+                _rosters.TryGetValue((ownerId, teamId), out var rows) ? rows.ToList() : null);
+        }
+    }
+
+    public Task<IReadOnlyList<RosterRow>> SeedRosterAsync(
+        Guid ownerId, Guid teamId, IReadOnlyList<RosterRow> rows, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (!_rosters.TryGetValue((ownerId, teamId), out var current))
+            {
+                current = [.. rows];
+                _rosters[(ownerId, teamId)] = current;
+            }
+
+            return Task.FromResult<IReadOnlyList<RosterRow>>(current.ToList());
+        }
+    }
+
+    public Task AddRosterAsync(RosterRow row, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            _rosters[(row.OwnerId, row.TeamId)].Add(row);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<RosterWrite> UpdateRosterAsync(
+        Guid ownerId, Guid teamId, Guid id, int expectedVersion, string name, string? positionCode,
+        Guid actorId, string? actorName, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var rows = _rosters[(ownerId, teamId)];
+            var index = rows.FindIndex(row => row.Id == id);
+            if (index < 0)
+            {
+                return Task.FromResult(new RosterWrite(RosterWriteOutcome.NotFound, null));
+            }
+
+            if (rows[index].Version != expectedVersion)
+            {
+                return Task.FromResult(new RosterWrite(RosterWriteOutcome.Conflict, rows[index]));
+            }
+
+            rows[index] = rows[index] with
+            {
+                Name = name,
+                PositionCode = positionCode,
+                Version = rows[index].Version + 1,
+                UpdatedBy = actorId,
+                UpdatedByName = actorName,
+                UpdatedAt = now,
+            };
+            return Task.FromResult(new RosterWrite(RosterWriteOutcome.Done, rows[index]));
+        }
+    }
+
+    public Task<RosterWrite> DeleteRosterAsync(
+        Guid ownerId, Guid teamId, Guid id, int expectedVersion, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var rows = _rosters[(ownerId, teamId)];
+            var index = rows.FindIndex(row => row.Id == id);
+            if (index < 0)
+            {
+                return Task.FromResult(new RosterWrite(RosterWriteOutcome.NotFound, null));
+            }
+
+            if (rows[index].Version != expectedVersion)
+            {
+                return Task.FromResult(new RosterWrite(RosterWriteOutcome.Conflict, rows[index]));
+            }
+
+            rows.RemoveAt(index);
+            return Task.FromResult(new RosterWrite(RosterWriteOutcome.Done, null));
+        }
+    }
+
+    public Task<bool> ReleaseRosterAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_rosters.Remove((ownerId, teamId)));
+        }
+    }
+
+    private readonly Dictionary<(Guid Owner, Guid Team), List<FixtureRow>> _fixtures = [];
+
+    public Task<IReadOnlyList<FixtureRow>?> ListFixturesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<FixtureRow>?>(
+                _fixtures.TryGetValue((ownerId, teamId), out var rows) ? rows.OrderBy(row => row.StartsAt).ToList() : null);
+        }
+    }
+
+    public Task<IReadOnlyList<FixtureRow>> SeedFixturesAsync(
+        Guid ownerId, Guid teamId, IReadOnlyList<FixtureRow> rows, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (!_fixtures.TryGetValue((ownerId, teamId), out var current))
+            {
+                current = [.. rows];
+                _fixtures[(ownerId, teamId)] = current;
+            }
+
+            return Task.FromResult<IReadOnlyList<FixtureRow>>(current.OrderBy(row => row.StartsAt).ToList());
+        }
+    }
+
+    public Task AddFixtureAsync(FixtureRow row, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            _fixtures[(row.OwnerId, row.TeamId)].Add(row);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<FixtureWrite> UpdateFixtureAsync(
+        Guid ownerId, Guid teamId, Guid id, int expectedVersion, DateTimeOffset startsAt, string? location,
+        int playersPerSide, string? actorName, Guid actorId, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var rows = _fixtures[(ownerId, teamId)];
+            var index = rows.FindIndex(row => row.Id == id);
+            if (index < 0)
+            {
+                return Task.FromResult(new FixtureWrite(RosterWriteOutcome.NotFound, null));
+            }
+
+            if (rows[index].Version != expectedVersion)
+            {
+                return Task.FromResult(new FixtureWrite(RosterWriteOutcome.Conflict, rows[index]));
+            }
+
+            rows[index] = rows[index] with
+            {
+                StartsAt = startsAt,
+                Location = location,
+                PlayersPerSide = playersPerSide,
+                Version = rows[index].Version + 1,
+                UpdatedBy = actorId,
+                UpdatedByName = actorName,
+                UpdatedAt = now,
+            };
+            return Task.FromResult(new FixtureWrite(RosterWriteOutcome.Done, rows[index]));
+        }
+    }
+
+    public Task<FixtureWrite> DeleteFixtureAsync(
+        Guid ownerId, Guid teamId, Guid id, int expectedVersion, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var rows = _fixtures[(ownerId, teamId)];
+            var index = rows.FindIndex(row => row.Id == id);
+            if (index < 0)
+            {
+                return Task.FromResult(new FixtureWrite(RosterWriteOutcome.NotFound, null));
+            }
+
+            if (rows[index].Version != expectedVersion)
+            {
+                return Task.FromResult(new FixtureWrite(RosterWriteOutcome.Conflict, rows[index]));
+            }
+
+            rows.RemoveAt(index);
+            return Task.FromResult(new FixtureWrite(RosterWriteOutcome.Done, null));
+        }
+    }
+
+    public Task<bool> ReleaseFixturesAsync(Guid ownerId, Guid teamId, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_fixtures.Remove((ownerId, teamId)));
+        }
+    }
 }

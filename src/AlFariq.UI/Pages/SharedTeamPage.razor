@@ -103,6 +103,18 @@
             <MemberInvite InvitationId="InvitationId" />
         }
 
+        @if (ServerTeamRules.CanEditRoster(shared.MyRole))
+        {
+            <RosterEditor Target="RosterTarget.OfMembership(InvitationId)" />
+        }
+
+        @if (ServerTeamRules.CanEditRoster(shared.MyRole))
+        {
+            <FixtureEditor Target="RosterTarget.OfMembership(InvitationId)" />
+        }
+
+        <ChangeJournal InvitationId="InvitationId" />
+
         <div class="card">
             <p class="hint">@L["Shared_LeaveHint"]</p>
             <div class="actions">

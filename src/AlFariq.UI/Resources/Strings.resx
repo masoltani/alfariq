@@ -919,6 +919,81 @@
   <data name="Invite_Problem_Forbidden" xml:space="preserve"><value>Ton rôle dans l'équipe ne permet pas cette action.</value></data>
   <data name="Invite_Role" xml:space="preserve"><value>Rôle de la personne qui entre par ce lien</value></data>
   <data name="Invite_CopyLink" xml:space="preserve"><value>Copier le lien</value></data>
+  <data name="Journal_Title" xml:space="preserve"><value>Journal des modifications</value></data>
+  <data name="Journal_Empty" xml:space="preserve"><value>Rien pour l'instant.</value></data>
+  <data name="Journal_Refresh" xml:space="preserve"><value>Actualiser</value></data>
+  <data name="Journal_You" xml:space="preserve"><value>Toi</value></data>
+  <data name="Journal_Organizer" xml:space="preserve"><value>L'organisateur</value></data>
+  <data name="Journal_Kind_Published" xml:space="preserve"><value>{0} a publié la copie partagée.</value></data>
+  <data name="Journal_Kind_Updated" xml:space="preserve"><value>{0} a mis à jour la copie partagée.</value></data>
+  <data name="Journal_Kind_StoppedSharing" xml:space="preserve"><value>{0} a arrêté de partager.</value></data>
+  <data name="Journal_Kind_MemberJoined" xml:space="preserve"><value>{0} a rejoint par un lien.</value></data>
+  <data name="Journal_Kind_MemberLeft" xml:space="preserve"><value>{0} s'est retiré.</value></data>
+  <data name="Journal_Kind_RoleChanged" xml:space="preserve"><value>{0} a donné le rôle « {2} » à {1}.</value></data>
+  <data name="Journal_Kind_LinkCreated" xml:space="preserve"><value>{0} a créé un lien d'invitation.</value></data>
+  <data name="Journal_Kind_LinkRevoked" xml:space="preserve"><value>{0} a révoqué un lien d'invitation.</value></data>
+  <data name="Roster_Title" xml:space="preserve"><value>Effectif partagé</value></data>
+  <data name="Roster_Hint" xml:space="preserve"><value>Le président, l'entraîneur et l'organisateur peuvent modifier l'effectif de l'équipe partagée. Si deux personnes modifient le même joueur, la deuxième modification est refusée et l'effectif est relu.</value></data>
+  <data name="Roster_Open" xml:space="preserve"><value>Modifier l'effectif partagé</value></data>
+  <data name="Roster_Name" xml:space="preserve"><value>Nom du joueur</value></data>
+  <data name="Roster_Position" xml:space="preserve"><value>Poste</value></data>
+  <data name="Roster_NoPosition" xml:space="preserve"><value>Aucun poste</value></data>
+  <data name="Roster_UpdatedBy" xml:space="preserve"><value>Modifié par {0}</value></data>
+  <data name="Roster_Save" xml:space="preserve"><value>Enregistrer</value></data>
+  <data name="Roster_Remove" xml:space="preserve"><value>Retirer</value></data>
+  <data name="Roster_NewName" xml:space="preserve"><value>Nouveau joueur</value></data>
+  <data name="Roster_Add" xml:space="preserve"><value>Ajouter</value></data>
+  <data name="Roster_Release" xml:space="preserve"><value>Reprendre l'effectif de l'appareil</value></data>
+  <data name="Roster_ReleaseHint" xml:space="preserve"><value>Tant que l'effectif est géré ici, republier l'équipe ne le remplace pas. Le reprendre rend la main à ton appareil.</value></data>
+  <data name="Roster_Released" xml:space="preserve"><value>L'effectif est de nouveau celui de ton appareil.</value></data>
+  <data name="Invite_Problem_Conflict" xml:space="preserve"><value>Quelqu'un a modifié ce joueur avant toi : rien n'a été écrit, l'effectif est relu.</value></data>
+  <data name="Journal_Kind_RosterAdded" xml:space="preserve"><value>{0} a ajouté {1} à l'effectif.</value></data>
+  <data name="Journal_Kind_RosterChanged" xml:space="preserve"><value>{0} a modifié {1} dans l'effectif.</value></data>
+  <data name="Journal_Kind_RosterRemoved" xml:space="preserve"><value>{0} a retiré {1} de l'effectif.</value></data>
+  <data name="Journal_Kind_RosterReleased" xml:space="preserve"><value>{0} a repris l'effectif de son appareil.</value></data>
+  <data name="Fixture_Title" xml:space="preserve"><value>Calendrier partagé</value></data>
+  <data name="Fixture_Hint" xml:space="preserve"><value>Le président, l'entraîneur et l'organisateur peuvent ajouter, déplacer ou retirer les matchs à venir de l'équipe partagée. Si deux personnes modifient le même match, la deuxième modification est refusée et le calendrier est relu.</value></data>
+  <data name="Fixture_Open" xml:space="preserve"><value>Modifier le calendrier partagé</value></data>
+  <data name="Fixture_Empty" xml:space="preserve"><value>Aucun match pour l'instant.</value></data>
+  <data name="Fixture_Date" xml:space="preserve"><value>Date</value></data>
+  <data name="Fixture_Time" xml:space="preserve"><value>Heure</value></data>
+  <data name="Fixture_Place" xml:space="preserve"><value>Lieu</value></data>
+  <data name="Fixture_Format" xml:space="preserve"><value>Joueurs par équipe</value></data>
+  <data name="Fixture_Add" xml:space="preserve"><value>Ajouter le match</value></data>
+  <data name="Fixture_Release" xml:space="preserve"><value>Reprendre le calendrier de l'appareil</value></data>
+  <data name="Fixture_ReleaseHint" xml:space="preserve"><value>Tant que le calendrier est géré ici, republier l'équipe ne le remplace pas. Le reprendre rend la main à ton appareil.</value></data>
+  <data name="Fixture_Released" xml:space="preserve"><value>Le calendrier est de nouveau celui de ton appareil.</value></data>
+  <data name="Journal_Kind_FixtureAdded" xml:space="preserve"><value>{0} a ajouté le match du {2}.</value></data>
+  <data name="Journal_Kind_FixtureChanged" xml:space="preserve"><value>{0} a modifié le match du {2}.</value></data>
+  <data name="Journal_Kind_FixtureRemoved" xml:space="preserve"><value>{0} a retiré le match du {2}.</value></data>
+  <data name="Journal_Kind_FixturesReleased" xml:space="preserve"><value>{0} a repris le calendrier de son appareil.</value></data>
+  <data name="Queue_Title" xml:space="preserve"><value>Modifications en attente</value></data>
+  <data name="Queue_Waiting" xml:space="preserve"><value>En attente du réseau</value></data>
+  <data name="Queue_Refused" xml:space="preserve"><value>Refusée</value></data>
+  <data name="Queue_Discard" xml:space="preserve"><value>Abandonner</value></data>
+  <data name="Queue_Send" xml:space="preserve"><value>Envoyer maintenant</value></data>
+  <data name="Queue_Queued" xml:space="preserve"><value>Pas de réseau : la modification est gardée sur l'appareil et partira au retour du réseau.</value></data>
+  <data name="Queue_Kind_RosterAdd" xml:space="preserve"><value>Ajouter le joueur « {0} »</value></data>
+  <data name="Queue_Kind_RosterUpdate" xml:space="preserve"><value>Modifier le joueur « {0} »</value></data>
+  <data name="Queue_Kind_RosterRemove" xml:space="preserve"><value>Retirer le joueur « {0} »</value></data>
+  <data name="Queue_Kind_FixtureAdd" xml:space="preserve"><value>Ajouter le match du {0}</value></data>
+  <data name="Queue_Kind_FixtureUpdate" xml:space="preserve"><value>Modifier le match du {0}</value></data>
+  <data name="Queue_Kind_FixtureRemove" xml:space="preserve"><value>Retirer le match du {0}</value></data>
+  <data name="SharedChange_Title" xml:space="preserve"><value>Changements de l'équipe partagée</value></data>
+  <data name="SharedChange_Hint" xml:space="preserve"><value>Ce que les autres ont changé sur le serveur. Coche ce que tu veux importer dans ton répertoire, ignore le reste : rien ne change sans ton accord.</value></data>
+  <data name="SharedChange_None" xml:space="preserve"><value>Aucun changement à importer.</value></data>
+  <data name="SharedChange_Check" xml:space="preserve"><value>Vérifier les changements</value></data>
+  <data name="SharedChange_Import" xml:space="preserve"><value>Importer la sélection ({0})</value></data>
+  <data name="SharedChange_Ignore" xml:space="preserve"><value>Ignorer la sélection ({0})</value></data>
+  <data name="SharedChange_Imported" xml:space="preserve"><value>{0} changement(s) importé(s).</value></data>
+  <data name="SharedChange_ImportedPartly" xml:space="preserve"><value>{0} changement(s) importé(s), {1} refusé(s) par les règles de l'appareil.</value></data>
+  <data name="SharedChange_By" xml:space="preserve"><value>par {0}</value></data>
+  <data name="SharedChange_PlayerAdded" xml:space="preserve"><value>Nouveau joueur : {0} {1}</value></data>
+  <data name="SharedChange_PlayerRenamed" xml:space="preserve"><value>« {0} » devient « {1} » {2}</value></data>
+  <data name="SharedChange_PlayerRemoved" xml:space="preserve"><value>{0} n'est plus dans l'effectif partagé</value></data>
+  <data name="SharedChange_FixtureAdded" xml:space="preserve"><value>Nouveau match : {0} {1}</value></data>
+  <data name="SharedChange_FixtureChanged" xml:space="preserve"><value>Match déplacé : {0} → {1} {2}</value></data>
+  <data name="SharedChange_FixtureRemoved" xml:space="preserve"><value>Match retiré du calendrier partagé : {0} (il sera annulé sur l'appareil)</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>
