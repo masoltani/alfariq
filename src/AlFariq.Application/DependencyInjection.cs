@@ -22,6 +22,7 @@ public static class DependencyInjection
         services.TryAddSingleton<MatchHistoryService>();
         services.TryAddSingleton<StatisticsService>();
         services.TryAddSingleton<BackupService>();
+        services.TryAddSingleton<Auth.AccountDataService>();
         services.TryAddSingleton<Sharing.SharedChangeService>();
         return services;
     }

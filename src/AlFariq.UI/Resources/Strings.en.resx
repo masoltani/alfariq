@@ -985,6 +985,49 @@
   <data name="PublicMatch_Published" xml:space="preserve"><value>Page updated.</value></data>
   <data name="PublicMatch_Stopped" xml:space="preserve"><value>Page turned off: the link no longer works.</value></data>
   <data name="PublicMatch_Copied" xml:space="preserve"><value>Link copied.</value></data>
+  <data name="AccountData_Title" xml:space="preserve"><value>My data</value></data>
+  <data name="AccountData_ExportHint" xml:space="preserve"><value>One readable file: what the server keeps for your account (links, shared teams and matches, answers, notifications, synced data) and this device's backup.</value></data>
+  <data name="AccountData_Export" xml:space="preserve"><value>Prepare my export</value></data>
+  <data name="AccountData_Download" xml:space="preserve"><value>Download my data</value></data>
+  <data name="AccountData_ExportFailed" xml:space="preserve"><value>The export could not be prepared.</value></data>
+  <data name="AccountData_DeviceOnly" xml:space="preserve"><value>The server could not be read: this file only holds this device's data. Try again with a network.</value></data>
+  <data name="AccountData_DeleteTitle" xml:space="preserve"><value>Delete my account</value></data>
+  <data name="AccountData_DeleteHint" xml:space="preserve"><value>Deletion is final and immediate on the server:</value></data>
+  <data name="AccountData_DeleteTeams" xml:space="preserve"><value>Your shared teams go to their first organizer; without one, sharing stops. Your shared matches and their public pages stop.</value></data>
+  <data name="AccountData_DeleteOthers" xml:space="preserve"><value>You leave other people's teams and matches, and your answers, notifications and synced data are erased.</value></data>
+  <data name="AccountData_DeleteDevice" xml:space="preserve"><value>This device's data stays here: export it first if you want to keep it elsewhere.</value></data>
+  <data name="AccountData_DeleteStart" xml:space="preserve"><value>Delete my account…</value></data>
+  <data name="AccountData_Password" xml:space="preserve"><value>Your password, to confirm it's you</value></data>
+  <data name="AccountData_UseCode" xml:space="preserve"><value>I have no password: get a code by e-mail</value></data>
+  <data name="AccountData_UsePassword" xml:space="preserve"><value>Use my password</value></data>
+  <data name="AccountData_CodeSent" xml:space="preserve"><value>A code was just sent to your e-mail address.</value></data>
+  <data name="AccountData_Understood" xml:space="preserve"><value>I understand this is final.</value></data>
+  <data name="AccountData_DeleteConfirm" xml:space="preserve"><value>Delete permanently</value></data>
+  <data name="AccountData_Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="AccountData_ReauthFailed" xml:space="preserve"><value>Wrong password or code: nothing was deleted.</value></data>
+  <data name="AccountData_Deleted" xml:space="preserve"><value>Your account is deleted.</value></data>
+  <data name="AccountData_DeletedSummary" xml:space="preserve"><value>Teams taken over by an organizer: {0}. Teams whose sharing stopped: {1}. Matches whose sharing stopped: {2}.</value></data>
+  <data name="AccountData_Finish" xml:space="preserve"><value>Done</value></data>
+  <data name="Invite_Problem_ReauthRequired" xml:space="preserve"><value>Sign in again to continue: your last sign-in is too old.</value></data>
+  <data name="Journal_Former" xml:space="preserve"><value>A former member</value></data>
+  <data name="Journal_Kind_OwnerChanged" xml:space="preserve"><value>{1} takes over the team: its owner deleted their account</value></data>
+  <data name="Privacy_Title" xml:space="preserve"><value>Privacy</value></data>
+  <data name="Privacy_MoreHint" xml:space="preserve"><value>What the app keeps, where, and your rights.</value></data>
+  <data name="Privacy_Open" xml:space="preserve"><value>Read the policy</value></data>
+  <data name="Privacy_Link" xml:space="preserve"><value>Privacy policy</value></data>
+  <data name="Privacy_Back" xml:space="preserve"><value>Back</value></data>
+  <data name="Privacy_Intro" xml:space="preserve"><value>AlFariq keeps the minimum. Without an account, everything stays on your device.</value></data>
+  <data name="Privacy_Device_Title" xml:space="preserve"><value>On your device</value></data>
+  <data name="Privacy_Device_Text" xml:space="preserve"><value>Your profile, players, teams and matches are kept in your device's browser. Nobody else can reach them. You can export or erase them at any time from “Backup”.</value></data>
+  <data name="Privacy_Account_Title" xml:space="preserve"><value>With an account</value></data>
+  <data name="Privacy_Account_Text" xml:space="preserve"><value>Your e-mail address is used to sign you in. The server also keeps your synced data (profile, players, teams, matches), your answers to invitations and your notifications. Passwords are never read or kept by AlFariq: the account service handles them.</value></data>
+  <data name="Privacy_Shared_Title" xml:space="preserve"><value>What others see</value></data>
+  <data name="Privacy_Shared_Text" xml:space="preserve"><value>When you share a team or a match, people with the link see what you published: player names, date, place, lineup and score. Never your e-mail or your ratings. A public match page can be read by anyone with its link; you can turn it off at any time. The names you give when joining a team or a match are visible to its organizers.</value></data>
+  <data name="Privacy_Rights_Title" xml:space="preserve"><value>Your rights</value></data>
+  <data name="Privacy_Rights_Text" xml:space="preserve"><value>In “Account” > “My data”, you export a readable file of everything the server keeps about you, and you delete your account. Deletion is immediate: your server data is erased, your shared teams go to their first organizer (otherwise sharing stops), and the traces you left with others lose your name. Player names that others typed by hand in their own teams stay theirs.</value></data>
+  <data name="Privacy_Providers_Title" xml:space="preserve"><value>Who hosts what</value></data>
+  <data name="Privacy_Providers_Text" xml:space="preserve"><value>Accounts and the database are hosted by Supabase; the AlFariq server by Render; the static app by GitHub Pages. No advertising tracker is used.</value></data>
+  <data name="Privacy_Contact" xml:space="preserve"><value>Publisher contact: to be filled in before public launch.</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>

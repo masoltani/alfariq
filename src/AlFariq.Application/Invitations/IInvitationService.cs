@@ -45,6 +45,9 @@ public enum InvitationProblem
     /// <summary>Quelqu'un d'autre a modifié cette ligne depuis ma lecture ; rien n'a été écrit (US-070).</summary>
     Conflict,
 
+    /// <summary>Il faut se reconnecter avant cette action sensible : la dernière connexion est trop ancienne (US-032).</summary>
+    ReauthRequired,
+
     Server,
 }
 
@@ -164,6 +167,12 @@ public interface IInvitationService
 
     /// <summary>Arrête de partager le match : les invités ne le voient plus.</summary>
     Task<InvitationResult<bool>> StopSharingMatchAsync(Guid matchId, CancellationToken cancellationToken = default);
+
+    /// <summary>Ce que le serveur garde du compte, en JSON lisible (US-032).</summary>
+    Task<InvitationResult<string>> ExportAccountAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Supprime le compte et ses données du serveur (US-032) ; exige une connexion récente.</summary>
+    Task<InvitationResult<AccountDeleted>> DeleteAccountAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Publie ou met à jour la page publique d'un match (US-030) ; <paramref name="renew"/> change le lien.</summary>
     Task<InvitationResult<PublicMatchPublished>> PublishPublicMatchAsync(

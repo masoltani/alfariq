@@ -50,6 +50,9 @@ public enum JournalKind
 
     /// <summary>Le propriétaire a repris le calendrier de son appareil.</summary>
     FixturesReleased,
+
+    /// <summary>L'ancien propriétaire a supprimé son compte : un organisateur reprend l'équipe (US-032, <see cref="JournalEntry.SubjectName"/> : son nom).</summary>
+    OwnerChanged,
 }
 
 /// <summary>Une ligne du journal.</summary>

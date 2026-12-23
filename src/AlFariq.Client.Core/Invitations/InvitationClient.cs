@@ -165,6 +165,18 @@ public sealed class InvitationClient : IInvitationService
             : InvitationResult<bool>.Failure(result.Problem!.Value);
     }
 
+    public async Task<InvitationResult<string>> ExportAccountAsync(CancellationToken cancellationToken = default)
+    {
+        var result = await SendAsync<JsonElement>(HttpMethod.Get, "account/export", null, signedIn: true, cancellationToken);
+        return result.Succeeded
+            ? InvitationResult<string>.Success(result.Value.GetRawText())
+            : InvitationResult<string>.Failure(result.Problem!.Value);
+    }
+
+    public Task<InvitationResult<AccountDeleted>> DeleteAccountAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<AccountDeleted>(
+            HttpMethod.Post, "account/delete", new DeleteAccountRequest(true), signedIn: true, cancellationToken);
+
     public Task<InvitationResult<PublicMatchPublished>> PublishPublicMatchAsync(
         Guid matchId, PublicMatch page, bool renew = false, CancellationToken cancellationToken = default) =>
         SendAsync<PublicMatchPublished>(
@@ -352,6 +364,7 @@ public sealed class InvitationClient : IInvitationService
             "closed" => InvitationProblem.Closed,
             "forbidden" => InvitationProblem.Forbidden,
             "conflict" => InvitationProblem.Conflict,
+            "reauth_required" => InvitationProblem.ReauthRequired,
             _ => response.StatusCode switch
             {
                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => InvitationProblem.Unauthorized,

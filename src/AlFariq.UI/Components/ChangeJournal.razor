@@ -101,6 +101,7 @@
         var me = Account.Session?.UserId;
         var actor = me is not null && Guid.TryParse(me, out var mine) && mine == entry.ActorId
             ? L["Journal_You"].Value
+            : entry.ActorId == Guid.Empty ? L["Journal_Former"].Value
             : !string.IsNullOrWhiteSpace(entry.ActorName) ? entry.ActorName : L["Journal_Organizer"].Value;
         var value = entry.Value is { Length: > 0 } text && DateTimeOffset.TryParse(text, null, System.Globalization.DateTimeStyles.RoundtripKind, out var start)
             ? When(start)

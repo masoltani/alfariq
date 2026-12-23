@@ -47,10 +47,15 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
     builder.Services.AddScoped<SyncService>();
     builder.Services.AddScoped<InvitationService>();
     builder.Services.AddScoped<NotificationService>();
+    builder.Services.AddScoped<AccountService>();
 }
 
 // US-026 : où mène un lien d'invitation (adresses publiques, jamais de secret).
 builder.Services.AddSingleton(InvitationOptions.From(builder.Configuration));
+
+// US-032 : suppression de compte (la clé d'administration de Supabase est un secret : variable d'environnement).
+builder.Services.AddSingleton(AccountOptions.From(builder.Configuration));
+builder.Services.AddHttpClient<ISupabaseAdmin, SupabaseAdmin>(client => client.Timeout = TimeSpan.FromSeconds(15));
 
 // Render place l'API derrière son répartiteur : sans ces en-têtes, toutes les personnes auraient la même adresse IP et
 // partageraient la même limite de débit.
@@ -112,6 +117,7 @@ app.MapHealthEndpoints();
 app.MapSyncEndpoints();
 app.MapInvitationEndpoints();
 app.MapNotificationEndpoints();
+app.MapAccountEndpoints();
 
 await app.RunAsync();
 return 0;
