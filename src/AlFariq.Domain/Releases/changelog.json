@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.41.0",
+      "date": "2026-12-21",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Les liens d'invitation sont plus complets : le rôle de la personne qui entre par un lien d'équipe se choisit à la création (organisateur, entraîneur ou joueur), un lien encore actif se recopie depuis l'appareil qui l'a créé, et l'aperçu montre la date à l'heure de l'organisateur avec son décalage horaire. Les liens expirés ou révoqués depuis plus d'une semaine, que personne n'a utilisés, disparaissent de la liste.",
+            "en": "Invitation links are more complete: the role of the person joining through a team link is chosen when the link is created (organizer, coach or player), a link that is still active can be copied again from the device that created it, and the preview shows the date in the organizer's time with its UTC offset. Links that expired or were revoked more than a week ago and that nobody used disappear from the list.",
+            "ar": "أصبحت روابط الدعوة أكمل: يُختار دور من ينضم عبر رابط الفريق عند إنشاء الرابط (منظّم أو مدرّب أو لاعب)، ويمكن نسخ الرابط الفعّال مجدداً من الجهاز الذي أنشأه، وتعرض المعاينة التاريخ بتوقيت المنظّم مع فارق التوقيت. وتختفي من القائمة الروابط المنتهية أو الملغاة منذ أكثر من أسبوع والتي لم يستخدمها أحد."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.40.0",
       "date": "2026-12-20",
       "changes": [

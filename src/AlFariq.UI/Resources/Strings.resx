@@ -917,6 +917,8 @@
   <data name="MemberInvite_Title" xml:space="preserve"><value>Inviter dans l'équipe</value></data>
   <data name="MemberInvite_Hint" xml:space="preserve"><value>Ton rôle te permet de créer un lien d'invitation. L'organisateur de l'équipe le voit et peut le révoquer.</value></data>
   <data name="Invite_Problem_Forbidden" xml:space="preserve"><value>Ton rôle dans l'équipe ne permet pas cette action.</value></data>
+  <data name="Invite_Role" xml:space="preserve"><value>Rôle de la personne qui entre par ce lien</value></data>
+  <data name="Invite_CopyLink" xml:space="preserve"><value>Copier le lien</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>

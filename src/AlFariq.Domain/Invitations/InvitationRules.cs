@@ -82,6 +82,13 @@ public static class InvitationRules
             return "Une équipe n'a pas de date.";
         }
 
+        if (!Enum.IsDefined(request.Role)
+            || request.Role != TeamRole.Player
+                && (request.Target != InvitationTarget.Team || !ServerTeamRules.IsAssignable(request.Role)))
+        {
+            return "Rôle invalide pour ce lien.";
+        }
+
         if (request.MaxUses is < MinUses or > MaxUses)
         {
             return $"Le nombre de places va de {MinUses} à {MaxUses}.";
@@ -91,6 +98,9 @@ public static class InvitationRules
             ? $"La durée va de {MinValidityDays} à {MaxValidityDays} jours."
             : null;
     }
+
+    /// <summary>Le nombre de jours pendant lesquels un lien expiré ou révoqué que personne n'a utilisé reste visible (US-071).</summary>
+    public const int PurgeAfterDays = 7;
 
     /// <summary>Le nom montré à l'organisateur : nettoyé et borné, jamais vide.</summary>
     public static string CleanDisplayName(string? name)

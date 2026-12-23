@@ -82,6 +82,16 @@ public static class InvitationPage
             """;
     }
 
+    /// <summary>« 2026-12-24 20:00 UTC+01:00 », ou « … UTC » quand le décalage est nul.</summary>
+    public static string FormatStart(DateTimeOffset start)
+    {
+        var offset = start.Offset;
+        var label = offset == TimeSpan.Zero
+            ? "UTC"
+            : string.Create(CultureInfo.InvariantCulture, $"UTC{(offset < TimeSpan.Zero ? '-' : '+')}{offset.Duration():hh\\:mm}");
+        return $"{start.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} {label}";
+    }
+
     private static string Describe(InvitationPreview preview, Texts texts)
     {
         var parts = new List<string>();
@@ -97,7 +107,8 @@ public static class InvitationPage
 
         if (preview.StartsAt is { } start)
         {
-            parts.Add(start.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture));
+            // US-071 : l'heure de l'organisateur, avec son décalage (« UTC+01:00 »), et non l'heure UTC.
+            parts.Add(FormatStart(start));
         }
 
         if (!string.IsNullOrWhiteSpace(preview.Location))

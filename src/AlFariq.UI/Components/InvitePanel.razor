@@ -3,6 +3,7 @@
 @inject IStringLocalizer<Strings> L
 @inject IInvitationService Invitations
 @inject IShareService Share
+@inject IInvitationLinkVault Vault
 @inject PlayerService Players
 @inject TimeProvider Clock
 
@@ -36,6 +37,19 @@
                         }
                     </select>
                 </div>
+                @if (Target == InvitationTarget.Team)
+                {
+                    @* US-071 : le rôle que prend la personne qui entre par ce lien (le président ne s'attribue pas). *@
+                    <div class="field">
+                        <label for="invite-role-@_uid">@L["Invite_Role"]</label>
+                        <select id="invite-role-@_uid" @bind="_role">
+                            @foreach (var role in AssignableRoles)
+                            {
+                                <option value="@role">@L[TeamLabels.RoleKey(role)]</option>
+                            }
+                        </select>
+                    </div>
+                }
                 <div class="actions">
                     <button type="submit" class="button button--small" disabled="@_busy">@L["Invite_Create"]</button>
                 </div>
@@ -116,6 +130,12 @@
                             @if (link.Status == InvitationStatus.Active)
                             {
                                 <div class="actions">
+                                    @if (_saved.TryGetValue(link.Id, out var savedLink))
+                                    {
+                                        @* US-071 : le lien reste copiable depuis l'appareil qui l'a créé. *@
+                                        <button type="button" class="button button--small button--ghost" disabled="@_busy"
+                                                @onclick="() => CopySavedAsync(savedLink)">@L["Invite_CopyLink"]</button>
+                                    }
                                     <button type="button" class="button button--small button--ghost" disabled="@_busy"
                                             @onclick="() => RevokeAsync(link.Id)">@L["Invite_Revoke"]</button>
                                 </div>
@@ -212,6 +232,8 @@
     private InvitationList? _list;
     private int _places;
     private int _days = InvitationRules.DefaultValidityDays;
+    private TeamRole _role = TeamRole.Player;
+    private readonly Dictionary<Guid, string> _saved = [];
     private string? _error;
     private bool _busy;
     private bool _canShare;
@@ -285,6 +307,14 @@
         if (result.Succeeded)
         {
             _list = result.Value;
+            _saved.Clear();
+            foreach (var link in _list!.Invitations.Where(link => link.Status == InvitationStatus.Active))
+            {
+                if (await Vault.GetAsync(link.Id) is { Length: > 0 } saved)
+                {
+                    _saved[link.Id] = saved;
+                }
+            }
         }
         else if (_error is null)
         {
@@ -305,10 +335,12 @@
         try
         {
             var result = await Invitations.CreateAsync(new CreateInvitationRequest(
-                Target, TargetId, Title, StartsAt, Location, _places, _days));
+                Target, TargetId, Title, StartsAt, Location, _places, _days,
+                Target == InvitationTarget.Team ? _role : TeamRole.Player));
             if (result.Succeeded)
             {
                 _created = result.Value;
+                await Vault.SaveAsync(_created!.Invitation.Id, _created.Link);
 
                 // Un lien qui ne montre rien à ceux qui le suivent n'a guère d'intérêt : on publie en même temps.
                 if (HasSnapshot)
@@ -490,9 +522,13 @@
             {
                 _error = ProblemKey(result.Problem!.Value);
             }
-            else if (_created is not null && _created.Invitation.Id == id)
+            else
             {
-                _created = null;
+                await Vault.ForgetAsync(id);
+                if (_created is not null && _created.Invitation.Id == id)
+                {
+                    _created = null;
+                }
             }
 
             await LoadAsync();
@@ -507,6 +543,8 @@
     private async Task ShareAsync() => await Share.ShareTextAsync(ShareText);
 
     private async Task CopyAsync() => _copied = _created is not null && await Share.CopyTextAsync(_created.Link);
+
+    private async Task CopySavedAsync(string link) => _copied = await Share.CopyTextAsync(link);
 
     private void SelectLink()
     {
