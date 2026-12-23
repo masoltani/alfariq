@@ -985,6 +985,49 @@
   <data name="PublicMatch_Published" xml:space="preserve"><value>تم تحديث الصفحة.</value></data>
   <data name="PublicMatch_Stopped" xml:space="preserve"><value>تم تعطيل الصفحة: لم يعد الرابط يعمل.</value></data>
   <data name="PublicMatch_Copied" xml:space="preserve"><value>تم نسخ الرابط.</value></data>
+  <data name="AccountData_Title" xml:space="preserve"><value>بياناتي</value></data>
+  <data name="AccountData_ExportHint" xml:space="preserve"><value>ملف واحد مقروء: ما يحتفظ به الخادم لحسابك (الروابط والفرق والمباريات المشتركة والردود والإشعارات والبيانات المتزامنة) ونسخة هذا الجهاز الاحتياطية.</value></data>
+  <data name="AccountData_Export" xml:space="preserve"><value>تجهيز تصدير بياناتي</value></data>
+  <data name="AccountData_Download" xml:space="preserve"><value>تنزيل بياناتي</value></data>
+  <data name="AccountData_ExportFailed" xml:space="preserve"><value>تعذّر تجهيز التصدير.</value></data>
+  <data name="AccountData_DeviceOnly" xml:space="preserve"><value>تعذّرت قراءة الخادم: يحتوي هذا الملف على بيانات هذا الجهاز فقط. أعد المحاولة مع الشبكة.</value></data>
+  <data name="AccountData_DeleteTitle" xml:space="preserve"><value>حذف حسابي</value></data>
+  <data name="AccountData_DeleteHint" xml:space="preserve"><value>الحذف نهائي وفوري على الخادم:</value></data>
+  <data name="AccountData_DeleteTeams" xml:space="preserve"><value>تنتقل فرقك المشتركة إلى أول منظّم فيها؛ وبدونه يتوقف الاشتراك. وتتوقف مبارياتك المشتركة وصفحاتها العامة.</value></data>
+  <data name="AccountData_DeleteOthers" xml:space="preserve"><value>تغادر فرق الآخرين ومبارياتهم، وتُمحى ردودك وإشعاراتك وبياناتك المتزامنة.</value></data>
+  <data name="AccountData_DeleteDevice" xml:space="preserve"><value>تبقى بيانات هذا الجهاز هنا: صدّرها أولاً إن أردت الاحتفاظ بها في مكان آخر.</value></data>
+  <data name="AccountData_DeleteStart" xml:space="preserve"><value>حذف حسابي…</value></data>
+  <data name="AccountData_Password" xml:space="preserve"><value>كلمة مرورك، للتأكد أنك أنت</value></data>
+  <data name="AccountData_UseCode" xml:space="preserve"><value>ليس لدي كلمة مرور: استلام رمز بالبريد</value></data>
+  <data name="AccountData_UsePassword" xml:space="preserve"><value>استخدام كلمة مروري</value></data>
+  <data name="AccountData_CodeSent" xml:space="preserve"><value>أُرسل رمز إلى بريدك الإلكتروني.</value></data>
+  <data name="AccountData_Understood" xml:space="preserve"><value>أفهم أن هذا نهائي.</value></data>
+  <data name="AccountData_DeleteConfirm" xml:space="preserve"><value>حذف نهائي</value></data>
+  <data name="AccountData_Cancel" xml:space="preserve"><value>إلغاء</value></data>
+  <data name="AccountData_ReauthFailed" xml:space="preserve"><value>كلمة المرور أو الرمز غير صحيح: لم يُحذف شيء.</value></data>
+  <data name="AccountData_Deleted" xml:space="preserve"><value>تم حذف حسابك.</value></data>
+  <data name="AccountData_DeletedSummary" xml:space="preserve"><value>فرق تولّاها منظّم: {0}. فرق توقف اشتراكها: {1}. مباريات توقف اشتراكها: {2}.</value></data>
+  <data name="AccountData_Finish" xml:space="preserve"><value>إنهاء</value></data>
+  <data name="Invite_Problem_ReauthRequired" xml:space="preserve"><value>سجّل الدخول من جديد للمتابعة: آخر تسجيل دخول قديم جداً.</value></data>
+  <data name="Journal_Former" xml:space="preserve"><value>عضو سابق</value></data>
+  <data name="Journal_Kind_OwnerChanged" xml:space="preserve"><value>{1} يتولى الفريق: حذف مالكه حسابه</value></data>
+  <data name="Privacy_Title" xml:space="preserve"><value>الخصوصية</value></data>
+  <data name="Privacy_MoreHint" xml:space="preserve"><value>ما يحتفظ به التطبيق وأين وحقوقك.</value></data>
+  <data name="Privacy_Open" xml:space="preserve"><value>قراءة السياسة</value></data>
+  <data name="Privacy_Link" xml:space="preserve"><value>سياسة الخصوصية</value></data>
+  <data name="Privacy_Back" xml:space="preserve"><value>رجوع</value></data>
+  <data name="Privacy_Intro" xml:space="preserve"><value>يحتفظ AlFariq بالحد الأدنى. بدون حساب يبقى كل شيء على جهازك.</value></data>
+  <data name="Privacy_Device_Title" xml:space="preserve"><value>على جهازك</value></data>
+  <data name="Privacy_Device_Text" xml:space="preserve"><value>يُحفظ ملفك الشخصي ولاعبوك وفرقك ومبارياتك في متصفح جهازك. لا يستطيع أحد غيرك الوصول إليها. يمكنك تصديرها أو محوها في أي وقت من «النسخ الاحتياطي».</value></data>
+  <data name="Privacy_Account_Title" xml:space="preserve"><value>مع حساب</value></data>
+  <data name="Privacy_Account_Text" xml:space="preserve"><value>يُستخدم بريدك الإلكتروني لتسجيل دخولك. ويحتفظ الخادم أيضاً ببياناتك المتزامنة (الملف الشخصي واللاعبون والفرق والمباريات) وردودك على الدعوات وإشعاراتك. لا يقرأ AlFariq كلمات المرور ولا يحتفظ بها: تتولاها خدمة الحسابات.</value></data>
+  <data name="Privacy_Shared_Title" xml:space="preserve"><value>ما يراه الآخرون</value></data>
+  <data name="Privacy_Shared_Text" xml:space="preserve"><value>عندما تشارك فريقاً أو مباراة يرى أصحاب الرابط ما نشرته: أسماء اللاعبين والتاريخ والمكان والتشكيلة والنتيجة. لا بريدك ولا تقييماتك أبداً. يمكن لأي شخص لديه رابط صفحة المباراة العامة قراءتها، ويمكنك تعطيلها في أي وقت. الأسماء التي تعطيها عند الانضمام إلى فريق أو مباراة يراها منظّموها.</value></data>
+  <data name="Privacy_Rights_Title" xml:space="preserve"><value>حقوقك</value></data>
+  <data name="Privacy_Rights_Text" xml:space="preserve"><value>في «الحساب» > «بياناتي» تصدّر ملفاً مقروءاً بكل ما يحتفظ به الخادم عنك، وتحذف حسابك. الحذف فوري: تُمحى بيانات الخادم، وتنتقل فرقك المشتركة إلى أول منظّم (وإلا يتوقف الاشتراك)، وتفقد الآثار التي تركتها عند الآخرين اسمك. أسماء اللاعبين التي كتبها الآخرون بأيديهم في فرقهم تبقى لهم.</value></data>
+  <data name="Privacy_Providers_Title" xml:space="preserve"><value>من يستضيف ماذا</value></data>
+  <data name="Privacy_Providers_Text" xml:space="preserve"><value>الحسابات وقاعدة البيانات مستضافة لدى Supabase؛ وخادم AlFariq لدى Render؛ والتطبيق الثابت لدى GitHub Pages. لا تُستخدم أي أدوات تتبّع إعلانية.</value></data>
+  <data name="Privacy_Contact" xml:space="preserve"><value>جهة الاتصال بالناشر: تُستكمل قبل الإطلاق للعموم.</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>

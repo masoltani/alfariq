@@ -43,6 +43,7 @@ public static class DatabaseServiceCollectionExtensions
             services.AddScoped<ISyncStore, PostgresSyncStore>();
             services.AddScoped<IInvitationStore, PostgresInvitationStore>();
             services.AddScoped<INotificationStore, PostgresNotificationStore>();
+            services.AddScoped<IAccountStore, PostgresAccountStore>();
         }
 
         return services;

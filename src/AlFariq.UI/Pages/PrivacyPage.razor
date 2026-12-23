@@ -1,0 +1,24 @@
+@page "/confidentialite"
+@inject IStringLocalizer<Strings> L
+
+<PageTitle>@L["Privacy_Title"] · @L["App_Name"]</PageTitle>
+
+<section class="page">
+    <h1>@L["Privacy_Title"]</h1>
+    <p class="lead">@L["Privacy_Intro"]</p>
+
+    @foreach (var section in Sections)
+    {
+        <div class="card">
+            <h2>@L[$"Privacy_{section}_Title"]</h2>
+            <p>@L[$"Privacy_{section}_Text"]</p>
+        </div>
+    }
+
+    <p class="hint">@L["Privacy_Contact"]</p>
+    <p><a href="plus">@L["Privacy_Back"]</a></p>
+</section>
+
+@code {
+    private static readonly string[] Sections = ["Device", "Account", "Shared", "Rights", "Providers"];
+}

@@ -1,0 +1,225 @@
+@using AlFariq.Application
+@using AlFariq.Application.Auth
+@using AlFariq.Application.Invitations
+@implements IAsyncDisposable
+@inject IStringLocalizer<Strings> L
+@inject AccountDataService Data
+@inject IAccountService Account
+@inject IInvitationService Invitations
+@inject IShareService Share
+
+@* US-032 : exporter mes données, supprimer mon compte. La suppression demande une nouvelle preuve d'identité
+   (mot de passe ou code reçu par e-mail) et une case cochée : rien n'est supprimé sur un simple clic. *@
+<div class="card">
+    <h2>@L["AccountData_Title"]</h2>
+    <p>@L["AccountData_ExportHint"]</p>
+    <div role="status">
+        @if (_exportFailed)
+        {
+            <p class="field__error" role="alert">@L["AccountData_ExportFailed"]</p>
+        }
+        @if (_file is not null && _export is not null)
+        {
+            @if (!_export.ServerIncluded)
+            {
+                <p class="hint">@L["AccountData_DeviceOnly"]</p>
+            }
+            <div class="actions">
+                <a class="button button--small" href="@_file.Url" download="@_export.FileName">@L["AccountData_Download"]</a>
+            </div>
+        }
+    </div>
+    @if (_file is null)
+    {
+        <div class="actions">
+            <button type="button" class="button button--small" disabled="@_busy" @onclick="PrepareAsync">@L["AccountData_Export"]</button>
+        </div>
+    }
+    <p class="hint"><a href="confidentialite">@L["Privacy_Link"]</a></p>
+</div>
+
+<div class="card">
+    <h2>@L["AccountData_DeleteTitle"]</h2>
+    @if (_deleted is { } summary)
+    {
+        <p class="form-success" role="status">@L["AccountData_Deleted"]</p>
+        <p class="hint">@L["AccountData_DeletedSummary", summary.TeamsTransferred, summary.TeamsStopped, summary.MatchesStopped]</p>
+        <div class="actions">
+            <button type="button" class="button button--small" @onclick="FinishAsync">@L["AccountData_Finish"]</button>
+        </div>
+    }
+    else
+    {
+        <p>@L["AccountData_DeleteHint"]</p>
+        <ul>
+            <li>@L["AccountData_DeleteTeams"]</li>
+            <li>@L["AccountData_DeleteOthers"]</li>
+            <li>@L["AccountData_DeleteDevice"]</li>
+        </ul>
+        @if (!_open)
+        {
+            <div class="actions">
+                <button type="button" class="button button--small button--danger" @onclick="() => _open = true">@L["AccountData_DeleteStart"]</button>
+            </div>
+        }
+        else
+        {
+            <div role="status">
+                @if (_error is not null)
+                {
+                    <p class="field__error" role="alert">@L[_error]</p>
+                }
+                @if (_codeSent)
+                {
+                    <p class="hint">@L["AccountData_CodeSent"]</p>
+                }
+            </div>
+            @if (_useCode)
+            {
+                <label for="delete-code">@L["Account_Code"]</label>
+                <input id="delete-code" dir="ltr" inputmode="numeric" autocomplete="one-time-code" @bind="_code" @bind:event="oninput" />
+                @if (!_codeSent)
+                {
+                    <div class="actions">
+                        <button type="button" class="button button--small button--ghost" disabled="@_busy" @onclick="SendCodeAsync">@L["Account_SendCode"]</button>
+                    </div>
+                }
+            }
+            else
+            {
+                <label for="delete-password">@L["AccountData_Password"]</label>
+                <input id="delete-password" type="password" dir="ltr" autocomplete="current-password" @bind="_password" @bind:event="oninput" />
+            }
+            <p class="hint">
+                <button type="button" class="link-button" @onclick="ToggleMode">
+                    @L[_useCode ? "AccountData_UsePassword" : "AccountData_UseCode"]
+                </button>
+            </p>
+            <label class="checkbox">
+                <input type="checkbox" @bind="_understood" />
+                @L["AccountData_Understood"]
+            </label>
+            <div class="actions">
+                <button type="button" class="button button--small button--danger"
+                        disabled="@(_busy || !_understood || !HasProof)" @onclick="DeleteAsync">@L["AccountData_DeleteConfirm"]</button>
+                <button type="button" class="button button--small button--ghost" disabled="@_busy" @onclick="Cancel">@L["AccountData_Cancel"]</button>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private AccountExportFile? _export;
+    private ISharedFile? _file;
+    private AccountDeleted? _deleted;
+    private string? _error;
+    private string _password = "";
+    private string _code = "";
+    private bool _exportFailed;
+    private bool _open;
+    private bool _useCode;
+    private bool _codeSent;
+    private bool _understood;
+    private bool _busy;
+
+    private bool HasProof => _useCode ? _code.Trim().Length > 0 : _password.Length > 0;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_file is not null)
+        {
+            await _file.DisposeAsync();
+        }
+    }
+
+    private async Task PrepareAsync()
+    {
+        _busy = true;
+        _exportFailed = false;
+        try
+        {
+            _export = await Data.BuildExportAsync();
+            _file = await Share.CreateFileAsync(_export.FileName, _export.Content, "application/json");
+            _exportFailed = _file is null;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception);
+            _exportFailed = true;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void ToggleMode()
+    {
+        _useCode = !_useCode;
+        _error = null;
+    }
+
+    private void Cancel()
+    {
+        _open = false;
+        _understood = false;
+        _password = _code = "";
+        _codeSent = false;
+        _error = null;
+    }
+
+    private async Task SendCodeAsync()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            var result = await Account.RequestSignInCodeAsync(Account.Session!.Email);
+            _codeSent = result.Succeeded;
+            _error = result.Succeeded ? null : "AccountData_ReauthFailed";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (Account.Session is not { } session)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            // Une nouvelle preuve d'identité : la connexion qui en sort est « récente » pour le serveur.
+            var proof = _useCode
+                ? await Account.SignInWithCodeAsync(session.Email, _code.Trim())
+                : await Account.SignInAsync(session.Email, _password);
+            if (!proof.Succeeded)
+            {
+                _error = "AccountData_ReauthFailed";
+                return;
+            }
+
+            var result = await Invitations.DeleteAccountAsync();
+            if (!result.Succeeded)
+            {
+                _error = InvitePanel.ProblemKey(result.Problem!.Value);
+                return;
+            }
+
+            _deleted = result.Value;
+            _password = _code = "";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task FinishAsync() => Account.SignOutAsync();
+}

@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "0.47.0",
+      "date": "2026-12-23",
+      "changes": [
+        {
+          "type": "added",
+          "text": {
+            "fr": "Tu peux maintenant exporter toutes tes données (ce que le serveur garde de ton compte et la sauvegarde de cet appareil) dans un seul fichier lisible, et supprimer ton compte depuis la page Compte, après avoir confirmé que c'est bien toi. Tes équipes partagées passent à leur premier organisateur, ou leur partage s'arrête. Une page Confidentialité explique ce que l'appli garde et tes droits.",
+            "en": "You can now export all your data (what the server keeps for your account and this device's backup) into one readable file, and delete your account from the Account page after confirming it is you. Your shared teams go to their first organizer, or their sharing stops. A Privacy page explains what the app keeps and your rights.",
+            "ar": "يمكنك الآن تصدير كل بياناتك (ما يحتفظ به الخادم لحسابك ونسخة هذا الجهاز الاحتياطية) في ملف واحد مقروء، وحذف حسابك من صفحة الحساب بعد التأكد أنك أنت. تنتقل فرقك المشتركة إلى أول منظّم فيها أو يتوقف اشتراكها. وتشرح صفحة الخصوصية ما يحتفظ به التطبيق وحقوقك."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.46.0",
       "date": "2026-12-22",
       "changes": [

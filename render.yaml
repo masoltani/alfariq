@@ -18,6 +18,9 @@ services:
       # US-022 : adresse du projet Supabase du même environnement (sans « /auth/v1 »), pour valider les jetons.
       - key: Supabase__Url
         sync: false
+      # US-032 : clé « service_role » de Supabase, pour supprimer un compte. SECRET : à saisir dans Render, jamais ici.
+      - key: Supabase__ServiceRoleKey
+        sync: false
       - key: Cors__AllowedOrigins__0
         value: https://masoltani.github.io
       # US-026 : adresses publiques pour les liens d'invitation (l'API qui porte le lien, la PWA où il mène).
@@ -42,6 +45,9 @@ services:
         sync: false
       # US-022 : adresse du projet Supabase du même environnement (sans « /auth/v1 »), pour valider les jetons.
       - key: Supabase__Url
+        sync: false
+      # US-032 : clé « service_role » de Supabase, pour supprimer un compte. SECRET : à saisir dans Render, jamais ici.
+      - key: Supabase__ServiceRoleKey
         sync: false
       - key: Cors__AllowedOrigins__0
         value: https://masoltani.github.io

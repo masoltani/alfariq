@@ -1005,6 +1005,49 @@
   <data name="PublicMatch_Published" xml:space="preserve"><value>Page mise à jour.</value></data>
   <data name="PublicMatch_Stopped" xml:space="preserve"><value>Page désactivée : le lien ne marche plus.</value></data>
   <data name="PublicMatch_Copied" xml:space="preserve"><value>Lien copié.</value></data>
+  <data name="AccountData_Title" xml:space="preserve"><value>Mes données</value></data>
+  <data name="AccountData_ExportHint" xml:space="preserve"><value>Un seul fichier lisible : ce que le serveur garde de ton compte (liens, équipes et matchs partagés, réponses, notifications, données synchronisées) et la sauvegarde de cet appareil.</value></data>
+  <data name="AccountData_Export" xml:space="preserve"><value>Préparer mon export</value></data>
+  <data name="AccountData_Download" xml:space="preserve"><value>Télécharger mes données</value></data>
+  <data name="AccountData_ExportFailed" xml:space="preserve"><value>L'export n'a pas pu être préparé.</value></data>
+  <data name="AccountData_DeviceOnly" xml:space="preserve"><value>Le serveur n'a pas pu être lu : ce fichier ne contient que les données de cet appareil. Réessaie avec le réseau.</value></data>
+  <data name="AccountData_DeleteTitle" xml:space="preserve"><value>Supprimer mon compte</value></data>
+  <data name="AccountData_DeleteHint" xml:space="preserve"><value>La suppression est définitive et immédiate côté serveur :</value></data>
+  <data name="AccountData_DeleteTeams" xml:space="preserve"><value>Tes équipes partagées passent à leur premier organisateur ; sans organisateur, leur partage s'arrête. Tes matchs partagés et leurs pages publiques s'arrêtent.</value></data>
+  <data name="AccountData_DeleteOthers" xml:space="preserve"><value>Tu quittes les équipes et matchs des autres, et tes réponses, notifications et données synchronisées sont effacées.</value></data>
+  <data name="AccountData_DeleteDevice" xml:space="preserve"><value>Les données de cet appareil restent ici : exporte-les d'abord si tu veux les garder ailleurs.</value></data>
+  <data name="AccountData_DeleteStart" xml:space="preserve"><value>Supprimer mon compte…</value></data>
+  <data name="AccountData_Password" xml:space="preserve"><value>Ton mot de passe, pour confirmer que c'est bien toi</value></data>
+  <data name="AccountData_UseCode" xml:space="preserve"><value>Je n'ai pas de mot de passe : recevoir un code par e-mail</value></data>
+  <data name="AccountData_UsePassword" xml:space="preserve"><value>Utiliser mon mot de passe</value></data>
+  <data name="AccountData_CodeSent" xml:space="preserve"><value>Un code vient d'être envoyé à ton adresse e-mail.</value></data>
+  <data name="AccountData_Understood" xml:space="preserve"><value>Je comprends que c'est définitif.</value></data>
+  <data name="AccountData_DeleteConfirm" xml:space="preserve"><value>Supprimer définitivement</value></data>
+  <data name="AccountData_Cancel" xml:space="preserve"><value>Annuler</value></data>
+  <data name="AccountData_ReauthFailed" xml:space="preserve"><value>Mot de passe ou code incorrect : rien n'a été supprimé.</value></data>
+  <data name="AccountData_Deleted" xml:space="preserve"><value>Ton compte est supprimé.</value></data>
+  <data name="AccountData_DeletedSummary" xml:space="preserve"><value>Équipes reprises par un organisateur : {0}. Équipes dont le partage s'est arrêté : {1}. Matchs dont le partage s'est arrêté : {2}.</value></data>
+  <data name="AccountData_Finish" xml:space="preserve"><value>Terminer</value></data>
+  <data name="Invite_Problem_ReauthRequired" xml:space="preserve"><value>Reconnecte-toi pour continuer : ta dernière connexion est trop ancienne.</value></data>
+  <data name="Journal_Former" xml:space="preserve"><value>Un ancien membre</value></data>
+  <data name="Journal_Kind_OwnerChanged" xml:space="preserve"><value>{1} reprend l'équipe : son propriétaire a supprimé son compte</value></data>
+  <data name="Privacy_Title" xml:space="preserve"><value>Confidentialité</value></data>
+  <data name="Privacy_MoreHint" xml:space="preserve"><value>Ce que l'appli garde, où, et tes droits.</value></data>
+  <data name="Privacy_Open" xml:space="preserve"><value>Lire la politique</value></data>
+  <data name="Privacy_Link" xml:space="preserve"><value>Politique de confidentialité</value></data>
+  <data name="Privacy_Back" xml:space="preserve"><value>Retour</value></data>
+  <data name="Privacy_Intro" xml:space="preserve"><value>AlFariq garde le minimum. Sans compte, tout reste sur ton appareil.</value></data>
+  <data name="Privacy_Device_Title" xml:space="preserve"><value>Sur ton appareil</value></data>
+  <data name="Privacy_Device_Text" xml:space="preserve"><value>Ton profil, tes joueurs, tes équipes et tes matchs sont gardés dans le navigateur de ton appareil. Personne d'autre n'y a accès. Tu peux les exporter ou les effacer à tout moment depuis « Sauvegarde ».</value></data>
+  <data name="Privacy_Account_Title" xml:space="preserve"><value>Avec un compte</value></data>
+  <data name="Privacy_Account_Text" xml:space="preserve"><value>Ton adresse e-mail sert à te connecter. Le serveur garde aussi tes données synchronisées (profil, joueurs, équipes, matchs), tes réponses aux invitations et tes notifications. Les mots de passe ne sont jamais lus ni gardés par AlFariq : ils sont gérés par le service de comptes.</value></data>
+  <data name="Privacy_Shared_Title" xml:space="preserve"><value>Ce que les autres voient</value></data>
+  <data name="Privacy_Shared_Text" xml:space="preserve"><value>Quand tu partages une équipe ou un match, ceux qui ont le lien voient ce que tu as publié : noms des joueurs, date, lieu, composition et score. Jamais ton e-mail ni tes notes. Une page publique de match est lisible par toute personne qui a son lien ; tu peux la désactiver à tout moment. Les noms que tu donnes en rejoignant une équipe ou un match sont visibles de ses organisateurs.</value></data>
+  <data name="Privacy_Rights_Title" xml:space="preserve"><value>Tes droits</value></data>
+  <data name="Privacy_Rights_Text" xml:space="preserve"><value>Dans « Compte » > « Mes données », tu exportes un fichier lisible de tout ce que le serveur garde de toi, et tu supprimes ton compte. La suppression est immédiate : tes données serveur sont effacées, tes équipes partagées passent à leur premier organisateur (sinon leur partage s'arrête), et les traces que tu as laissées chez les autres perdent ton nom. Les noms de joueurs que d'autres ont écrits à la main dans leurs propres équipes restent à eux.</value></data>
+  <data name="Privacy_Providers_Title" xml:space="preserve"><value>Qui héberge quoi</value></data>
+  <data name="Privacy_Providers_Text" xml:space="preserve"><value>Les comptes et la base de données sont hébergés par Supabase ; le serveur d'AlFariq par Render ; l'application statique par GitHub Pages. Aucun traceur publicitaire n'est utilisé.</value></data>
+  <data name="Privacy_Contact" xml:space="preserve"><value>Contact de l'éditeur : à renseigner avant l'ouverture au public.</value></data>
   <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
   <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>

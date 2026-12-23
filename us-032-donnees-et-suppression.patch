@@ -1,0 +1,1652 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 79adebe..0b75ae5 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,7 +6,7 @@
+     <Nullable>enable</Nullable>
+     <ImplicitUsings>enable</ImplicitUsings>
+     <AnalysisLevel>latest</AnalysisLevel>
+-    <Version>0.46.0</Version>
++    <Version>0.47.0</Version>
+     <Deterministic>true</Deterministic>
+   </PropertyGroup>
+ 
+diff --git a/docs/backend.md b/docs/backend.md
+index a7e13c5..595f98f 100644
+--- a/docs/backend.md
++++ b/docs/backend.md
+@@ -41,6 +41,7 @@ Ne jamais modifier une migration déjà appliquée dans un environnement.
+ - **Synchronisation (US-022)** : `POST /sync`, protégé par le jeton Supabase. Variables de l'API : `Supabase__Url` (obligatoire pour la synchronisation) et, pour un ancien projet à clé partagée, `Supabase__JwtSecret`. Voir `docs/sync.md`.
+ - **Invitations (US-026)** : `POST /invitations`, `GET /invitations`, `DELETE /invitations/{id}`, `POST /invitations/accept`, `GET /invitations/joined`, `POST /invitations/preview` et la page d'aperçu publique `GET /i/{jeton}`. Variables de l'API : `Invitations__PublicUrl` (adresse publique de l'API, celle que porte le lien partagé ; sinon l'adresse de la requête) et `Invitations__AppUrl` (adresse de la PWA, vers laquelle mène la page d'aperçu, par exemple `https://masoltani.github.io/alfariq`). Les jetons sont stockés hachés, ne sont jamais journalisés (ne pas ajouter de journal du chemin de `/i/…`) et les points d'entrée ont une limite de débit (30 par minute). La migration `Invitations` doit être appliquée avant le déploiement.
+ - **Partage de l'équipe (US-067)** : `PUT` et `DELETE /invitations/shared/team/{équipe}`, `GET /invitations/joined/{adhésion}/team` et `DELETE /invitations/joined/{adhésion}`. Table `shared_snapshots` (migration `SharedSnapshots`, à appliquer avant le déploiement) : une copie JSON de 64 Ko au plus par organisateur et par équipe, lue seulement par ceux qui sont entrés par un lien de cette équipe. **US-068** : même table pour un match (`PUT` et `DELETE /invitations/shared/match/{match}`, `GET /invitations/joined/{adhésion}/match`), sans migration de plus.
++- **Compte (US-032)** : `GET /account/export` (JSON, `no-store`) et `POST /account/delete` (`{ "confirm": true }`, connexion de moins de 10 minutes lue dans `amr`). La suppression écrit en une transaction (verrou par compte, transfert des équipes à leur premier organisateur) puis supprime l'utilisateur dans Supabase Auth : variable **`Supabase__ServiceRoleKey`** (clé `service_role`, secret : Render uniquement, jamais dans le dépôt ni l'appli). Sans elle, `POST /account/delete` répond 503 `unavailable` et ne touche à rien. Aucune migration.
+ - **Page publique d'un match (US-030)** : `GET /m/{jeton}` (sans compte, HTML avec balises Open Graph, `no-store`, 404 si le jeton est inconnu ou désactivé) ; `PUT`/`GET`/`DELETE /public/match/{match}` pour l'organisateur (`?renew=true` = nouveau lien). Table `public_matches` (migration `PublicMatches`, à appliquer avant le déploiement) : empreinte du jeton, contenu JSON, date ; écrite et lue par l'API seule (RLS sans politique).
+ - **Lecture sans effet (US-070, lot 4)** : `GET …/roster?peek=true` et `GET …/fixtures?peek=true` rendent l'état sans faire gérer l'effectif ou le calendrier par le serveur (vue vide et non gérée tant qu'aucun éditeur ne l'a ouvert). Aucune migration.
+ - **Calendrier partagé (US-070, lot 3)** : `GET`/`POST`/`PUT`/`DELETE` sous `/invitations/team/{équipe}/fixtures` et `/invitations/joined/{adhésion}/fixtures` ; `DELETE /invitations/team/{équipe}/fixtures` reprend le calendrier. Tables `team_fixtures` et `team_fixtures_state` (migration `TeamFixtures`, à appliquer avant le déploiement). Même contrôle de version que l'effectif.
+diff --git a/docs/user-stories.md b/docs/user-stories.md
+index 9f811e0..fbdbbf2 100644
+--- a/docs/user-stories.md
++++ b/docs/user-stories.md
+@@ -691,6 +691,8 @@ Critères d'acceptation :
+ 
+ **Note (US-030)** : décisions de l'utilisateur : la page montre **équipes, composition et score** (jamais d'e-mail, de note ni d'identifiant de compte) et se met à jour **par republication manuelle** (« Mettre à jour la page »). Hypothèse retenue faute de réponse : la page est **rendue par l'API** (`GET /m/{jeton}`, HTML léger avec balises Open Graph, sans script), parce que la PWA statique ne peut pas fournir d'aperçu aux messageries ; elle n'est pas une route Blazor. Table `public_matches` (migration `PublicMatches`, à appliquer avant le déploiement) : une ligne par match, **empreinte** du jeton (jamais le jeton), contenu publié, date. Points d'entrée de l'organisateur : `PUT /public/match/{match}` (publie ou met à jour ; `?renew=true` crée un nouveau lien), `GET` (état), `DELETE` (désactive : le lien rend 404). Le lien complet n'est rendu **qu'à sa création** et se garde sur l'appareil (`IInvitationLinkVault`, clé = identifiant du match) ; depuis un autre appareil, « Nouveau lien » le remplace et l'ancien cesse de marcher. Contenu (`PublicMatch`) : date avec décalage, lieu, sport, format, statut, deux équipes (nom, noms des joueurs, score) ; un match d'une seule équipe n'a pas d'adversaire ; le score ne s'affiche que pour un match terminé. En-têtes `no-store`, `noindex`, `no-referrer` ; tout texte d'utilisateur est échappé. L'appli : carte « Page publique du match » (`PublicMatchPanel`) sur la fiche d'un match non annulé qui a des joueurs. **Limites** : pas d'image d'aperçu (titre et description seulement) ; la page ne montre ni postes ni formation ni buteurs ; la page est figée à la dernière publication (pas de mise à jour automatique, pas d'indication si le match a changé depuis) ; la date est affichée avec le décalage de l'organisateur, sans conversion vers le visiteur ; pas de statistiques de visites.
+ 
++**Note (US-032)** : décisions de l'utilisateur : une équipe partagée dont le propriétaire supprime son compte **passe à son premier organisateur encore membre** (sinon son partage s'arrête) ; la suppression est **immédiate** après une **connexion récente** ; l'export réunit **les données du serveur et la sauvegarde de l'appareil**. **Export** : `GET /account/export` (JSON : liens créés, équipes et matchs rejoints, réponses, notifications, copies publiées, pages publiques, rôles tenus chez d'autres, lignes de journal dont le compte est l'auteur, données synchronisées) ; l'appli l'assemble avec la sauvegarde locale dans un seul fichier (`AccountDataService`) et le dit si le serveur n'a pas pu être lu. **Suppression** : `POST /account/delete` avec `{ "confirm": true }` ; refus `invalid` sans confirmation, `reauth_required` (403) si le jeton ne prouve pas une authentification de moins de 10 minutes (claim `amr` de Supabase), `unavailable` (503) si la clé d'administration n'est pas configurée — **avant** de toucher aux données. Une seule transaction PostgreSQL (verrou par compte) : pour chaque équipe partagée, l'organisateur reprend invitations, copie publiée, rôles, journal, effectif et calendrier (ses propres adhésions disparaissent, une place se libère, le président affiché de l'effectif devient « joueur », le journal note « X reprend l'équipe ») ; matchs partagés, pages publiques et équipes sans organisateur : supprimés ; le compte quitte les équipes et matchs des autres (places rendues), ses réponses, notifications et données synchronisées sont effacées ; ses traces chez les autres (journal, auteur des lignes d'effectif et de calendrier) perdent son nom (« Un ancien membre »). Puis le compte Supabase est supprimé par l'API d'administration (clé `Supabase__ServiceRoleKey`, secret Render, jamais côté appli) ; si cette dernière étape échoue, la même demande se rejoue (rien à supprimer, le compte part). L'appli : cartes « Mes données » et « Supprimer mon compte » sous la carte de connexion de la page Compte ; la nouvelle preuve d'identité se fait par mot de passe ou par code reçu par e-mail, avec une case « Je comprends que c'est définitif » ; page `/confidentialite` (politique de confidentialité, fr/en/ar), liée depuis « Plus » et la page Compte. **Limites** : les données de l'appareil ne sont pas effacées (la personne les exporte ou les efface elle-même) ; le nouvel organisateur n'a pas l'équipe dans son répertoire local : il gère l'effectif et le calendrier partagés mais ne republie pas la copie (celle-ci reste figée) ; les noms écrits à la main dans l'effectif ou la copie d'une équipe, et les noms de personnes concernées par une ligne de journal, ne sont pas rattachés à un compte et restent ; les places libérées par un joueur supprimé ne sont reprises par la liste d'attente qu'à la prochaine évaluation ; l'organisateur promu n'est pas notifié (le journal le dit) ; le **contact de l'éditeur** de la politique de confidentialité est à renseigner avant l'ouverture au public ; ce texte n'est pas un avis juridique.
++
+ ### US-071 — Finitions des invitations
+ En tant qu'organisateur, je veux des liens d'invitation plus complets afin de mieux les gérer.
+ Priorité : C — Taille : S — Dépend de : US-026
+diff --git a/render.yaml b/render.yaml
+index cd8648f..d5e04bd 100644
+--- a/render.yaml
++++ b/render.yaml
+@@ -18,6 +18,9 @@ services:
+       # US-022 : adresse du projet Supabase du même environnement (sans « /auth/v1 »), pour valider les jetons.
+       - key: Supabase__Url
+         sync: false
++      # US-032 : clé « service_role » de Supabase, pour supprimer un compte. SECRET : à saisir dans Render, jamais ici.
++      - key: Supabase__ServiceRoleKey
++        sync: false
+       - key: Cors__AllowedOrigins__0
+         value: https://masoltani.github.io
+       # US-026 : adresses publiques pour les liens d'invitation (l'API qui porte le lien, la PWA où il mène).
+@@ -43,6 +46,9 @@ services:
+       # US-022 : adresse du projet Supabase du même environnement (sans « /auth/v1 »), pour valider les jetons.
+       - key: Supabase__Url
+         sync: false
++      # US-032 : clé « service_role » de Supabase, pour supprimer un compte. SECRET : à saisir dans Render, jamais ici.
++      - key: Supabase__ServiceRoleKey
++        sync: false
+       - key: Cors__AllowedOrigins__0
+         value: https://masoltani.github.io
+       # US-026 : adresses publiques pour les liens d'invitation (l'API qui porte le lien, la PWA où il mène).
+diff --git a/src/AlFariq.Api/Account/AccountEndpoints.cs b/src/AlFariq.Api/Account/AccountEndpoints.cs
+new file mode 100644
+index 0000000..fcc6993
+--- /dev/null
++++ b/src/AlFariq.Api/Account/AccountEndpoints.cs
+@@ -0,0 +1,64 @@
++using AlFariq.Domain;
++
++namespace AlFariq.Api;
++
++/// <summary>Les points d'entrée du compte (US-032) : exporter ses données, supprimer son compte.</summary>
++public static class AccountEndpoints
++{
++    public static IEndpointRouteBuilder MapAccountEndpoints(this IEndpointRouteBuilder endpoints)
++    {
++        ArgumentNullException.ThrowIfNull(endpoints);
++
++        endpoints.MapGet("/account/export", ExportAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(InvitationEndpoints.RateLimitPolicy);
++        endpoints.MapPost("/account/delete", DeleteAsync)
++            .RequireAuthorization()
++            .RequireRateLimiting(InvitationEndpoints.RateLimitPolicy);
++        return endpoints;
++    }
++
++    private static async Task<IResult> ExportAsync(HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++        {
++            var export = await service.ExportAsync(userId, cancellationToken);
++            http.Response.Headers.CacheControl = "no-store";
++            http.Response.Headers.ContentDisposition = "attachment; filename=\"alfariq-donnees-serveur.json\"";
++            return Results.Json(export);
++        });
++
++    private static async Task<IResult> DeleteAsync(
++        DeleteAccountRequest request, HttpContext http, CancellationToken cancellationToken) =>
++        await RunAsync(http, async (service, userId) =>
++        {
++            var recent = RecentSignIn.IsRecent(http.User, http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow());
++            return Results.Ok(await service.DeleteAsync(userId, request, recent, cancellationToken));
++        });
++
++    private static async Task<IResult> RunAsync(HttpContext http, Func<AccountService, Guid, Task<IResult>> action)
++    {
++        if (!Guid.TryParse(http.User.FindFirst("sub")?.Value, out var userId))
++        {
++            return Problem(401, "unauthorized", "Jeton sans identifiant.");
++        }
++
++        if (http.RequestServices.GetService<AccountService>() is not { } service)
++        {
++            return Problem(503, "unavailable", "La base n'est pas configurée.");
++        }
++
++        try
++        {
++            return await action(service, userId);
++        }
++        catch (InvitationRequestException exception)
++        {
++            return Problem(exception.Status, exception.Code, exception.Message);
++        }
++    }
++
++    private static IResult Problem(int status, string code, string detail) => Results.Problem(
++        statusCode: status,
++        detail: detail,
++        extensions: new Dictionary<string, object?> { ["code"] = code });
++}
+diff --git a/src/AlFariq.Api/Account/AccountService.cs b/src/AlFariq.Api/Account/AccountService.cs
+new file mode 100644
+index 0000000..a93a0e6
+--- /dev/null
++++ b/src/AlFariq.Api/Account/AccountService.cs
+@@ -0,0 +1,155 @@
++using System.Net;
++using System.Security.Claims;
++using System.Text.Json;
++using AlFariq.Domain;
++using AlFariq.Infrastructure;
++
++namespace AlFariq.Api;
++
++/// <summary>La configuration de la suppression de compte : l'adresse de Supabase et la clé d'administration.</summary>
++/// <param name="SupabaseUrl">L'adresse du projet Supabase.</param>
++/// <param name="ServiceRoleKey">La clé « service_role » : un secret, jamais dans le dépôt, jamais envoyée à l'appli.</param>
++public sealed record AccountOptions(string? SupabaseUrl, string? ServiceRoleKey)
++{
++    public bool CanDeleteUsers => !string.IsNullOrWhiteSpace(SupabaseUrl) && !string.IsNullOrWhiteSpace(ServiceRoleKey);
++
++    public static AccountOptions From(IConfiguration configuration) => new(
++        configuration["Supabase:Url"]?.Trim().TrimEnd('/'),
++        configuration["Supabase:ServiceRoleKey"]?.Trim());
++}
++
++/// <summary>Supprime un compte dans Supabase Auth (API d'administration).</summary>
++public interface ISupabaseAdmin
++{
++    /// <exception cref="InvitationRequestException">Supabase n'a pas pu supprimer le compte.</exception>
++    Task DeleteUserAsync(Guid userId, CancellationToken cancellationToken);
++}
++
++public sealed class SupabaseAdmin : ISupabaseAdmin
++{
++    private readonly HttpClient _http;
++    private readonly AccountOptions _options;
++
++    public SupabaseAdmin(HttpClient http, AccountOptions options)
++    {
++        _http = http;
++        _options = options;
++    }
++
++    public async Task DeleteUserAsync(Guid userId, CancellationToken cancellationToken)
++    {
++        using var request = new HttpRequestMessage(HttpMethod.Delete, $"{_options.SupabaseUrl}/auth/v1/admin/users/{userId}");
++        request.Headers.Add("apikey", _options.ServiceRoleKey);
++        request.Headers.Authorization = new("Bearer", _options.ServiceRoleKey);
++        try
++        {
++            using var response = await _http.SendAsync(request, cancellationToken);
++
++            // Un compte déjà supprimé est un compte supprimé : le même appel peut être rejoué.
++            if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.NotFound)
++            {
++                throw new InvitationRequestException(502, "auth_unavailable", "Le service de comptes n'a pas supprimé le compte.");
++            }
++        }
++        catch (HttpRequestException)
++        {
++            throw new InvitationRequestException(502, "auth_unavailable", "Le service de comptes est injoignable.");
++        }
++    }
++}
++
++/// <summary>Quand la personne s'est-elle authentifiée pour la dernière fois ? Lu dans le jeton de Supabase (<c>amr</c>).</summary>
++public static class RecentSignIn
++{
++    public static readonly TimeSpan Window = TimeSpan.FromMinutes(10);
++
++    /// <summary>Le dernier moment où le jeton dit que la personne a prouvé qui elle est (mot de passe, code, lien) ; null sinon.</summary>
++    public static DateTimeOffset? LastSignInOf(ClaimsPrincipal user)
++    {
++        ArgumentNullException.ThrowIfNull(user);
++
++        long? latest = null;
++        foreach (var claim in user.FindAll("amr"))
++        {
++            try
++            {
++                using var document = JsonDocument.Parse(claim.Value);
++                var items = document.RootElement.ValueKind == JsonValueKind.Array
++                    ? document.RootElement.EnumerateArray().ToList()
++                    : [document.RootElement];
++                foreach (var item in items)
++                {
++                    if (item.ValueKind == JsonValueKind.Object
++                        && item.TryGetProperty("timestamp", out var stamp)
++                        && stamp.ValueKind == JsonValueKind.Number
++                        && stamp.TryGetInt64(out var seconds)
++                        && (latest is null || seconds > latest))
++                    {
++                        latest = seconds;
++                    }
++                }
++            }
++            catch (JsonException)
++            {
++                // Une valeur illisible ne prouve rien.
++            }
++        }
++
++        return latest is { } value ? DateTimeOffset.FromUnixTimeSeconds(value) : null;
++    }
++
++    public static bool IsRecent(ClaimsPrincipal user, DateTimeOffset now) =>
++        LastSignInOf(user) is { } at && now - at <= Window && at <= now.AddMinutes(1);
++}
++
++/// <summary>Export et suppression d'un compte (US-032).</summary>
++public sealed class AccountService
++{
++    private readonly IAccountStore _store;
++    private readonly ISupabaseAdmin _admin;
++    private readonly AccountOptions _options;
++    private readonly TimeProvider _clock;
++
++    public AccountService(IAccountStore store, ISupabaseAdmin admin, AccountOptions options, TimeProvider clock)
++    {
++        _store = store;
++        _admin = admin;
++        _options = options;
++        _clock = clock;
++    }
++
++    public Task<AccountExport> ExportAsync(Guid userId, CancellationToken cancellationToken) =>
++        _store.ExportAsync(userId, _clock.GetUtcNow(), cancellationToken);
++
++    /// <summary>
++    /// Supprime le compte. L'ordre compte : on vérifie tout avant de toucher aux données, puis on supprime les données,
++    /// puis le compte d'authentification. Si ce dernier échoue, la personne rejoue la demande (rien à supprimer, le
++    /// compte part).
++    /// </summary>
++    /// <exception cref="InvitationRequestException">
++    /// <c>invalid</c> sans confirmation ; <c>reauth_required</c> sans connexion récente ; <c>unavailable</c> si la
++    /// suppression n'est pas configurée ; <c>auth_unavailable</c> si Supabase refuse.
++    /// </exception>
++    public async Task<AccountDeleted> DeleteAsync(
++        Guid userId, DeleteAccountRequest? request, bool recentSignIn, CancellationToken cancellationToken)
++    {
++        if (request is not { Confirm: true })
++        {
++            throw new InvitationRequestException(400, "invalid", "La suppression doit être confirmée.");
++        }
++
++        if (!recentSignIn)
++        {
++            throw new InvitationRequestException(403, "reauth_required", "Reconnecte-toi pour supprimer ton compte.");
++        }
++
++        if (!_options.CanDeleteUsers)
++        {
++            throw new InvitationRequestException(503, "unavailable", "La suppression de compte n'est pas configurée.");
++        }
++
++        var result = await _store.DeleteAsync(userId, cancellationToken);
++        await _admin.DeleteUserAsync(userId, cancellationToken);
++        return result;
++    }
++}
+diff --git a/src/AlFariq.Api/Program.cs b/src/AlFariq.Api/Program.cs
+index dea4a0b..4754221 100644
+--- a/src/AlFariq.Api/Program.cs
++++ b/src/AlFariq.Api/Program.cs
+@@ -47,11 +47,16 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
+     builder.Services.AddScoped<SyncService>();
+     builder.Services.AddScoped<InvitationService>();
+     builder.Services.AddScoped<NotificationService>();
++    builder.Services.AddScoped<AccountService>();
+ }
+ 
+ // US-026 : où mène un lien d'invitation (adresses publiques, jamais de secret).
+ builder.Services.AddSingleton(InvitationOptions.From(builder.Configuration));
+ 
++// US-032 : suppression de compte (la clé d'administration de Supabase est un secret : variable d'environnement).
++builder.Services.AddSingleton(AccountOptions.From(builder.Configuration));
++builder.Services.AddHttpClient<ISupabaseAdmin, SupabaseAdmin>(client => client.Timeout = TimeSpan.FromSeconds(15));
++
+ // Render place l'API derrière son répartiteur : sans ces en-têtes, toutes les personnes auraient la même adresse IP et
+ // partageraient la même limite de débit.
+ builder.Services.Configure<ForwardedHeadersOptions>(options =>
+@@ -112,6 +117,7 @@ app.MapHealthEndpoints();
+ app.MapSyncEndpoints();
+ app.MapInvitationEndpoints();
+ app.MapNotificationEndpoints();
++app.MapAccountEndpoints();
+ 
+ await app.RunAsync();
+ return 0;
+diff --git a/src/AlFariq.Application/Auth/AccountDataService.cs b/src/AlFariq.Application/Auth/AccountDataService.cs
+new file mode 100644
+index 0000000..68dd2ee
+--- /dev/null
++++ b/src/AlFariq.Application/Auth/AccountDataService.cs
+@@ -0,0 +1,54 @@
++using System.Text.Json;
++using System.Text.Json.Nodes;
++using AlFariq.Application.Invitations;
++
++namespace AlFariq.Application.Auth;
++
++/// <summary>Le fichier d'export des données personnelles (US-032).</summary>
++/// <param name="ServerIncluded">Faux quand le serveur n'a pas pu être lu : le fichier ne contient que l'appareil.</param>
++public sealed record AccountExportFile(string FileName, string Content, bool ServerIncluded);
++
++/// <summary>
++/// Exporte « mes données » en un seul fichier lisible : ce que le serveur garde du compte et la sauvegarde de
++/// l'appareil (US-032). Rien n'est noté comme sauvegardé : ce n'est pas une sauvegarde de rappel.
++/// </summary>
++public sealed class AccountDataService
++{
++    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
++
++    private readonly IInvitationService _invitations;
++    private readonly BackupService _backups;
++    private readonly TimeProvider _clock;
++
++    public AccountDataService(IInvitationService invitations, BackupService backups, TimeProvider clock)
++    {
++        _invitations = invitations;
++        _backups = backups;
++        _clock = clock;
++    }
++
++    public async Task<AccountExportFile> BuildExportAsync(CancellationToken cancellationToken = default)
++    {
++        var local = await _backups.ExportAsync(cancellationToken);
++        JsonNode? server = null;
++        if (_invitations.IsAvailable && _invitations.IsSignedIn)
++        {
++            var result = await _invitations.ExportAccountAsync(cancellationToken);
++            if (result.Succeeded)
++            {
++                server = JsonNode.Parse(result.Value!);
++            }
++        }
++
++        var now = _clock.GetUtcNow();
++        var root = new JsonObject
++        {
++            ["exportedAt"] = now,
++            ["serverIncluded"] = server is not null,
++            ["server"] = server,
++            ["device"] = JsonNode.Parse(local.Content),
++        };
++        var day = now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
++        return new AccountExportFile($"alfariq-mes-donnees-{day}.json", root.ToJsonString(Indented), server is not null);
++    }
++}
+diff --git a/src/AlFariq.Application/DependencyInjection.cs b/src/AlFariq.Application/DependencyInjection.cs
+index 58d2ed5..145e8ed 100644
+--- a/src/AlFariq.Application/DependencyInjection.cs
++++ b/src/AlFariq.Application/DependencyInjection.cs
+@@ -22,6 +22,7 @@ public static class DependencyInjection
+         services.TryAddSingleton<MatchHistoryService>();
+         services.TryAddSingleton<StatisticsService>();
+         services.TryAddSingleton<BackupService>();
++        services.TryAddSingleton<Auth.AccountDataService>();
+         services.TryAddSingleton<Sharing.SharedChangeService>();
+         return services;
+     }
+diff --git a/src/AlFariq.Application/Invitations/IInvitationService.cs b/src/AlFariq.Application/Invitations/IInvitationService.cs
+index dbd0ed3..47463b8 100644
+--- a/src/AlFariq.Application/Invitations/IInvitationService.cs
++++ b/src/AlFariq.Application/Invitations/IInvitationService.cs
+@@ -45,6 +45,9 @@ public enum InvitationProblem
+     /// <summary>Quelqu'un d'autre a modifié cette ligne depuis ma lecture ; rien n'a été écrit (US-070).</summary>
+     Conflict,
+ 
++    /// <summary>Il faut se reconnecter avant cette action sensible : la dernière connexion est trop ancienne (US-032).</summary>
++    ReauthRequired,
++
+     Server,
+ }
+ 
+@@ -165,6 +168,12 @@ public interface IInvitationService
+     /// <summary>Arrête de partager le match : les invités ne le voient plus.</summary>
+     Task<InvitationResult<bool>> StopSharingMatchAsync(Guid matchId, CancellationToken cancellationToken = default);
+ 
++    /// <summary>Ce que le serveur garde du compte, en JSON lisible (US-032).</summary>
++    Task<InvitationResult<string>> ExportAccountAsync(CancellationToken cancellationToken = default);
++
++    /// <summary>Supprime le compte et ses données du serveur (US-032) ; exige une connexion récente.</summary>
++    Task<InvitationResult<AccountDeleted>> DeleteAccountAsync(CancellationToken cancellationToken = default);
++
+     /// <summary>Publie ou met à jour la page publique d'un match (US-030) ; <paramref name="renew"/> change le lien.</summary>
+     Task<InvitationResult<PublicMatchPublished>> PublishPublicMatchAsync(
+         Guid matchId, PublicMatch page, bool renew = false, CancellationToken cancellationToken = default);
+diff --git a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+index 9a78185..0724e69 100644
+--- a/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
++++ b/src/AlFariq.Client.Core/Invitations/InvitationClient.cs
+@@ -165,6 +165,18 @@ public sealed class InvitationClient : IInvitationService
+             : InvitationResult<bool>.Failure(result.Problem!.Value);
+     }
+ 
++    public async Task<InvitationResult<string>> ExportAccountAsync(CancellationToken cancellationToken = default)
++    {
++        var result = await SendAsync<JsonElement>(HttpMethod.Get, "account/export", null, signedIn: true, cancellationToken);
++        return result.Succeeded
++            ? InvitationResult<string>.Success(result.Value.GetRawText())
++            : InvitationResult<string>.Failure(result.Problem!.Value);
++    }
++
++    public Task<InvitationResult<AccountDeleted>> DeleteAccountAsync(CancellationToken cancellationToken = default) =>
++        SendAsync<AccountDeleted>(
++            HttpMethod.Post, "account/delete", new DeleteAccountRequest(true), signedIn: true, cancellationToken);
++
+     public Task<InvitationResult<PublicMatchPublished>> PublishPublicMatchAsync(
+         Guid matchId, PublicMatch page, bool renew = false, CancellationToken cancellationToken = default) =>
+         SendAsync<PublicMatchPublished>(
+@@ -352,6 +364,7 @@ public sealed class InvitationClient : IInvitationService
+             "closed" => InvitationProblem.Closed,
+             "forbidden" => InvitationProblem.Forbidden,
+             "conflict" => InvitationProblem.Conflict,
++            "reauth_required" => InvitationProblem.ReauthRequired,
+             _ => response.StatusCode switch
+             {
+                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => InvitationProblem.Unauthorized,
+diff --git a/src/AlFariq.Domain/Invitations/AccountContracts.cs b/src/AlFariq.Domain/Invitations/AccountContracts.cs
+new file mode 100644
+index 0000000..6bd118f
+--- /dev/null
++++ b/src/AlFariq.Domain/Invitations/AccountContracts.cs
+@@ -0,0 +1,11 @@
++namespace AlFariq.Domain;
++
++/// <summary>La confirmation explicite de la suppression d'un compte (US-032).</summary>
++/// <param name="Confirm">Vrai : la personne a compris que c'est définitif.</param>
++public sealed record DeleteAccountRequest(bool Confirm);
++
++/// <summary>Ce que la suppression a fait des équipes et matchs que le compte partageait.</summary>
++/// <param name="TeamsTransferred">Équipes reprises par un organisateur.</param>
++/// <param name="TeamsStopped">Équipes dont le partage s'est arrêté, faute d'organisateur pour les reprendre.</param>
++/// <param name="MatchesStopped">Matchs partagés dont le partage s'est arrêté.</param>
++public sealed record AccountDeleted(int TeamsTransferred, int TeamsStopped, int MatchesStopped);
+diff --git a/src/AlFariq.Domain/Invitations/JournalContracts.cs b/src/AlFariq.Domain/Invitations/JournalContracts.cs
+index 1e3ee89..22b3046 100644
+--- a/src/AlFariq.Domain/Invitations/JournalContracts.cs
++++ b/src/AlFariq.Domain/Invitations/JournalContracts.cs
+@@ -50,6 +50,9 @@ public enum JournalKind
+ 
+     /// <summary>Le propriétaire a repris le calendrier de son appareil.</summary>
+     FixturesReleased,
++
++    /// <summary>L'ancien propriétaire a supprimé son compte : un organisateur reprend l'équipe (US-032, <see cref="JournalEntry.SubjectName"/> : son nom).</summary>
++    OwnerChanged,
+ }
+ 
+ /// <summary>Une ligne du journal.</summary>
+diff --git a/src/AlFariq.Domain/Releases/changelog.json b/src/AlFariq.Domain/Releases/changelog.json
+index f69e008..f89e834 100644
+--- a/src/AlFariq.Domain/Releases/changelog.json
++++ b/src/AlFariq.Domain/Releases/changelog.json
+@@ -1,5 +1,19 @@
+ {
+   "entries": [
++    {
++      "version": "0.47.0",
++      "date": "2026-12-23",
++      "changes": [
++        {
++          "type": "added",
++          "text": {
++            "fr": "Tu peux maintenant exporter toutes tes données (ce que le serveur garde de ton compte et la sauvegarde de cet appareil) dans un seul fichier lisible, et supprimer ton compte depuis la page Compte, après avoir confirmé que c'est bien toi. Tes équipes partagées passent à leur premier organisateur, ou leur partage s'arrête. Une page Confidentialité explique ce que l'appli garde et tes droits.",
++            "en": "You can now export all your data (what the server keeps for your account and this device's backup) into one readable file, and delete your account from the Account page after confirming it is you. Your shared teams go to their first organizer, or their sharing stops. A Privacy page explains what the app keeps and your rights.",
++            "ar": "يمكنك الآن تصدير كل بياناتك (ما يحتفظ به الخادم لحسابك ونسخة هذا الجهاز الاحتياطية) في ملف واحد مقروء، وحذف حسابك من صفحة الحساب بعد التأكد أنك أنت. تنتقل فرقك المشتركة إلى أول منظّم فيها أو يتوقف اشتراكها. وتشرح صفحة الخصوصية ما يحتفظ به التطبيق وحقوقك."
++          }
++        }
++      ]
++    },
+     {
+       "version": "0.46.0",
+       "date": "2026-12-22",
+diff --git a/src/AlFariq.Infrastructure/Account/IAccountStore.cs b/src/AlFariq.Infrastructure/Account/IAccountStore.cs
+new file mode 100644
+index 0000000..56ccd8b
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Account/IAccountStore.cs
+@@ -0,0 +1,60 @@
++using System.Text.Json;
++using AlFariq.Domain;
++
++namespace AlFariq.Infrastructure;
++
++/// <summary>Un lien d'invitation créé par le compte.</summary>
++public sealed record ExportedInvitation(
++    Guid Id, string Target, Guid TargetId, string Title, DateTimeOffset? StartsAt, string? Location, int MaxUses,
++    int Uses, DateTimeOffset ExpiresAt, DateTimeOffset CreatedAt, DateTimeOffset? RevokedAt, string Role);
++
++/// <summary>Une équipe ou un match rejoint par le compte.</summary>
++public sealed record ExportedMembership(
++    Guid InvitationId, string Target, Guid TargetId, string Title, string DisplayName, DateTimeOffset JoinedAt);
++
++public sealed record ExportedAnswer(Guid TargetId, string Response, DateTimeOffset AnsweredAt);
++
++public sealed record ExportedNotification(
++    string Type, string Target, Guid TargetId, string Title, string? Actor, string? Response, DateTimeOffset CreatedAt,
++    DateTimeOffset? ReadAt);
++
++/// <summary>La copie qu'une équipe ou un match a publiée pour ses invités.</summary>
++public sealed record ExportedShare(string Target, Guid TargetId, JsonElement Content, DateTimeOffset PublishedAt);
++
++public sealed record ExportedPublicPage(Guid MatchId, JsonElement Content, DateTimeOffset PublishedAt);
++
++/// <summary>Un rôle tenu par le compte dans l'équipe d'un autre.</summary>
++public sealed record ExportedRole(Guid TeamId, string Role, DateTimeOffset UpdatedAt);
++
++/// <summary>Une ligne du journal dont le compte est l'auteur.</summary>
++public sealed record ExportedJournalLine(string Target, Guid TargetId, string Kind, string? Value, DateTimeOffset At);
++
++/// <summary>Une donnée synchronisée du compte (profil, joueurs, matchs...).</summary>
++public sealed record ExportedRecord(string Store, Guid Id, JsonElement Payload, DateTimeOffset UpdatedAt, bool Deleted);
++
++/// <summary>Tout ce que le serveur garde du compte (US-032).</summary>
++public sealed record AccountExport(
++    Guid AccountId,
++    DateTimeOffset ExportedAt,
++    IReadOnlyList<ExportedInvitation> Invitations,
++    IReadOnlyList<ExportedMembership> Memberships,
++    IReadOnlyList<ExportedAnswer> Answers,
++    IReadOnlyList<ExportedNotification> Notifications,
++    IReadOnlyList<ExportedShare> SharedCopies,
++    IReadOnlyList<ExportedPublicPage> PublicPages,
++    IReadOnlyList<ExportedRole> Roles,
++    IReadOnlyList<ExportedJournalLine> Journal,
++    IReadOnlyList<ExportedRecord> SyncedData);
++
++/// <summary>Lit et supprime ce que le serveur garde d'un compte (US-032).</summary>
++public interface IAccountStore
++{
++    Task<AccountExport> ExportAsync(Guid userId, DateTimeOffset now, CancellationToken cancellationToken);
++
++    /// <summary>
++    /// Supprime les données du compte, en une seule transaction : les équipes partagées passent à un organisateur
++    /// s'il y en a un, sinon leur partage s'arrête ; les matchs partagés s'arrêtent ; le compte quitte les équipes et
++    /// matchs des autres. Rejouable : sans rien à supprimer, rend zéro partout.
++    /// </summary>
++    Task<AccountDeleted> DeleteAsync(Guid userId, CancellationToken cancellationToken);
++}
+diff --git a/src/AlFariq.Infrastructure/Account/PostgresAccountStore.cs b/src/AlFariq.Infrastructure/Account/PostgresAccountStore.cs
+new file mode 100644
+index 0000000..4821115
+--- /dev/null
++++ b/src/AlFariq.Infrastructure/Account/PostgresAccountStore.cs
+@@ -0,0 +1,257 @@
++using System.Data;
++using System.Data.Common;
++using System.Text.Json;
++using AlFariq.Domain;
++using Microsoft.EntityFrameworkCore;
++
++namespace AlFariq.Infrastructure;
++
++/// <summary><see cref="IAccountStore"/> sur PostgreSQL, en SQL direct comme les autres magasins.</summary>
++public sealed class PostgresAccountStore : IAccountStore
++{
++    private readonly AlFariqDbContext _db;
++
++    public PostgresAccountStore(AlFariqDbContext db) => _db = db;
++
++    public Task<AccountExport> ExportAsync(Guid userId, DateTimeOffset now, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            var invitations = await ReadAsync(
++                connection,
++                "SELECT id, target, target_id, title, starts_at, location, max_uses, uses, expires_at, created_at, revoked_at, role " +
++                "FROM alfariq.invitations WHERE owner_id = @u ORDER BY created_at",
++                reader => new ExportedInvitation(
++                    reader.GetGuid(0), reader.GetString(1), reader.GetGuid(2), reader.GetString(3),
++                    reader.IsDBNull(4) ? null : reader.GetFieldValue<DateTimeOffset>(4),
++                    reader.IsDBNull(5) ? null : reader.GetString(5), reader.GetInt32(6), reader.GetInt32(7),
++                    reader.GetFieldValue<DateTimeOffset>(8), reader.GetFieldValue<DateTimeOffset>(9),
++                    reader.IsDBNull(10) ? null : reader.GetFieldValue<DateTimeOffset>(10), reader.GetString(11)),
++                userId,
++                cancellationToken);
++            var memberships = await ReadAsync(
++                connection,
++                "SELECT i.id, i.target, i.target_id, i.title, m.display_name, m.joined_at FROM alfariq.invitation_members m " +
++                "JOIN alfariq.invitations i ON i.id = m.invitation_id WHERE m.user_id = @u ORDER BY m.joined_at",
++                reader => new ExportedMembership(
++                    reader.GetGuid(0), reader.GetString(1), reader.GetGuid(2), reader.GetString(3), reader.GetString(4),
++                    reader.GetFieldValue<DateTimeOffset>(5)),
++                userId,
++                cancellationToken);
++            var answers = await ReadAsync(
++                connection,
++                "SELECT target_id, response, answered_at FROM alfariq.rsvp_responses WHERE user_id = @u ORDER BY answered_at",
++                reader => new ExportedAnswer(reader.GetGuid(0), reader.GetString(1), reader.GetFieldValue<DateTimeOffset>(2)),
++                userId,
++                cancellationToken);
++            var notifications = await ReadAsync(
++                connection,
++                "SELECT type, target, target_id, title, actor, response, created_at, read_at FROM alfariq.notifications " +
++                "WHERE user_id = @u ORDER BY created_at",
++                reader => new ExportedNotification(
++                    reader.GetString(0), reader.GetString(1), reader.GetGuid(2), reader.GetString(3),
++                    reader.IsDBNull(4) ? null : reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5),
++                    reader.GetFieldValue<DateTimeOffset>(6),
++                    reader.IsDBNull(7) ? null : reader.GetFieldValue<DateTimeOffset>(7)),
++                userId,
++                cancellationToken);
++            var shares = await ReadAsync(
++                connection,
++                "SELECT target, target_id, content, published_at FROM alfariq.shared_snapshots WHERE owner_id = @u ORDER BY published_at",
++                reader => new ExportedShare(
++                    reader.GetString(0), reader.GetGuid(1), Json(reader.GetString(2)), reader.GetFieldValue<DateTimeOffset>(3)),
++                userId,
++                cancellationToken);
++            var pages = await ReadAsync(
++                connection,
++                "SELECT match_id, content, published_at FROM alfariq.public_matches WHERE owner_id = @u ORDER BY published_at",
++                reader => new ExportedPublicPage(
++                    reader.GetGuid(0), Json(reader.GetString(1)), reader.GetFieldValue<DateTimeOffset>(2)),
++                userId,
++                cancellationToken);
++            var roles = await ReadAsync(
++                connection,
++                "SELECT team_id, role, updated_at FROM alfariq.team_roles WHERE user_id = @u ORDER BY updated_at",
++                reader => new ExportedRole(reader.GetGuid(0), reader.GetString(1), reader.GetFieldValue<DateTimeOffset>(2)),
++                userId,
++                cancellationToken);
++            var journal = await ReadAsync(
++                connection,
++                "SELECT target, target_id, kind, value, at FROM alfariq.team_journal WHERE actor_id = @u ORDER BY at",
++                reader => new ExportedJournalLine(
++                    reader.GetString(0), reader.GetGuid(1), reader.GetString(2),
++                    reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4)),
++                userId,
++                cancellationToken);
++            var records = await ReadAsync(
++                connection,
++                "SELECT store, id, payload::text, updated_at, deleted_at IS NOT NULL FROM alfariq.sync_records " +
++                "WHERE user_id = @u ORDER BY store, updated_at",
++                reader => new ExportedRecord(
++                    reader.GetString(0), reader.GetGuid(1), Json(reader.GetString(2)),
++                    reader.GetFieldValue<DateTimeOffset>(3), reader.GetBoolean(4)),
++                userId,
++                cancellationToken);
++            return new AccountExport(
++                userId, now, invitations, memberships, answers, notifications, shares, pages, roles, journal, records);
++        });
++
++    public Task<AccountDeleted> DeleteAsync(Guid userId, CancellationToken cancellationToken) =>
++        WithConnectionAsync(async connection =>
++        {
++            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
++            async Task<int> RunAsync(string sql, params (string Name, object? Value)[] parameters)
++            {
++                await using var command = PostgresSyncStore.Command(connection, transaction, sql, parameters);
++                return await command.ExecuteNonQueryAsync(cancellationToken);
++            }
++
++            async Task<List<Guid>> GuidsAsync(string sql, params (string Name, object? Value)[] parameters)
++            {
++                await using var command = PostgresSyncStore.Command(connection, transaction, sql, parameters);
++                var list = new List<Guid>();
++                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++                while (await reader.ReadAsync(cancellationToken))
++                {
++                    list.Add(reader.GetGuid(0));
++                }
++
++                return list;
++            }
++
++            // Une suppression à la fois par compte : un second appel attend le premier, puis ne trouve plus rien.
++            await RunAsync("SELECT pg_advisory_xact_lock(hashtextextended(@key, 0))", ("key", $"account:{userId}"));
++            var user = ("u", (object?)userId);
++
++            var teams = await GuidsAsync(
++                "SELECT target_id FROM alfariq.invitations WHERE owner_id = @u AND target = 'Team' " +
++                "UNION SELECT target_id FROM alfariq.shared_snapshots WHERE owner_id = @u AND target = 'Team' " +
++                "UNION SELECT team_id FROM alfariq.team_roles WHERE owner_id = @u " +
++                "UNION SELECT team_id FROM alfariq.team_roster_state WHERE owner_id = @u " +
++                "UNION SELECT team_id FROM alfariq.team_fixtures_state WHERE owner_id = @u",
++                user);
++            var matches = (await GuidsAsync(
++                "SELECT target_id FROM alfariq.invitations WHERE owner_id = @u AND target = 'Match' " +
++                "UNION SELECT target_id FROM alfariq.shared_snapshots WHERE owner_id = @u AND target = 'Match' " +
++                "UNION SELECT match_id FROM alfariq.public_matches WHERE owner_id = @u",
++                user)).Count;
++
++            var transferred = 0;
++            foreach (var team in teams)
++            {
++                // Le premier organisateur arrivé, encore membre, reprend l'équipe ; l'entraîneur et les joueurs, non.
++                var successors = await GuidsAsync(
++                    "SELECT r.user_id FROM alfariq.team_roles r " +
++                    "WHERE r.owner_id = @u AND r.team_id = @t AND r.role = 'Organizer' AND r.user_id <> @u " +
++                    "AND EXISTS (SELECT 1 FROM alfariq.invitation_members m JOIN alfariq.invitations i ON i.id = m.invitation_id " +
++                    "WHERE m.user_id = r.user_id AND i.owner_id = @u AND i.target = 'Team' AND i.target_id = @t) " +
++                    "ORDER BY r.updated_at, r.user_id LIMIT 1",
++                    user,
++                    ("t", team));
++                if (successors.Count == 0)
++                {
++                    continue;
++                }
++
++                var next = ("n", (object?)successors[0]);
++                var scope = new (string, object?)[] { user, next, ("t", team) };
++                string? name = null;
++                await using (var lookup = PostgresSyncStore.Command(
++                    connection,
++                    transaction,
++                    "SELECT m.display_name FROM alfariq.invitation_members m JOIN alfariq.invitations i ON i.id = m.invitation_id " +
++                    "WHERE m.user_id = @n AND i.owner_id = @u AND i.target = 'Team' AND i.target_id = @t LIMIT 1",
++                    scope))
++                {
++                    name = await lookup.ExecuteScalarAsync(cancellationToken) as string;
++                }
++
++                // Le nouveau propriétaire n'est plus « membre » de sa propre équipe : sa place se libère.
++                await RunAsync(
++                    "WITH gone AS (DELETE FROM alfariq.invitation_members WHERE user_id = @n AND invitation_id IN " +
++                    "(SELECT id FROM alfariq.invitations WHERE owner_id = @u AND target = 'Team' AND target_id = @t) " +
++                    "RETURNING invitation_id) UPDATE alfariq.invitations SET uses = GREATEST(0, uses - 1) " +
++                    "WHERE id IN (SELECT invitation_id FROM gone)",
++                    scope);
++                await RunAsync("UPDATE alfariq.invitations SET owner_id = @n WHERE owner_id = @u AND target = 'Team' AND target_id = @t", scope);
++                await RunAsync("UPDATE alfariq.shared_snapshots SET owner_id = @n WHERE owner_id = @u AND target = 'Team' AND target_id = @t", scope);
++                await RunAsync("DELETE FROM alfariq.team_roles WHERE owner_id = @u AND team_id = @t AND user_id = @n", scope);
++                await RunAsync("UPDATE alfariq.team_roles SET owner_id = @n WHERE owner_id = @u AND team_id = @t", scope);
++                await RunAsync("UPDATE alfariq.team_journal SET owner_id = @n WHERE owner_id = @u AND target = 'Team' AND target_id = @t", scope);
++                await RunAsync("UPDATE alfariq.team_roster SET owner_id = @n WHERE owner_id = @u AND team_id = @t", scope);
++                await RunAsync("UPDATE alfariq.team_roster_state SET owner_id = @n WHERE owner_id = @u AND team_id = @t", scope);
++                await RunAsync("UPDATE alfariq.team_fixtures SET owner_id = @n WHERE owner_id = @u AND team_id = @t", scope);
++                await RunAsync("UPDATE alfariq.team_fixtures_state SET owner_id = @n WHERE owner_id = @u AND team_id = @t", scope);
++                // L'ancien propriétaire n'est plus le président de l'effectif partagé.
++                await RunAsync("UPDATE alfariq.team_roster SET role = 'Player' WHERE owner_id = @n AND team_id = @t AND role = 'President'", scope);
++                await RunAsync(
++                    "INSERT INTO alfariq.team_journal (id, owner_id, target, target_id, kind, actor_id, actor_name, subject_name, value, at) " +
++                    "VALUES (@id, @n, 'Team', @t, 'OwnerChanged', @nil, NULL, @name, NULL, now())",
++                    ("id", Guid.CreateVersion7()), next, ("t", team), ("nil", Guid.Empty), ("name", name));
++                transferred++;
++            }
++
++            // Ce qui reste au nom du compte : matchs partagés, équipes sans organisateur pour les reprendre.
++            foreach (var table in new[]
++            {
++                "invitations", "shared_snapshots", "rsvp_responses", "team_roles", "team_journal", "team_roster",
++                "team_roster_state", "team_fixtures", "team_fixtures_state", "public_matches",
++            })
++            {
++                await RunAsync($"DELETE FROM alfariq.{table} WHERE owner_id = @u", user);
++            }
++
++            // Le compte quitte les équipes et matchs des autres, et rend ses places.
++            await RunAsync(
++                "WITH gone AS (DELETE FROM alfariq.invitation_members WHERE user_id = @u RETURNING invitation_id) " +
++                "UPDATE alfariq.invitations SET uses = GREATEST(0, uses - 1) WHERE id IN (SELECT invitation_id FROM gone)",
++                user);
++            await RunAsync("DELETE FROM alfariq.rsvp_responses WHERE user_id = @u", user);
++            await RunAsync("DELETE FROM alfariq.team_roles WHERE user_id = @u", user);
++            await RunAsync("DELETE FROM alfariq.notifications WHERE user_id = @u", user);
++
++            // Les traces laissées chez les autres perdent leur auteur.
++            await RunAsync(
++                "UPDATE alfariq.team_journal SET actor_id = @nil, actor_name = NULL WHERE actor_id = @u", user, ("nil", Guid.Empty));
++            await RunAsync(
++                "UPDATE alfariq.team_roster SET updated_by = @nil, updated_by_name = NULL WHERE updated_by = @u", user, ("nil", Guid.Empty));
++            await RunAsync(
++                "UPDATE alfariq.team_fixtures SET updated_by = @nil, updated_by_name = NULL WHERE updated_by = @u", user, ("nil", Guid.Empty));
++
++            foreach (var table in new[] { "sync_records", "sync_cursors", "sync_conflicts" })
++            {
++                await RunAsync($"DELETE FROM alfariq.{table} WHERE user_id = @u", user);
++            }
++
++            await transaction.CommitAsync(cancellationToken);
++            return new AccountDeleted(transferred, teams.Count - transferred, matches);
++        });
++
++    private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement.Clone();
++
++    private static async Task<IReadOnlyList<T>> ReadAsync<T>(
++        DbConnection connection, string sql, Func<DbDataReader, T> map, Guid userId, CancellationToken cancellationToken)
++    {
++        await using var command = PostgresSyncStore.Command(connection, null, sql, ("u", userId));
++        var list = new List<T>();
++        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
++        while (await reader.ReadAsync(cancellationToken))
++        {
++            list.Add(map(reader));
++        }
++
++        return list;
++    }
++
++    private async Task<T> WithConnectionAsync<T>(Func<DbConnection, Task<T>> action)
++    {
++        await _db.Database.OpenConnectionAsync();
++        try
++        {
++            return await action(_db.Database.GetDbConnection());
++        }
++        finally
++        {
++            await _db.Database.CloseConnectionAsync();
++        }
++    }
++}
+diff --git a/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs b/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs
+index 8f8406e..5a8aa38 100644
+--- a/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs
++++ b/src/AlFariq.Infrastructure/DatabaseServiceCollectionExtensions.cs
+@@ -43,6 +43,7 @@ public static class DatabaseServiceCollectionExtensions
+             services.AddScoped<ISyncStore, PostgresSyncStore>();
+             services.AddScoped<IInvitationStore, PostgresInvitationStore>();
+             services.AddScoped<INotificationStore, PostgresNotificationStore>();
++            services.AddScoped<IAccountStore, PostgresAccountStore>();
+         }
+ 
+         return services;
+diff --git a/src/AlFariq.UI/Components/AccountDataCard.razor b/src/AlFariq.UI/Components/AccountDataCard.razor
+new file mode 100644
+index 0000000..184f9f7
+--- /dev/null
++++ b/src/AlFariq.UI/Components/AccountDataCard.razor
+@@ -0,0 +1,225 @@
++@using AlFariq.Application
++@using AlFariq.Application.Auth
++@using AlFariq.Application.Invitations
++@implements IAsyncDisposable
++@inject IStringLocalizer<Strings> L
++@inject AccountDataService Data
++@inject IAccountService Account
++@inject IInvitationService Invitations
++@inject IShareService Share
++
++@* US-032 : exporter mes données, supprimer mon compte. La suppression demande une nouvelle preuve d'identité
++   (mot de passe ou code reçu par e-mail) et une case cochée : rien n'est supprimé sur un simple clic. *@
++<div class="card">
++    <h2>@L["AccountData_Title"]</h2>
++    <p>@L["AccountData_ExportHint"]</p>
++    <div role="status">
++        @if (_exportFailed)
++        {
++            <p class="field__error" role="alert">@L["AccountData_ExportFailed"]</p>
++        }
++        @if (_file is not null && _export is not null)
++        {
++            @if (!_export.ServerIncluded)
++            {
++                <p class="hint">@L["AccountData_DeviceOnly"]</p>
++            }
++            <div class="actions">
++                <a class="button button--small" href="@_file.Url" download="@_export.FileName">@L["AccountData_Download"]</a>
++            </div>
++        }
++    </div>
++    @if (_file is null)
++    {
++        <div class="actions">
++            <button type="button" class="button button--small" disabled="@_busy" @onclick="PrepareAsync">@L["AccountData_Export"]</button>
++        </div>
++    }
++    <p class="hint"><a href="confidentialite">@L["Privacy_Link"]</a></p>
++</div>
++
++<div class="card">
++    <h2>@L["AccountData_DeleteTitle"]</h2>
++    @if (_deleted is { } summary)
++    {
++        <p class="form-success" role="status">@L["AccountData_Deleted"]</p>
++        <p class="hint">@L["AccountData_DeletedSummary", summary.TeamsTransferred, summary.TeamsStopped, summary.MatchesStopped]</p>
++        <div class="actions">
++            <button type="button" class="button button--small" @onclick="FinishAsync">@L["AccountData_Finish"]</button>
++        </div>
++    }
++    else
++    {
++        <p>@L["AccountData_DeleteHint"]</p>
++        <ul>
++            <li>@L["AccountData_DeleteTeams"]</li>
++            <li>@L["AccountData_DeleteOthers"]</li>
++            <li>@L["AccountData_DeleteDevice"]</li>
++        </ul>
++        @if (!_open)
++        {
++            <div class="actions">
++                <button type="button" class="button button--small button--danger" @onclick="() => _open = true">@L["AccountData_DeleteStart"]</button>
++            </div>
++        }
++        else
++        {
++            <div role="status">
++                @if (_error is not null)
++                {
++                    <p class="field__error" role="alert">@L[_error]</p>
++                }
++                @if (_codeSent)
++                {
++                    <p class="hint">@L["AccountData_CodeSent"]</p>
++                }
++            </div>
++            @if (_useCode)
++            {
++                <label for="delete-code">@L["Account_Code"]</label>
++                <input id="delete-code" dir="ltr" inputmode="numeric" autocomplete="one-time-code" @bind="_code" @bind:event="oninput" />
++                @if (!_codeSent)
++                {
++                    <div class="actions">
++                        <button type="button" class="button button--small button--ghost" disabled="@_busy" @onclick="SendCodeAsync">@L["Account_SendCode"]</button>
++                    </div>
++                }
++            }
++            else
++            {
++                <label for="delete-password">@L["AccountData_Password"]</label>
++                <input id="delete-password" type="password" dir="ltr" autocomplete="current-password" @bind="_password" @bind:event="oninput" />
++            }
++            <p class="hint">
++                <button type="button" class="link-button" @onclick="ToggleMode">
++                    @L[_useCode ? "AccountData_UsePassword" : "AccountData_UseCode"]
++                </button>
++            </p>
++            <label class="checkbox">
++                <input type="checkbox" @bind="_understood" />
++                @L["AccountData_Understood"]
++            </label>
++            <div class="actions">
++                <button type="button" class="button button--small button--danger"
++                        disabled="@(_busy || !_understood || !HasProof)" @onclick="DeleteAsync">@L["AccountData_DeleteConfirm"]</button>
++                <button type="button" class="button button--small button--ghost" disabled="@_busy" @onclick="Cancel">@L["AccountData_Cancel"]</button>
++            </div>
++        }
++    }
++</div>
++
++@code {
++    private AccountExportFile? _export;
++    private ISharedFile? _file;
++    private AccountDeleted? _deleted;
++    private string? _error;
++    private string _password = "";
++    private string _code = "";
++    private bool _exportFailed;
++    private bool _open;
++    private bool _useCode;
++    private bool _codeSent;
++    private bool _understood;
++    private bool _busy;
++
++    private bool HasProof => _useCode ? _code.Trim().Length > 0 : _password.Length > 0;
++
++    public async ValueTask DisposeAsync()
++    {
++        if (_file is not null)
++        {
++            await _file.DisposeAsync();
++        }
++    }
++
++    private async Task PrepareAsync()
++    {
++        _busy = true;
++        _exportFailed = false;
++        try
++        {
++            _export = await Data.BuildExportAsync();
++            _file = await Share.CreateFileAsync(_export.FileName, _export.Content, "application/json");
++            _exportFailed = _file is null;
++        }
++        catch (Exception exception)
++        {
++            Console.Error.WriteLine(exception);
++            _exportFailed = true;
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    private void ToggleMode()
++    {
++        _useCode = !_useCode;
++        _error = null;
++    }
++
++    private void Cancel()
++    {
++        _open = false;
++        _understood = false;
++        _password = _code = "";
++        _codeSent = false;
++        _error = null;
++    }
++
++    private async Task SendCodeAsync()
++    {
++        _busy = true;
++        _error = null;
++        try
++        {
++            var result = await Account.RequestSignInCodeAsync(Account.Session!.Email);
++            _codeSent = result.Succeeded;
++            _error = result.Succeeded ? null : "AccountData_ReauthFailed";
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    private async Task DeleteAsync()
++    {
++        if (Account.Session is not { } session)
++        {
++            return;
++        }
++
++        _busy = true;
++        _error = null;
++        try
++        {
++            // Une nouvelle preuve d'identité : la connexion qui en sort est « récente » pour le serveur.
++            var proof = _useCode
++                ? await Account.SignInWithCodeAsync(session.Email, _code.Trim())
++                : await Account.SignInAsync(session.Email, _password);
++            if (!proof.Succeeded)
++            {
++                _error = "AccountData_ReauthFailed";
++                return;
++            }
++
++            var result = await Invitations.DeleteAccountAsync();
++            if (!result.Succeeded)
++            {
++                _error = InvitePanel.ProblemKey(result.Problem!.Value);
++                return;
++            }
++
++            _deleted = result.Value;
++            _password = _code = "";
++        }
++        finally
++        {
++            _busy = false;
++        }
++    }
++
++    private Task FinishAsync() => Account.SignOutAsync();
++}
+diff --git a/src/AlFariq.UI/Components/ChangeJournal.razor b/src/AlFariq.UI/Components/ChangeJournal.razor
+index 1f9f711..f549c8e 100644
+--- a/src/AlFariq.UI/Components/ChangeJournal.razor
++++ b/src/AlFariq.UI/Components/ChangeJournal.razor
+@@ -101,6 +101,7 @@
+         var me = Account.Session?.UserId;
+         var actor = me is not null && Guid.TryParse(me, out var mine) && mine == entry.ActorId
+             ? L["Journal_You"].Value
++            : entry.ActorId == Guid.Empty ? L["Journal_Former"].Value
+             : !string.IsNullOrWhiteSpace(entry.ActorName) ? entry.ActorName : L["Journal_Organizer"].Value;
+         var value = entry.Value is { Length: > 0 } text && DateTimeOffset.TryParse(text, null, System.Globalization.DateTimeStyles.RoundtripKind, out var start)
+             ? When(start)
+diff --git a/src/AlFariq.UI/Pages/Account.razor b/src/AlFariq.UI/Pages/Account.razor
+index 9d37c14..2edd6bc 100644
+--- a/src/AlFariq.UI/Pages/Account.razor
++++ b/src/AlFariq.UI/Pages/Account.razor
+@@ -33,6 +33,7 @@
+             <p class="hint">@L["Account_SignOutHint"]</p>
+         </div>
+         <SyncStatusCard />
++        <AccountDataCard />
+     }
+     else
+     {
+diff --git a/src/AlFariq.UI/Pages/More.razor b/src/AlFariq.UI/Pages/More.razor
+index 08b5eb5..1fb994f 100644
+--- a/src/AlFariq.UI/Pages/More.razor
++++ b/src/AlFariq.UI/Pages/More.razor
+@@ -21,6 +21,12 @@
+         <a class="button button--small button--ghost" href="equipes">@L["MyTeams_Open"]</a>
+     </div>
+ 
++    <div class="card">
++        <h2>@L["Privacy_Title"]</h2>
++        <p>@L["Privacy_MoreHint"]</p>
++        <a class="button button--small button--ghost" href="confidentialite">@L["Privacy_Open"]</a>
++    </div>
++
+     @if (Account.IsConfigured)
+     {
+         <div class="card">
+diff --git a/src/AlFariq.UI/Pages/PrivacyPage.razor b/src/AlFariq.UI/Pages/PrivacyPage.razor
+new file mode 100644
+index 0000000..5859377
+--- /dev/null
++++ b/src/AlFariq.UI/Pages/PrivacyPage.razor
+@@ -0,0 +1,24 @@
++@page "/confidentialite"
++@inject IStringLocalizer<Strings> L
++
++<PageTitle>@L["Privacy_Title"] · @L["App_Name"]</PageTitle>
++
++<section class="page">
++    <h1>@L["Privacy_Title"]</h1>
++    <p class="lead">@L["Privacy_Intro"]</p>
++
++    @foreach (var section in Sections)
++    {
++        <div class="card">
++            <h2>@L[$"Privacy_{section}_Title"]</h2>
++            <p>@L[$"Privacy_{section}_Text"]</p>
++        </div>
++    }
++
++    <p class="hint">@L["Privacy_Contact"]</p>
++    <p><a href="plus">@L["Privacy_Back"]</a></p>
++</section>
++
++@code {
++    private static readonly string[] Sections = ["Device", "Account", "Shared", "Rights", "Providers"];
++}
+diff --git a/src/AlFariq.UI/Resources/Strings.ar.resx b/src/AlFariq.UI/Resources/Strings.ar.resx
+index d5f6584..0db13bc 100644
+--- a/src/AlFariq.UI/Resources/Strings.ar.resx
++++ b/src/AlFariq.UI/Resources/Strings.ar.resx
+@@ -985,6 +985,49 @@
+   <data name="PublicMatch_Published" xml:space="preserve"><value>تم تحديث الصفحة.</value></data>
+   <data name="PublicMatch_Stopped" xml:space="preserve"><value>تم تعطيل الصفحة: لم يعد الرابط يعمل.</value></data>
+   <data name="PublicMatch_Copied" xml:space="preserve"><value>تم نسخ الرابط.</value></data>
++  <data name="AccountData_Title" xml:space="preserve"><value>بياناتي</value></data>
++  <data name="AccountData_ExportHint" xml:space="preserve"><value>ملف واحد مقروء: ما يحتفظ به الخادم لحسابك (الروابط والفرق والمباريات المشتركة والردود والإشعارات والبيانات المتزامنة) ونسخة هذا الجهاز الاحتياطية.</value></data>
++  <data name="AccountData_Export" xml:space="preserve"><value>تجهيز تصدير بياناتي</value></data>
++  <data name="AccountData_Download" xml:space="preserve"><value>تنزيل بياناتي</value></data>
++  <data name="AccountData_ExportFailed" xml:space="preserve"><value>تعذّر تجهيز التصدير.</value></data>
++  <data name="AccountData_DeviceOnly" xml:space="preserve"><value>تعذّرت قراءة الخادم: يحتوي هذا الملف على بيانات هذا الجهاز فقط. أعد المحاولة مع الشبكة.</value></data>
++  <data name="AccountData_DeleteTitle" xml:space="preserve"><value>حذف حسابي</value></data>
++  <data name="AccountData_DeleteHint" xml:space="preserve"><value>الحذف نهائي وفوري على الخادم:</value></data>
++  <data name="AccountData_DeleteTeams" xml:space="preserve"><value>تنتقل فرقك المشتركة إلى أول منظّم فيها؛ وبدونه يتوقف الاشتراك. وتتوقف مبارياتك المشتركة وصفحاتها العامة.</value></data>
++  <data name="AccountData_DeleteOthers" xml:space="preserve"><value>تغادر فرق الآخرين ومبارياتهم، وتُمحى ردودك وإشعاراتك وبياناتك المتزامنة.</value></data>
++  <data name="AccountData_DeleteDevice" xml:space="preserve"><value>تبقى بيانات هذا الجهاز هنا: صدّرها أولاً إن أردت الاحتفاظ بها في مكان آخر.</value></data>
++  <data name="AccountData_DeleteStart" xml:space="preserve"><value>حذف حسابي…</value></data>
++  <data name="AccountData_Password" xml:space="preserve"><value>كلمة مرورك، للتأكد أنك أنت</value></data>
++  <data name="AccountData_UseCode" xml:space="preserve"><value>ليس لدي كلمة مرور: استلام رمز بالبريد</value></data>
++  <data name="AccountData_UsePassword" xml:space="preserve"><value>استخدام كلمة مروري</value></data>
++  <data name="AccountData_CodeSent" xml:space="preserve"><value>أُرسل رمز إلى بريدك الإلكتروني.</value></data>
++  <data name="AccountData_Understood" xml:space="preserve"><value>أفهم أن هذا نهائي.</value></data>
++  <data name="AccountData_DeleteConfirm" xml:space="preserve"><value>حذف نهائي</value></data>
++  <data name="AccountData_Cancel" xml:space="preserve"><value>إلغاء</value></data>
++  <data name="AccountData_ReauthFailed" xml:space="preserve"><value>كلمة المرور أو الرمز غير صحيح: لم يُحذف شيء.</value></data>
++  <data name="AccountData_Deleted" xml:space="preserve"><value>تم حذف حسابك.</value></data>
++  <data name="AccountData_DeletedSummary" xml:space="preserve"><value>فرق تولّاها منظّم: {0}. فرق توقف اشتراكها: {1}. مباريات توقف اشتراكها: {2}.</value></data>
++  <data name="AccountData_Finish" xml:space="preserve"><value>إنهاء</value></data>
++  <data name="Invite_Problem_ReauthRequired" xml:space="preserve"><value>سجّل الدخول من جديد للمتابعة: آخر تسجيل دخول قديم جداً.</value></data>
++  <data name="Journal_Former" xml:space="preserve"><value>عضو سابق</value></data>
++  <data name="Journal_Kind_OwnerChanged" xml:space="preserve"><value>{1} يتولى الفريق: حذف مالكه حسابه</value></data>
++  <data name="Privacy_Title" xml:space="preserve"><value>الخصوصية</value></data>
++  <data name="Privacy_MoreHint" xml:space="preserve"><value>ما يحتفظ به التطبيق وأين وحقوقك.</value></data>
++  <data name="Privacy_Open" xml:space="preserve"><value>قراءة السياسة</value></data>
++  <data name="Privacy_Link" xml:space="preserve"><value>سياسة الخصوصية</value></data>
++  <data name="Privacy_Back" xml:space="preserve"><value>رجوع</value></data>
++  <data name="Privacy_Intro" xml:space="preserve"><value>يحتفظ AlFariq بالحد الأدنى. بدون حساب يبقى كل شيء على جهازك.</value></data>
++  <data name="Privacy_Device_Title" xml:space="preserve"><value>على جهازك</value></data>
++  <data name="Privacy_Device_Text" xml:space="preserve"><value>يُحفظ ملفك الشخصي ولاعبوك وفرقك ومبارياتك في متصفح جهازك. لا يستطيع أحد غيرك الوصول إليها. يمكنك تصديرها أو محوها في أي وقت من «النسخ الاحتياطي».</value></data>
++  <data name="Privacy_Account_Title" xml:space="preserve"><value>مع حساب</value></data>
++  <data name="Privacy_Account_Text" xml:space="preserve"><value>يُستخدم بريدك الإلكتروني لتسجيل دخولك. ويحتفظ الخادم أيضاً ببياناتك المتزامنة (الملف الشخصي واللاعبون والفرق والمباريات) وردودك على الدعوات وإشعاراتك. لا يقرأ AlFariq كلمات المرور ولا يحتفظ بها: تتولاها خدمة الحسابات.</value></data>
++  <data name="Privacy_Shared_Title" xml:space="preserve"><value>ما يراه الآخرون</value></data>
++  <data name="Privacy_Shared_Text" xml:space="preserve"><value>عندما تشارك فريقاً أو مباراة يرى أصحاب الرابط ما نشرته: أسماء اللاعبين والتاريخ والمكان والتشكيلة والنتيجة. لا بريدك ولا تقييماتك أبداً. يمكن لأي شخص لديه رابط صفحة المباراة العامة قراءتها، ويمكنك تعطيلها في أي وقت. الأسماء التي تعطيها عند الانضمام إلى فريق أو مباراة يراها منظّموها.</value></data>
++  <data name="Privacy_Rights_Title" xml:space="preserve"><value>حقوقك</value></data>
++  <data name="Privacy_Rights_Text" xml:space="preserve"><value>في «الحساب» > «بياناتي» تصدّر ملفاً مقروءاً بكل ما يحتفظ به الخادم عنك، وتحذف حسابك. الحذف فوري: تُمحى بيانات الخادم، وتنتقل فرقك المشتركة إلى أول منظّم (وإلا يتوقف الاشتراك)، وتفقد الآثار التي تركتها عند الآخرين اسمك. أسماء اللاعبين التي كتبها الآخرون بأيديهم في فرقهم تبقى لهم.</value></data>
++  <data name="Privacy_Providers_Title" xml:space="preserve"><value>من يستضيف ماذا</value></data>
++  <data name="Privacy_Providers_Text" xml:space="preserve"><value>الحسابات وقاعدة البيانات مستضافة لدى Supabase؛ وخادم AlFariq لدى Render؛ والتطبيق الثابت لدى GitHub Pages. لا تُستخدم أي أدوات تتبّع إعلانية.</value></data>
++  <data name="Privacy_Contact" xml:space="preserve"><value>جهة الاتصال بالناشر: تُستكمل قبل الإطلاق للعموم.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>لا رد</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>أكّد أو انسحب قبل {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>ردّك نهائي: للرد من جديد تحتاج إلى دعوة جديدة من المنظّم.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.en.resx b/src/AlFariq.UI/Resources/Strings.en.resx
+index cc5d62f..b58c1cc 100644
+--- a/src/AlFariq.UI/Resources/Strings.en.resx
++++ b/src/AlFariq.UI/Resources/Strings.en.resx
+@@ -985,6 +985,49 @@
+   <data name="PublicMatch_Published" xml:space="preserve"><value>Page updated.</value></data>
+   <data name="PublicMatch_Stopped" xml:space="preserve"><value>Page turned off: the link no longer works.</value></data>
+   <data name="PublicMatch_Copied" xml:space="preserve"><value>Link copied.</value></data>
++  <data name="AccountData_Title" xml:space="preserve"><value>My data</value></data>
++  <data name="AccountData_ExportHint" xml:space="preserve"><value>One readable file: what the server keeps for your account (links, shared teams and matches, answers, notifications, synced data) and this device's backup.</value></data>
++  <data name="AccountData_Export" xml:space="preserve"><value>Prepare my export</value></data>
++  <data name="AccountData_Download" xml:space="preserve"><value>Download my data</value></data>
++  <data name="AccountData_ExportFailed" xml:space="preserve"><value>The export could not be prepared.</value></data>
++  <data name="AccountData_DeviceOnly" xml:space="preserve"><value>The server could not be read: this file only holds this device's data. Try again with a network.</value></data>
++  <data name="AccountData_DeleteTitle" xml:space="preserve"><value>Delete my account</value></data>
++  <data name="AccountData_DeleteHint" xml:space="preserve"><value>Deletion is final and immediate on the server:</value></data>
++  <data name="AccountData_DeleteTeams" xml:space="preserve"><value>Your shared teams go to their first organizer; without one, sharing stops. Your shared matches and their public pages stop.</value></data>
++  <data name="AccountData_DeleteOthers" xml:space="preserve"><value>You leave other people's teams and matches, and your answers, notifications and synced data are erased.</value></data>
++  <data name="AccountData_DeleteDevice" xml:space="preserve"><value>This device's data stays here: export it first if you want to keep it elsewhere.</value></data>
++  <data name="AccountData_DeleteStart" xml:space="preserve"><value>Delete my account…</value></data>
++  <data name="AccountData_Password" xml:space="preserve"><value>Your password, to confirm it's you</value></data>
++  <data name="AccountData_UseCode" xml:space="preserve"><value>I have no password: get a code by e-mail</value></data>
++  <data name="AccountData_UsePassword" xml:space="preserve"><value>Use my password</value></data>
++  <data name="AccountData_CodeSent" xml:space="preserve"><value>A code was just sent to your e-mail address.</value></data>
++  <data name="AccountData_Understood" xml:space="preserve"><value>I understand this is final.</value></data>
++  <data name="AccountData_DeleteConfirm" xml:space="preserve"><value>Delete permanently</value></data>
++  <data name="AccountData_Cancel" xml:space="preserve"><value>Cancel</value></data>
++  <data name="AccountData_ReauthFailed" xml:space="preserve"><value>Wrong password or code: nothing was deleted.</value></data>
++  <data name="AccountData_Deleted" xml:space="preserve"><value>Your account is deleted.</value></data>
++  <data name="AccountData_DeletedSummary" xml:space="preserve"><value>Teams taken over by an organizer: {0}. Teams whose sharing stopped: {1}. Matches whose sharing stopped: {2}.</value></data>
++  <data name="AccountData_Finish" xml:space="preserve"><value>Done</value></data>
++  <data name="Invite_Problem_ReauthRequired" xml:space="preserve"><value>Sign in again to continue: your last sign-in is too old.</value></data>
++  <data name="Journal_Former" xml:space="preserve"><value>A former member</value></data>
++  <data name="Journal_Kind_OwnerChanged" xml:space="preserve"><value>{1} takes over the team: its owner deleted their account</value></data>
++  <data name="Privacy_Title" xml:space="preserve"><value>Privacy</value></data>
++  <data name="Privacy_MoreHint" xml:space="preserve"><value>What the app keeps, where, and your rights.</value></data>
++  <data name="Privacy_Open" xml:space="preserve"><value>Read the policy</value></data>
++  <data name="Privacy_Link" xml:space="preserve"><value>Privacy policy</value></data>
++  <data name="Privacy_Back" xml:space="preserve"><value>Back</value></data>
++  <data name="Privacy_Intro" xml:space="preserve"><value>AlFariq keeps the minimum. Without an account, everything stays on your device.</value></data>
++  <data name="Privacy_Device_Title" xml:space="preserve"><value>On your device</value></data>
++  <data name="Privacy_Device_Text" xml:space="preserve"><value>Your profile, players, teams and matches are kept in your device's browser. Nobody else can reach them. You can export or erase them at any time from “Backup”.</value></data>
++  <data name="Privacy_Account_Title" xml:space="preserve"><value>With an account</value></data>
++  <data name="Privacy_Account_Text" xml:space="preserve"><value>Your e-mail address is used to sign you in. The server also keeps your synced data (profile, players, teams, matches), your answers to invitations and your notifications. Passwords are never read or kept by AlFariq: the account service handles them.</value></data>
++  <data name="Privacy_Shared_Title" xml:space="preserve"><value>What others see</value></data>
++  <data name="Privacy_Shared_Text" xml:space="preserve"><value>When you share a team or a match, people with the link see what you published: player names, date, place, lineup and score. Never your e-mail or your ratings. A public match page can be read by anyone with its link; you can turn it off at any time. The names you give when joining a team or a match are visible to its organizers.</value></data>
++  <data name="Privacy_Rights_Title" xml:space="preserve"><value>Your rights</value></data>
++  <data name="Privacy_Rights_Text" xml:space="preserve"><value>In “Account” > “My data”, you export a readable file of everything the server keeps about you, and you delete your account. Deletion is immediate: your server data is erased, your shared teams go to their first organizer (otherwise sharing stops), and the traces you left with others lose your name. Player names that others typed by hand in their own teams stay theirs.</value></data>
++  <data name="Privacy_Providers_Title" xml:space="preserve"><value>Who hosts what</value></data>
++  <data name="Privacy_Providers_Text" xml:space="preserve"><value>Accounts and the database are hosted by Supabase; the AlFariq server by Render; the static app by GitHub Pages. No advertising tracker is used.</value></data>
++  <data name="Privacy_Contact" xml:space="preserve"><value>Publisher contact: to be filled in before public launch.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>No answer</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirm or withdraw before {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Your answer is final: to answer again you need a new invitation from the organizer.</value></data>
+diff --git a/src/AlFariq.UI/Resources/Strings.resx b/src/AlFariq.UI/Resources/Strings.resx
+index d588d42..9602d11 100644
+--- a/src/AlFariq.UI/Resources/Strings.resx
++++ b/src/AlFariq.UI/Resources/Strings.resx
+@@ -1005,6 +1005,49 @@
+   <data name="PublicMatch_Published" xml:space="preserve"><value>Page mise à jour.</value></data>
+   <data name="PublicMatch_Stopped" xml:space="preserve"><value>Page désactivée : le lien ne marche plus.</value></data>
+   <data name="PublicMatch_Copied" xml:space="preserve"><value>Lien copié.</value></data>
++  <data name="AccountData_Title" xml:space="preserve"><value>Mes données</value></data>
++  <data name="AccountData_ExportHint" xml:space="preserve"><value>Un seul fichier lisible : ce que le serveur garde de ton compte (liens, équipes et matchs partagés, réponses, notifications, données synchronisées) et la sauvegarde de cet appareil.</value></data>
++  <data name="AccountData_Export" xml:space="preserve"><value>Préparer mon export</value></data>
++  <data name="AccountData_Download" xml:space="preserve"><value>Télécharger mes données</value></data>
++  <data name="AccountData_ExportFailed" xml:space="preserve"><value>L'export n'a pas pu être préparé.</value></data>
++  <data name="AccountData_DeviceOnly" xml:space="preserve"><value>Le serveur n'a pas pu être lu : ce fichier ne contient que les données de cet appareil. Réessaie avec le réseau.</value></data>
++  <data name="AccountData_DeleteTitle" xml:space="preserve"><value>Supprimer mon compte</value></data>
++  <data name="AccountData_DeleteHint" xml:space="preserve"><value>La suppression est définitive et immédiate côté serveur :</value></data>
++  <data name="AccountData_DeleteTeams" xml:space="preserve"><value>Tes équipes partagées passent à leur premier organisateur ; sans organisateur, leur partage s'arrête. Tes matchs partagés et leurs pages publiques s'arrêtent.</value></data>
++  <data name="AccountData_DeleteOthers" xml:space="preserve"><value>Tu quittes les équipes et matchs des autres, et tes réponses, notifications et données synchronisées sont effacées.</value></data>
++  <data name="AccountData_DeleteDevice" xml:space="preserve"><value>Les données de cet appareil restent ici : exporte-les d'abord si tu veux les garder ailleurs.</value></data>
++  <data name="AccountData_DeleteStart" xml:space="preserve"><value>Supprimer mon compte…</value></data>
++  <data name="AccountData_Password" xml:space="preserve"><value>Ton mot de passe, pour confirmer que c'est bien toi</value></data>
++  <data name="AccountData_UseCode" xml:space="preserve"><value>Je n'ai pas de mot de passe : recevoir un code par e-mail</value></data>
++  <data name="AccountData_UsePassword" xml:space="preserve"><value>Utiliser mon mot de passe</value></data>
++  <data name="AccountData_CodeSent" xml:space="preserve"><value>Un code vient d'être envoyé à ton adresse e-mail.</value></data>
++  <data name="AccountData_Understood" xml:space="preserve"><value>Je comprends que c'est définitif.</value></data>
++  <data name="AccountData_DeleteConfirm" xml:space="preserve"><value>Supprimer définitivement</value></data>
++  <data name="AccountData_Cancel" xml:space="preserve"><value>Annuler</value></data>
++  <data name="AccountData_ReauthFailed" xml:space="preserve"><value>Mot de passe ou code incorrect : rien n'a été supprimé.</value></data>
++  <data name="AccountData_Deleted" xml:space="preserve"><value>Ton compte est supprimé.</value></data>
++  <data name="AccountData_DeletedSummary" xml:space="preserve"><value>Équipes reprises par un organisateur : {0}. Équipes dont le partage s'est arrêté : {1}. Matchs dont le partage s'est arrêté : {2}.</value></data>
++  <data name="AccountData_Finish" xml:space="preserve"><value>Terminer</value></data>
++  <data name="Invite_Problem_ReauthRequired" xml:space="preserve"><value>Reconnecte-toi pour continuer : ta dernière connexion est trop ancienne.</value></data>
++  <data name="Journal_Former" xml:space="preserve"><value>Un ancien membre</value></data>
++  <data name="Journal_Kind_OwnerChanged" xml:space="preserve"><value>{1} reprend l'équipe : son propriétaire a supprimé son compte</value></data>
++  <data name="Privacy_Title" xml:space="preserve"><value>Confidentialité</value></data>
++  <data name="Privacy_MoreHint" xml:space="preserve"><value>Ce que l'appli garde, où, et tes droits.</value></data>
++  <data name="Privacy_Open" xml:space="preserve"><value>Lire la politique</value></data>
++  <data name="Privacy_Link" xml:space="preserve"><value>Politique de confidentialité</value></data>
++  <data name="Privacy_Back" xml:space="preserve"><value>Retour</value></data>
++  <data name="Privacy_Intro" xml:space="preserve"><value>AlFariq garde le minimum. Sans compte, tout reste sur ton appareil.</value></data>
++  <data name="Privacy_Device_Title" xml:space="preserve"><value>Sur ton appareil</value></data>
++  <data name="Privacy_Device_Text" xml:space="preserve"><value>Ton profil, tes joueurs, tes équipes et tes matchs sont gardés dans le navigateur de ton appareil. Personne d'autre n'y a accès. Tu peux les exporter ou les effacer à tout moment depuis « Sauvegarde ».</value></data>
++  <data name="Privacy_Account_Title" xml:space="preserve"><value>Avec un compte</value></data>
++  <data name="Privacy_Account_Text" xml:space="preserve"><value>Ton adresse e-mail sert à te connecter. Le serveur garde aussi tes données synchronisées (profil, joueurs, équipes, matchs), tes réponses aux invitations et tes notifications. Les mots de passe ne sont jamais lus ni gardés par AlFariq : ils sont gérés par le service de comptes.</value></data>
++  <data name="Privacy_Shared_Title" xml:space="preserve"><value>Ce que les autres voient</value></data>
++  <data name="Privacy_Shared_Text" xml:space="preserve"><value>Quand tu partages une équipe ou un match, ceux qui ont le lien voient ce que tu as publié : noms des joueurs, date, lieu, composition et score. Jamais ton e-mail ni tes notes. Une page publique de match est lisible par toute personne qui a son lien ; tu peux la désactiver à tout moment. Les noms que tu donnes en rejoignant une équipe ou un match sont visibles de ses organisateurs.</value></data>
++  <data name="Privacy_Rights_Title" xml:space="preserve"><value>Tes droits</value></data>
++  <data name="Privacy_Rights_Text" xml:space="preserve"><value>Dans « Compte » > « Mes données », tu exportes un fichier lisible de tout ce que le serveur garde de toi, et tu supprimes ton compte. La suppression est immédiate : tes données serveur sont effacées, tes équipes partagées passent à leur premier organisateur (sinon leur partage s'arrête), et les traces que tu as laissées chez les autres perdent ton nom. Les noms de joueurs que d'autres ont écrits à la main dans leurs propres équipes restent à eux.</value></data>
++  <data name="Privacy_Providers_Title" xml:space="preserve"><value>Qui héberge quoi</value></data>
++  <data name="Privacy_Providers_Text" xml:space="preserve"><value>Les comptes et la base de données sont hébergés par Supabase ; le serveur d'AlFariq par Render ; l'application statique par GitHub Pages. Aucun traceur publicitaire n'est utilisé.</value></data>
++  <data name="Privacy_Contact" xml:space="preserve"><value>Contact de l'éditeur : à renseigner avant l'ouverture au public.</value></data>
+   <data name="Rsvp_Status_None" xml:space="preserve"><value>Pas de réponse</value></data>
+   <data name="Rsvp_MaybeDeadline" xml:space="preserve"><value>Confirme ou retire-toi avant le {0}.</value></data>
+   <data name="Rsvp_Locked" xml:space="preserve"><value>Ta réponse est définitive : pour répondre de nouveau, il faut une nouvelle invitation de l'organisateur.</value></data>
+diff --git a/tests/AlFariq.Api.Tests/AccountEndpointTests.cs b/tests/AlFariq.Api.Tests/AccountEndpointTests.cs
+new file mode 100644
+index 0000000..f3b3383
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/AccountEndpointTests.cs
+@@ -0,0 +1,25 @@
++using System.Net;
++using System.Net.Http.Json;
++using AlFariq.Domain;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>US-032 : les points d'entrée du compte ne répondent qu'à une personne connectée.</summary>
++public sealed class AccountEndpointTests : IClassFixture<SyncApiFactory>
++{
++    private readonly HttpClient _client;
++
++    public AccountEndpointTests(SyncApiFactory factory) => _client = factory.CreateClient();
++
++    [Fact]
++    public async Task Exporting_and_deleting_need_a_sign_in()
++    {
++        // Act
++        using var export = await _client.GetAsync("/account/export");
++        using var delete = await _client.PostAsJsonAsync("/account/delete", new DeleteAccountRequest(true));
++
++        // Assert
++        export.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
++        delete.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
++    }
++}
+diff --git a/tests/AlFariq.Api.Tests/AccountServiceTests.cs b/tests/AlFariq.Api.Tests/AccountServiceTests.cs
+new file mode 100644
+index 0000000..afc98c3
+--- /dev/null
++++ b/tests/AlFariq.Api.Tests/AccountServiceTests.cs
+@@ -0,0 +1,198 @@
++using System.Security.Claims;
++using AlFariq.Domain;
++using AlFariq.Infrastructure;
++
++namespace AlFariq.Api.Tests;
++
++/// <summary>US-032 : exporter ses données et supprimer son compte, dans le bon ordre et sous conditions.</summary>
++public sealed class AccountServiceTests
++{
++    private static readonly DateTimeOffset Now = new(2026, 12, 23, 10, 0, 0, TimeSpan.Zero);
++
++    private readonly FakeStore _store = new();
++    private readonly FakeAdmin _admin = new();
++    private readonly Guid _user = Guid.NewGuid();
++
++    private AccountService Service(bool configured = true) => new(
++        _store, _admin, new AccountOptions(configured ? "https://x.supabase.test" : null, configured ? "secret" : null), new Clock());
++
++    private static async Task<string> CodeOfAsync(Func<Task> action) =>
++        (await action.Should().ThrowAsync<InvitationRequestException>()).Which.Code;
++
++    private static ClaimsPrincipal Token(params string[] amr) =>
++        new(new ClaimsIdentity(amr.Select(value => new Claim("amr", value)), "test"));
++
++    [Fact]
++    public async Task Nothing_is_deleted_without_an_explicit_confirmation()
++    {
++        // Act
++        var code = await CodeOfAsync(() => Service().DeleteAsync(_user, new DeleteAccountRequest(false), true, CancellationToken.None));
++
++        // Assert
++        code.Should().Be("invalid");
++        _store.Deleted.Should().BeEmpty();
++        _admin.Deleted.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task Nothing_is_deleted_without_a_recent_sign_in()
++    {
++        // Act
++        var code = await CodeOfAsync(() => Service().DeleteAsync(_user, new DeleteAccountRequest(true), false, CancellationToken.None));
++
++        // Assert
++        code.Should().Be("reauth_required");
++        _store.Deleted.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task Nothing_is_deleted_when_the_account_service_is_not_configured()
++    {
++        // Act
++        var code = await CodeOfAsync(() => Service(configured: false).DeleteAsync(_user, new DeleteAccountRequest(true), true, CancellationToken.None));
++
++        // Assert
++        code.Should().Be("unavailable");
++        _store.Deleted.Should().BeEmpty();
++    }
++
++    [Fact]
++    public async Task The_data_goes_first_then_the_sign_in_account_and_the_summary_is_given_back()
++    {
++        // Arrange
++        _store.Result = new AccountDeleted(1, 2, 3);
++
++        // Act
++        var result = await Service().DeleteAsync(_user, new DeleteAccountRequest(true), true, CancellationToken.None);
++
++        // Assert
++        result.Should().Be(new AccountDeleted(1, 2, 3));
++        _store.Deleted.Should().Equal(_user);
++        _admin.Deleted.Should().Equal(_user);
++        _store.Order.Should().Be(1);
++        _admin.Order.Should().Be(2);
++    }
++
++    [Fact]
++    public async Task When_the_account_service_fails_the_same_request_can_be_replayed()
++    {
++        // Arrange
++        _admin.Fail = true;
++        var service = Service();
++        var first = await CodeOfAsync(() => service.DeleteAsync(_user, new DeleteAccountRequest(true), true, CancellationToken.None));
++        _admin.Fail = false;
++        _store.Result = new AccountDeleted(0, 0, 0);
++
++        // Act
++        var second = await service.DeleteAsync(_user, new DeleteAccountRequest(true), true, CancellationToken.None);
++
++        // Assert
++        first.Should().Be("auth_unavailable");
++        second.Should().Be(new AccountDeleted(0, 0, 0));
++        _admin.Deleted.Should().Equal(_user);
++    }
++
++    [Fact]
++    public void A_sign_in_of_a_few_minutes_ago_is_recent()
++    {
++        // Arrange
++        var stamp = Now.AddMinutes(-3).ToUnixTimeSeconds();
++        var user = Token($"{{\"method\":\"password\",\"timestamp\":{stamp}}}");
++
++        // Act
++        var recent = RecentSignIn.IsRecent(user, Now);
++
++        // Assert
++        recent.Should().BeTrue();
++    }
++
++    [Fact]
++    public void An_old_sign_in_is_not_recent_even_if_a_newer_one_is_missing()
++    {
++        // Arrange
++        var old = Now.AddHours(-2).ToUnixTimeSeconds();
++        var user = Token($"{{\"method\":\"password\",\"timestamp\":{old}}}");
++
++        // Act
++        var recent = RecentSignIn.IsRecent(user, Now);
++
++        // Assert
++        recent.Should().BeFalse();
++    }
++
++    [Fact]
++    public void The_most_recent_proof_counts_whatever_its_shape()
++    {
++        // Arrange
++        var old = Now.AddHours(-5).ToUnixTimeSeconds();
++        var fresh = Now.AddMinutes(-1).ToUnixTimeSeconds();
++        var user = Token(
++            $"[{{\"method\":\"password\",\"timestamp\":{old}}}]",
++            $"{{\"method\":\"otp\",\"timestamp\":{fresh}}}");
++
++        // Act
++        var recent = RecentSignIn.IsRecent(user, Now);
++
++        // Assert
++        recent.Should().BeTrue();
++    }
++
++    [Fact]
++    public void A_token_without_proof_or_with_garbage_is_not_recent()
++    {
++        // Act
++        var none = RecentSignIn.IsRecent(Token(), Now);
++        var garbage = RecentSignIn.IsRecent(Token("pas du json", "{\"timestamp\":\"hier\"}"), Now);
++        var future = RecentSignIn.IsRecent(Token($"{{\"timestamp\":{Now.AddDays(1).ToUnixTimeSeconds()}}}"), Now);
++
++        // Assert
++        none.Should().BeFalse();
++        garbage.Should().BeFalse();
++        future.Should().BeFalse();
++    }
++
++    private sealed class Clock : TimeProvider
++    {
++        public override DateTimeOffset GetUtcNow() => Now;
++    }
++
++    private sealed class FakeStore : IAccountStore
++    {
++        public List<Guid> Deleted { get; } = [];
++
++        public AccountDeleted Result { get; set; } = new(0, 0, 0);
++
++        public int Order { get; private set; }
++
++        public Task<AccountExport> ExportAsync(Guid userId, DateTimeOffset now, CancellationToken cancellationToken) =>
++            Task.FromResult(new AccountExport(userId, now, [], [], [], [], [], [], [], [], []));
++
++        public Task<AccountDeleted> DeleteAsync(Guid userId, CancellationToken cancellationToken)
++        {
++            Deleted.Add(userId);
++            Order = 1;
++            return Task.FromResult(Result);
++        }
++    }
++
++    private sealed class FakeAdmin : ISupabaseAdmin
++    {
++        public List<Guid> Deleted { get; } = [];
++
++        public bool Fail { get; set; }
++
++        public int Order { get; private set; }
++
++        public Task DeleteUserAsync(Guid userId, CancellationToken cancellationToken)
++        {
++            if (Fail)
++            {
++                throw new InvitationRequestException(502, "auth_unavailable", "x");
++            }
++
++            Deleted.Add(userId);
++            Order = 2;
++            return Task.CompletedTask;
++        }
++    }
++}
+diff --git a/tests/AlFariq.Client.Core.Tests/AccountDataServiceTests.cs b/tests/AlFariq.Client.Core.Tests/AccountDataServiceTests.cs
+new file mode 100644
+index 0000000..8f0074b
+--- /dev/null
++++ b/tests/AlFariq.Client.Core.Tests/AccountDataServiceTests.cs
+@@ -0,0 +1,99 @@
++using System.Net;
++using System.Text.Json;
++using AlFariq.Application;
++using AlFariq.Application.Auth;
++using AlFariq.Application.Invitations;
++using AlFariq.Client.Core.Invitations;
++using AlFariq.Client.Core.Sync;
++using AlFariq.Domain;
++using AutoFixture;
++using AwesomeAssertions;
++using Microsoft.Extensions.DependencyInjection;
++
++namespace AlFariq.Client.Core.Tests;
++
++/// <summary>US-032 : « mes données » en un fichier (serveur + appareil) et la suppression du compte côté appli.</summary>
++public sealed class AccountDataServiceTests : IDisposable
++{
++    private readonly Fixture _fixture = new();
++    private readonly StubHttpHandler _server = new();
++    private readonly FakeAccount _account = new();
++    private readonly ServiceProvider _app = MatchTestHost.Create(new FakeClock());
++
++    public void Dispose() => _app.Dispose();
++
++    private InvitationClient Client() =>
++        new(new HttpClient(_server), new SyncOptions { ApiUrl = "https://api.example.test" }, _account);
++
++    private AccountDataService Service() =>
++        new(Client(), _app.GetRequiredService<BackupService>(), new FakeClock());
++
++    [Fact]
++    public async Task The_export_holds_what_the_server_keeps_and_the_device_backup()
++    {
++        // Arrange
++        var accountId = _fixture.Create<Guid>();
++        _server.Respond = _ => StubHttpHandler.Json(HttpStatusCode.OK, $"{{\"accountId\":\"{accountId}\",\"invitations\":[]}}");
++
++        // Act
++        var file = await Service().BuildExportAsync();
++        using var document = JsonDocument.Parse(file.Content);
++
++        // Assert
++        file.ServerIncluded.Should().BeTrue();
++        file.FileName.Should().Be("alfariq-mes-donnees-2026-11-25.json");
++        document.RootElement.GetProperty("serverIncluded").GetBoolean().Should().BeTrue();
++        document.RootElement.GetProperty("server").GetProperty("accountId").GetGuid().Should().Be(accountId);
++        document.RootElement.GetProperty("device").GetProperty("application").GetString().Should().Be(AppInfo.Name);
++        _server.Requests.Should().ContainSingle().Subject.Uri.AbsoluteUri.Should().Be("https://api.example.test/account/export");
++    }
++
++    [Fact]
++    public async Task Without_a_network_the_export_still_gives_the_device_data_and_says_so()
++    {
++        // Arrange
++        _server.Fail();
++
++        // Act
++        var file = await Service().BuildExportAsync();
++        using var document = JsonDocument.Parse(file.Content);
++
++        // Assert
++        file.ServerIncluded.Should().BeFalse();
++        document.RootElement.GetProperty("serverIncluded").GetBoolean().Should().BeFalse();
++        document.RootElement.GetProperty("server").ValueKind.Should().Be(JsonValueKind.Null);
++        document.RootElement.GetProperty("device").ValueKind.Should().Be(JsonValueKind.Object);
++    }
++
++    [Fact]
++    public async Task Deleting_posts_the_confirmation_and_gives_back_the_summary()
++    {
++        // Arrange
++        _server.Respond = _ => StubHttpHandler.Json(HttpStatusCode.OK, JsonSerializer.Serialize(new AccountDeleted(1, 2, 3), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
++
++        // Act
++        var result = await Client().DeleteAccountAsync();
++
++        // Assert
++        result.Value.Should().Be(new AccountDeleted(1, 2, 3));
++        var sent = _server.Requests.Should().ContainSingle().Subject;
++        sent.Method.Should().Be(HttpMethod.Post);
++        sent.Uri.AbsoluteUri.Should().Be("https://api.example.test/account/delete");
++        sent.Body.Should().Contain("\"confirm\":true");
++    }
++
++    [Fact]
++    public async Task A_too_old_sign_in_is_reported_as_such()
++    {
++        // Arrange
++        _server.Respond = _ => StubHttpHandler.Json(
++            HttpStatusCode.Forbidden, JsonSerializer.Serialize(new Dictionary<string, object?> { ["status"] = 403, ["code"] = "reauth_required" }));
++
++        // Act
++        var result = await Client().DeleteAccountAsync();
++
++        // Assert
++        result.Succeeded.Should().BeFalse();
++        result.Problem.Should().Be(InvitationProblem.ReauthRequired);
++    }
++}
